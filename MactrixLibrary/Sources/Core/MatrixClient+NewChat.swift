@@ -93,7 +93,7 @@ public extension MatrixClient {
     /// Joins the room named by a typed alias, room ID, `matrix:` URI, or
     /// matrix.to link, and returns its room ID.
     func joinNewChatRoom(address: String) async throws -> String {
-        guard let target = MatrixJoinTarget(parsing: address) else {
+        guard let target = MatrixJoinTarget(address: address) else {
             throw UnrecognizedRoomAddress(address: address)
         }
         let room = try await client.joinRoomByIdOrAlias(roomIdOrAlias: target.roomIdOrAlias, serverNames: target.viaServers)

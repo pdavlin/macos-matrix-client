@@ -24,7 +24,6 @@ public enum SearchDirectResult {
 
 public enum SelectedScreen {
     case joinedRoom(timeline: LiveTimeline)
-    case loadMatrixUrl(_ url: Utils.MatrixUriScheme)
     case previewRoom(_ room: MatrixRustSDK.RoomPreview)
     case user(profile: MatrixRustSDK.UserProfile)
     case newRoom

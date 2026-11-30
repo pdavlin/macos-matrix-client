@@ -46,8 +46,6 @@ struct MainView: View {
             })
         case .newChat(let mode, let prefill):
             NewChatContainerView(mode: mode, prefill: prefill, openRoom: { await openRoom($0, from: .newChat) })
-        case .loadMatrixUrl(let matrixUri):
-            LoadMatrixUriScreen(matrixUri: matrixUri)
         case .mergedChat(let mergedChatId):
             MergedChatDetailContainer(mergedChatId: mergedChatId)
         case .user(profile: let profile):
@@ -178,17 +176,15 @@ struct MainView: View {
                 Task { try? await appState.reset() }
             }
         }
+        // MATRIX-269: a `matrix:` URI or matrix.to link from outside the app
+        // takes the path of a body link click (MATRIX-203). The SDK parses it,
+        // and `MactrixApp` opens it in the key window.
         .onOpenURL { url in
-            Logger.viewCycle.debug("onOpenUrl \(url)")
-
-            do {
-                let matrixUri = try Utils.MatrixUriScheme(parseUrl: url.absoluteString)
-                Logger.viewCycle.info("Matched Matrix Uri")
-
-                windowState.selectedScreen = .loadMatrixUrl(matrixUri)
-            } catch {
-                Logger.viewCycle.error("Failed to parse Matrix Uri: \(error)")
+            guard let link = MatrixLink(url: url) else {
+                Logger.viewCycle.error("onOpenURL: not a Matrix link: \(url, privacy: .private)")
+                return
             }
+            MatrixLinkInbox.shared.post(link, url: url)
         }
         .onChange(of: appState.matrixClient?.rooms.count) { _, _ in
             // The room list can hydrate after a room was already selected (for

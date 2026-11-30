@@ -3,9 +3,9 @@ import Foundation
 /// A room the New Chat screen's join mode can pass to
 /// `Client.joinRoomByIdOrAlias(roomIdOrAlias:serverNames:)` (MATRIX-75).
 ///
-/// Lives beside ``MatrixUriScheme`` because it reuses that parser for
-/// `matrix:` URIs and adds the forms people paste: a bare alias or room ID,
-/// and a `https://matrix.to/#/` link.
+/// This file reads the forms people type: a bare alias or room ID. A
+/// `matrix:` URI or a matrix.to link goes through the SDK's parser
+/// (`MatrixJoinTarget(address:)` in Core, MATRIX-269).
 public struct MatrixJoinTarget: Hashable, Sendable {
     /// A room alias (`#room:server`) or room ID (`!opaque:server` or, from
     /// room version 12, `!opaque`).
@@ -19,34 +19,13 @@ public struct MatrixJoinTarget: Hashable, Sendable {
         self.viaServers = viaServers
     }
 
-    /// Parses what a person typed or pasted into the join field.
+    /// Parses a bare room address that a person typed into the join field.
     ///
-    /// Accepts `#alias:server`, `!roomid:server` (optionally followed by
-    /// `?via=a&via=b`), `matrix:r/…` and `matrix:roomid/…` URIs, and
-    /// `https://matrix.to/#/…` links to a room. User links and anything else
-    /// return `nil`.
+    /// Accepts `#alias:server` and `!roomid:server`, optionally followed by
+    /// `?via=a&via=b`. Anything else returns `nil`.
     public init?(parsing input: String) {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-
-        if trimmed.hasPrefix("matrix:") {
-            guard let uri = try? MatrixUriScheme(parseUrl: trimmed) else { return nil }
-            switch uri.kind {
-            case let .roomAlias(alias):
-                self.init(identifier: alias, via: uri.routingVia)
-            case let .roomId(roomId):
-                self.init(identifier: roomId, via: uri.routingVia)
-            case .user:
-                return nil
-            }
-            return
-        }
-
-        if let fragment = Self.matrixToFragment(trimmed) {
-            self.init(identifierAndQuery: fragment)
-            return
-        }
-
         self.init(identifierAndQuery: trimmed)
     }
 
@@ -55,9 +34,7 @@ public struct MatrixJoinTarget: Hashable, Sendable {
         let parts = value.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
         guard let head = parts.first else { return nil }
 
-        // matrix.to permalinks to an event append `/$eventId`; the room is
-        // the first path segment.
-        let identifier = head.split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+        let identifier = String(head)
 
         var via: [String] = []
         if parts.count == 2 {
@@ -72,7 +49,9 @@ public struct MatrixJoinTarget: Hashable, Sendable {
         self.init(identifier: identifier, via: via)
     }
 
-    private init?(identifier rawIdentifier: String, via: [String]) {
+    /// A room alias or room ID with its `via` servers, as a parser gave them.
+    /// A room ID without `via` routes through its own server.
+    public init?(identifier rawIdentifier: String, via: [String]) {
         let identifier = rawIdentifier.removingPercentEncoding ?? rawIdentifier
         guard !identifier.contains(where: \.isWhitespace) else { return nil }
 
@@ -92,13 +71,6 @@ public struct MatrixJoinTarget: Hashable, Sendable {
         } else {
             return nil
         }
-    }
-
-    /// The fragment of a matrix.to link, or `nil` if `value` is not one.
-    private static func matrixToFragment(_ value: String) -> String? {
-        let prefixes = ["https://matrix.to/#/", "http://matrix.to/#/", "matrix.to/#/"]
-        guard let prefix = prefixes.first(where: { value.lowercased().hasPrefix($0) }) else { return nil }
-        return String(value.dropFirst(prefix.count))
     }
 
     private static func hasLocalpartAndServer(_ identifier: String) -> Bool {

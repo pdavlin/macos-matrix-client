@@ -2,6 +2,7 @@ import Foundation
 import MatrixRustSDK
 import Models
 import OSLog
+import Utils
 
 // MATRIX-203: a Matrix link in a message body opens in the app. The SDK
 // parses the link and answers the questions about the account; the rules
@@ -52,6 +53,27 @@ public extension MatrixLink {
             nil
         }
         return permalink.flatMap(URL.init(string:))
+    }
+}
+
+public extension MatrixJoinTarget {
+    /// The room that the New Chat join field names (MATRIX-75): a `matrix:`
+    /// URI or a matrix.to link, by the SDK's parse (MATRIX-269), or a bare
+    /// alias or room ID. A user link returns `nil`.
+    init?(address: String) {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), let link = MatrixLink(url: url) else {
+            self.init(parsing: trimmed)
+            return
+        }
+        switch link {
+        case let .room(.id(roomId), _, via):
+            self.init(identifier: roomId, via: via)
+        case let .room(.alias(alias), _, via):
+            self.init(identifier: alias, via: via)
+        case .user:
+            return nil
+        }
     }
 }
 

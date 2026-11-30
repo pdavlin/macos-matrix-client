@@ -75,7 +75,7 @@ struct InspectorScreen: View {
             case let .mergedChat(id: mergedChatId):
                 MergedChatInspector(mergedChatId: mergedChatId)
                     .inspectorColumnWidth(min: 200, ideal: 250, max: Self.maximumWidth)
-            case .none, .newRoom, .newChat, .previewRoom, .loadMatrixUrl, .user:
+            case .none, .newRoom, .newChat, .previewRoom, .user:
                 Text("No room selected")
                     .inspectorColumnWidth(min: 200, ideal: 250, max: Self.maximumWidth)
             }

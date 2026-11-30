@@ -54,6 +54,8 @@ struct MactrixApp: App {
         // room window cannot open waits for a main window.
         .onChange(of: windowState.map(ObjectIdentifier.init), openMatrixLink)
         .onChange(of: linkInbox.pending?.id, openMatrixLink)
+        // MATRIX-269: a link that launched the app waits for the session.
+        .onChange(of: appState.matrixClient.map(ObjectIdentifier.init), openMatrixLink)
 
         // MATRIX-116 (D-8): one window per room, opened from the room's
         // context menu and with ⌥-Return in ⌘K. Opening a room that has a
