@@ -140,6 +140,8 @@ public extension MatrixClient {
         // MATRIX-206: inbox states are read the same way. Archived chats do
         // not count in the Dock badge, and the tracker's unread changes
         // drive the rule that moves a chat back to the Inbox.
+        // Since MATRIX-244 the tracker runs on iOS too, so the phone applies
+        // that rule as well.
         if inbox == nil {
             let model = InboxStateModel(client: client) { [weak self] in
                 self?.mergedChats?.document ?? MergedChatDocument()
@@ -150,8 +152,9 @@ public extension MatrixClient {
         await inbox?.refresh()
         dockBadge.inboxHiddenRoomIds = { [weak self] in self?.inbox?.hiddenRoomIds ?? [] }
 
-        // MATRIX-119: a no-op on iOS. Restart sync keeps the room list
-        // service (MATRIX-237), so this runs once for each service.
+        // MATRIX-119, MATRIX-244: the Dock badge on macOS, the app icon
+        // badge on iOS. Restart sync keeps the room list service
+        // (MATRIX-237), so this runs once for each service.
         await dockBadge.start(roomListService: _roomListService, labels: labels)
 
         // MATRIX-224: read the saved drafts one time, off the main actor.

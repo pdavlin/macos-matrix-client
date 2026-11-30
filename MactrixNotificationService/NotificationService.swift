@@ -11,6 +11,11 @@ import Utils
 /// the SDK from the App Group store and replaces the generic text. Every path
 /// delivers some content: the resolved text, or the generic text of the push.
 /// No media downloads: the extension memory limit is about 24 MB.
+///
+/// MATRIX-244: the push also sets the app icon badge to the unread chat
+/// count (`AppIconBadgeStore.badgeForPush(roomID:)`). The `event_id_only`
+/// payload carries Synapse's `unread_count`, which this extension does not
+/// use: it is not the Dock badge rule.
 final class NotificationService: UNNotificationServiceExtension {
     private let delivery = NotificationDelivery()
 
@@ -37,6 +42,12 @@ final class NotificationService: UNNotificationServiceExtension {
         fallback.threadIdentifier = payload.roomID
         // The key that `MatrixNotifications` reads when the user taps a notification.
         fallback.userInfo[MatrixNotifications.roomIDUserInfoKey] = payload.roomID
+        // MATRIX-244: the unread chat count, from the app's last count and
+        // this push's chat. No snapshot (the app has not counted yet) leaves
+        // the badge as it is.
+        if let badge = AppIconBadgeStore.shared?.badgeForPush(roomID: payload.roomID) {
+            fallback.badge = NSNumber(value: badge)
+        }
         delivery.start(contentHandler: contentHandler, fallback: fallback)
 
         let delivery = delivery

@@ -130,6 +130,9 @@ final class SessionLifecycle {
             stopForBackground(client)
         case .startForForeground:
             Self.syncLogger.info("sync lifecycle: start for foreground")
+            // MATRIX-244: a push can set the app icon badge while the app
+            // is in the background. Show the app's own count again.
+            client.dockBadge.reapply()
             enqueueSyncStep { await self.start(client) }
         }
     }

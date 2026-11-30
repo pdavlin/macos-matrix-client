@@ -33,24 +33,49 @@ public extension DockBadge {
         mergedChats: MergedChatDocument,
         hiddenRoomIds: Set<String> = []
     ) -> Int {
+        unreadChatIDs(
+            chats,
+            labelMutedRoomIds: labelMutedRoomIds,
+            mergedChats: mergedChats,
+            hiddenRoomIds: hiddenRoomIds
+        ).count
+    }
+
+    /// The chats that `unreadChatCount(_:labelMutedRoomIds:mergedChats:hiddenRoomIds:)`
+    /// counts, one ID for each chat (MATRIX-244).
+    ///
+    /// The ID of a merged chat is the merge's ID (`mergedChatIDByRoom(_:)`). The
+    /// ID of any other chat is its room ID.
+    ///
+    /// - Parameters: the same as
+    ///   `unreadChatCount(_:labelMutedRoomIds:mergedChats:hiddenRoomIds:)`.
+    /// - Returns: the IDs. Their number is the count.
+    static func unreadChatIDs(
+        _ chats: some Sequence<UnreadChatState>,
+        labelMutedRoomIds: Set<String>,
+        mergedChats: MergedChatDocument,
+        hiddenRoomIds: Set<String> = []
+    ) -> Set<String> {
+        let mergedChatIdByRoom = mergedChatIDByRoom(mergedChats)
+        var ids: Set<String> = []
+        for chat in chats {
+            guard !hiddenRoomIds.contains(chat.roomId),
+                  counts(chat, isMutedByLabel: labelMutedRoomIds.contains(chat.roomId))
+            else { continue }
+            ids.insert(mergedChatIdByRoom[chat.roomId] ?? chat.roomId)
+        }
+        return ids
+    }
+
+    /// The merge ID of each room that is in a merged chat. A room in more
+    /// than one merge belongs to the first.
+    static func mergedChatIDByRoom(_ mergedChats: MergedChatDocument) -> [String: String] {
         var mergedChatIdByRoom: [String: String] = [:]
         for merge in mergedChats.merges {
             for room in merge.rooms where mergedChatIdByRoom[room] == nil {
                 mergedChatIdByRoom[room] = merge.id
             }
         }
-
-        var unmergedCount = 0
-        var unreadMergedChatIds: Set<String> = []
-        for chat in chats where !hiddenRoomIds.contains(chat.roomId)
-            && counts(chat, isMutedByLabel: labelMutedRoomIds.contains(chat.roomId))
-        {
-            if let mergedChatId = mergedChatIdByRoom[chat.roomId] {
-                unreadMergedChatIds.insert(mergedChatId)
-            } else {
-                unmergedCount += 1
-            }
-        }
-        return unmergedCount + unreadMergedChatIds.count
+        return mergedChatIdByRoom
     }
 }

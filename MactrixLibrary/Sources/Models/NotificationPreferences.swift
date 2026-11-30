@@ -16,8 +16,9 @@ public struct NotificationPreferences: Equatable, Sendable {
     public var showsNotifications: Bool
     /// Play the default notification sound with each notification.
     public var playsSound: Bool
-    /// Show the number of unread chats on the Dock icon (macOS only). The
-    /// counting rule is `DockBadge.counts(_:isMutedByLabel:)`.
+    /// Show the number of unread chats on the Dock icon, and on iOS on the
+    /// app icon (MATRIX-244; iOS has no switch, so it keeps the default).
+    /// The counting rule is `DockBadge.counts(_:isMutedByLabel:)`.
     public var showsDockBadge: Bool
 
     /// `UserDefaults` key of `showsNotifications`. Same naming style as
