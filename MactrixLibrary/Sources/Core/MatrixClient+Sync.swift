@@ -140,13 +140,20 @@ public extension MatrixClient {
         // MATRIX-206: inbox states are read the same way. Archived chats do
         // not count in the Dock badge, and the tracker's unread changes
         // drive the rule that moves a chat back to the Inbox.
-        // Since MATRIX-244 the tracker runs on iOS too, so the phone applies
-        // that rule as well.
+        // The rule writes the inbox state, so it runs on the Mac only: one
+        // writer for the account data. The phone reads (MATRIX-248 row).
         if inbox == nil {
-            let model = InboxStateModel(client: client) { [weak self] in
+            #if os(macOS)
+                let appliesRule = true
+            #else
+                let appliesRule = false
+            #endif
+            let model = InboxStateModel(client: client, appliesActivityRule: appliesRule) { [weak self] in
                 self?.mergedChats?.document ?? MergedChatDocument()
             }
-            model.startWatching(dockBadge.unreadChats)
+            #if os(macOS)
+                model.startWatching(dockBadge.unreadChats)
+            #endif
             inbox = model
         }
         await inbox?.refresh()

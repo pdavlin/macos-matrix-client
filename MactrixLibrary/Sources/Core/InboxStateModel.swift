@@ -41,6 +41,10 @@ public final class InboxStateModel {
     @ObservationIgnored private weak var tracker: UnreadChatsTracker?
     @ObservationIgnored private var watchGeneration = 0
 
+    /// False on iOS: the phone reads the inbox states and never writes them
+    /// (MATRIX-248), so the activity rule does not run there.
+    @ObservationIgnored private let appliesActivityRule: Bool
+
     // MATRIX-207: the timer for the next snooze end or reminder. Used by
     // `InboxStateModel+Due.swift`.
     @ObservationIgnored var dueTimer: Task<Void, Never>?
@@ -52,8 +56,14 @@ public final class InboxStateModel {
     ///   - client: the SDK client.
     ///   - mergedChats: the account's merged chats, so an action on one
     ///     member applies to the whole merged chat.
-    init(client: ClientProtocol, mergedChats: @escaping @MainActor () -> MergedChatDocument) {
+    ///   - appliesActivityRule: whether the activity rule runs and writes.
+    init(
+        client: ClientProtocol,
+        appliesActivityRule: Bool = true,
+        mergedChats: @escaping @MainActor () -> MergedChatDocument
+    ) {
         self.client = client
+        self.appliesActivityRule = appliesActivityRule
         self.mergedChats = mergedChats
     }
 
@@ -224,6 +234,7 @@ public final class InboxStateModel {
     /// Watches the tracker's unread states. When a room with an inbox state
     /// changes, its latest event is read and the activity rule applied.
     public func startWatching(_ tracker: UnreadChatsTracker) {
+        guard appliesActivityRule else { return }
         self.tracker = tracker
         seenStates = [:]
         watch()
@@ -257,6 +268,7 @@ public final class InboxStateModel {
     /// Reads the latest event of each room with a state and applies the
     /// activity rule. Writes only when a rule fires.
     public func checkActivity(roomIds: [String]) async {
+        guard appliesActivityRule else { return }
         let merges = mergedChats()
         var preview = document
         var found: [(roomId: String, activity: InboxActivity)] = []
