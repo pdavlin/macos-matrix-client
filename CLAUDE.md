@@ -4,15 +4,9 @@ Single-user, Mac-native Matrix client. Hard fork of Mactrix (SwiftUI + matrix-ru
 
 The app's name is **Round** (MATRIX-236): the Mac product is `Round.app` with the process name `Round`, and the iOS product is `Round.app` with the display name Round (MATRIX-240). The code keeps the Mactrix names: the targets, schemes, folders, the `Mactrix` and `MactrixiOS` modules, `MactrixLibrary`, and every bundle ID (`io.davlin.matrixclient`…).
 
-## Repo state
+## Docs
 
-The Mactrix fork has landed. Current layout:
-
-- `Mactrix/` — the macOS app target: SwiftUI shell, views, menus, windows.
-- `MactrixiOS/` — the iOS/iPadOS app target (E-APP-05), plus its Notification Service Extension.
-- `MactrixLibrary/` — a local Swift Package Manager package with the `Core`, `UI`, `Models`, `Utils`, `Tokens`, and `MessageFormatting` libraries and their tests.
 - `docs/` — `PROJECT_CONTRACT.md` (the source of truth for scope, read it before any planning work), `STATUS.md` (feature set and open work, by issue), and the epic PRDs in `docs/epics/` (active: `E-M2-01-send-path.md` exit checks, `E-APP-05-ios-port.md`).
-- `scripts/` — `build.sh`, `test.sh`, `lint.sh`.
 
 ## Hard rules
 
@@ -43,18 +37,11 @@ Each script auto-detects `DEVELOPER_DIR` (existing env value, else Xcode-beta.ap
 - No new SwiftLint violations.
 - Architectural decisions get a dated entry in the contract §11.
 
-## Architecture map **[after S-01]**
-
-- App target: SwiftUI shell, `NavigationSplitView`, standard glass components.
-- Timeline: implementation per the S-15 decision (SwiftUI vs `NSViewRepresentable`-wrapped AppKit). Do not build timeline UI before that decision is in §11.
-- Session/crypto stores: per the S-06 decision (Q-5).
-- Search (M3): SQLite FTS5, local only, plaintext-at-rest documented per R-6.
-
 ## Conventions
 
 - Swift Package Manager only. No CocoaPods, no Carthage.
 - Strong types. No force-unwraps outside tests.
-- SwiftFormat + SwiftLint configs are authoritative once committed (S-11).
+- SwiftFormat + SwiftLint configs are authoritative.
 - No trailing whitespace, including whitespace-only lines.
 - Snapshot tests are the agent's eyes on the timeline. Add or update snapshots with any layout change.
 
