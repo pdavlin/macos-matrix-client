@@ -21,9 +21,9 @@ import ZMarkupParser
 /// With `marksMusicLinks`, a link to a song or an album on a music service
 /// that is not Apple Music gets the music link marker and the song.link
 /// target (MATRIX-178, `MusicLinkMarker`). The step runs after the cached
-/// render, so the cache key does not hold the switch. On macOS, a Spotify
-/// link that shows its URL shows its title from `musicLinkTitles` in place of
-/// the URL when the store holds one (MATRIX-191).
+/// render, so the cache key does not hold the switch. A Spotify link that
+/// shows its URL shows its title from `musicLinkTitles` in place of the URL
+/// when the store holds one (MATRIX-191, on iOS since MATRIX-254).
 @MainActor
 public func parseFormattedBody(
     _ body: String,

@@ -7,7 +7,6 @@ import Tokens
 import UI
 
 struct FormattedBodyView: View {
-    @Environment(\.timelineTypography) private var typography
     /// The music link marker switch (MATRIX-178). The height measure builds
     /// this view too, so it reads the same value as the drawn row.
     @AppStorage(MusicLinkPreferences.storageKey) private var marksMusicLinks = MusicLinkPreferences.defaultValue
@@ -45,30 +44,18 @@ struct FormattedBodyView: View {
             self.htmlBody = nil
         }
 
-        if let bodyGeometry, bodyGeometry.variant == "text" {
-            self.jumboEmoji = bodyGeometry.jumboEmoji
-        } else {
-            self.jumboEmoji = Models.JumboEmoji.kind(body: rawBody, formattedBody: htmlBody)
-        }
+        self.jumboEmoji = Models.JumboEmoji.kind(body: rawBody, formattedBody: htmlBody, geometry: bodyGeometry)
     }
 
+    /// The shared body view, which the iOS row draws too (MATRIX-254).
     var body: some View {
-        if jumboEmoji == .text {
-            UI.JumboEmojiText(rawBody.trimmingCharacters(in: .whitespacesAndNewlines))
-        } else if let htmlBody {
-            FormattedBodyText(
-                html: htmlBody,
-                baseFontSize: typography.base,
-                isJumbo: jumboEmoji == .formatted,
-                imageLoader: imageLoader,
-                onEmoticons: onEmoticons,
-                marksMusicLinks: marksMusicLinks
-            )
-            .fixedSize(horizontal: false, vertical: true)
-        } else {
-            Text(rawBody)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        MessageTextBody(
+            rawBody: rawBody,
+            htmlBody: htmlBody,
+            jumboEmoji: jumboEmoji,
+            imageLoader: imageLoader,
+            onEmoticons: onEmoticons,
+            marksMusicLinks: marksMusicLinks
+        )
     }
 }

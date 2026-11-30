@@ -23,11 +23,12 @@ import Tokens
 /// both lay out this one string. A change of the switch measures every row
 /// again (`TimelineViewController.handleUserDefaultsChange`).
 ///
-/// On macOS, a Spotify link whose text is its URL shows `Artist · Name` in
-/// place of the URL when `titles` holds the link's title (MATRIX-191). The
-/// glyph and the text then carry `.musicLinkHelp`, "Replaced automatically"
-/// and the URL, for the tooltip of the click areas. A link with its own text
-/// keeps it. The height measure and the drawn row read the same store, so
+/// A Spotify link whose text is its URL shows `Artist · Name` in place of
+/// the URL when `titles` holds the link's title (MATRIX-191; on iOS since
+/// MATRIX-254). On macOS the glyph and the text then carry `.musicLinkHelp`,
+/// "Replaced automatically" and the URL, for the tooltip of the click
+/// areas. On iOS the title keeps the link tint and the underline. A link
+/// with its own text keeps it. The height measure and the drawn row read the same store, so
 /// both lay out the title, and the timeline measures a row again when a
 /// title arrives (`MusicLinkTitleStore.titlesDidChange`).
 ///
@@ -61,6 +62,12 @@ enum MusicLinkMarker {
                     output.addAttribute(.musicLinkHelp, value: help, range: range)
                 }
             #else
+                // MATRIX-254: the title replaces the URL on iOS too. A phone
+                // has no tooltip, so the "Replaced automatically" text is not
+                // kept.
+                if let titles {
+                    replaceText(in: output, range: &range, link: link, titles: titles)
+                }
                 output.addAttributes([.link: link.songLinkURL, .foregroundColor: MusicLinkToken.tint], range: range)
                 output.addAttribute(.underlineStyle, value: MusicLinkToken.underlineStyle.rawValue, range: range)
             #endif
@@ -82,29 +89,27 @@ enum MusicLinkMarker {
         return output
     }
 
-    #if canImport(AppKit)
-        /// Puts the title of `link` in place of the link text in `range`,
-        /// and sets `range` to the new text (MATRIX-191). Only for a link
-        /// whose text is the link's own URL, and only when `titles` holds a
-        /// title.
-        ///
-        /// - Returns: The tooltip text, or nil when the text stays.
-        private static func replaceText(
-            in output: NSMutableAttributedString,
-            range: inout NSRange,
-            link: MusicLink,
-            titles: MusicLinkTitleStore
-        ) -> String? {
-            guard let title = titles.title(for: link) else { return nil }
-            let original = linkText(in: output, range: range)
-            guard showsOwnURL(original, link: link) else { return nil }
-            let text = title.text
-            // The new characters take the attributes of the first old one.
-            output.replaceCharacters(in: range, with: text)
-            range = NSRange(location: range.location, length: (text as NSString).length)
-            return "Replaced automatically\n\(original)"
-        }
-    #endif
+    /// Puts the title of `link` in place of the link text in `range`, and
+    /// sets `range` to the new text (MATRIX-191). Only for a link whose
+    /// text is the link's own URL, and only when `titles` holds a title.
+    ///
+    /// - Returns: The tooltip text, or nil when the text stays.
+    @discardableResult
+    private static func replaceText(
+        in output: NSMutableAttributedString,
+        range: inout NSRange,
+        link: MusicLink,
+        titles: MusicLinkTitleStore
+    ) -> String? {
+        guard let title = titles.title(for: link) else { return nil }
+        let original = linkText(in: output, range: range)
+        guard showsOwnURL(original, link: link) else { return nil }
+        let text = title.text
+        // The new characters take the attributes of the first old one.
+        output.replaceCharacters(in: range, with: text)
+        range = NSRange(location: range.location, length: (text as NSString).length)
+        return "Replaced automatically\n\(original)"
+    }
 
     /// The music links of a rendered body (`.link` targets that
     /// `MusicLink.classify` accepts), in order.

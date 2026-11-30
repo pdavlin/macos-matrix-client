@@ -376,10 +376,7 @@ class TimelineViewController: NSViewController {
         let keys = pendingMusicLinkTitleKeys
         pendingMusicLinkTitleKeys = []
         var rows = IndexSet()
-        for (index, row) in timelineRows.enumerated() {
-            guard let html = row.heightFingerprint?.body.formattedText,
-                  MusicLinkTitleStore.body(html, mayHoldAnyOf: keys)
-            else { continue }
+        for (index, row) in timelineRows.enumerated() where row.mayShowMusicLinkTitle(ofAnyOf: keys) {
             rowRevisions[row.uniqueId, default: 0] += 1
             rows.insert(index)
         }

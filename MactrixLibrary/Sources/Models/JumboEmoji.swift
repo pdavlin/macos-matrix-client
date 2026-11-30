@@ -76,6 +76,21 @@ public enum JumboEmoji {
         return nil
     }
 
+    /// How a row's text body draws: the decision of the row's height
+    /// fingerprint, else one made here from the two bodies (MATRIX-254).
+    ///
+    /// `geometry` is the body of the row's `TimelineRowHeightFingerprint`.
+    /// For a `"text"` body it holds the decision made at map time, and the
+    /// row draws that one, so the drawn row is the measured row. Without it,
+    /// as in the edit history, or for another variant, the two bodies
+    /// decide. The Mac row and the iOS row both ask here.
+    public static func kind(body: String, formattedBody: String?, geometry: MessageBodyGeometry?) -> Kind? {
+        if let geometry, geometry.variant == "text" {
+            return geometry.jumboEmoji
+        }
+        return kind(body: body, formattedBody: formattedBody)
+    }
+
     /// Whether an HTML body holds only emoji and whitespace, with 1 to
     /// `maximumCount` emoji, where an emoji is a Unicode emoji or a custom
     /// emoticon `<img>`.

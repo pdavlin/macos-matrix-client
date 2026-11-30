@@ -23,10 +23,18 @@ public struct JumboEmojiText: View {
 
     public var body: some View {
         // Verbatim: the text is message content, never a localization key.
-        Text(verbatim: text)
-            .font(.system(size: TypographyToken.jumboEmojiSize))
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
+        // On iOS the text is not selectable: a long press opens the
+        // message's context menu, which carries Copy (MATRIX-254).
+        #if os(macOS)
+            Text(verbatim: text)
+                .font(.system(size: TypographyToken.jumboEmojiSize))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        #else
+            Text(verbatim: text)
+                .font(.system(size: TypographyToken.jumboEmojiSize))
+                .fixedSize(horizontal: false, vertical: true)
+        #endif
     }
 }
 

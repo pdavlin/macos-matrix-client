@@ -25,8 +25,8 @@ import UI
 /// Its gradient bar (MATRIX-187) draws behind the text, and its click areas
 /// lie over the text. Neither adds height.
 ///
-/// On macOS, a Spotify link that shows its URL shows its title when
-/// `musicLinkTitles` holds one (MATRIX-191). The body reads the store as it
+/// A Spotify link that shows its URL shows its title when
+/// `musicLinkTitles` holds one (MATRIX-191, on iOS since MATRIX-254). The body reads the store as it
 /// parses, so a title that arrives draws the body again. When the body shows,
 /// a task asks the store to load the titles of its links.
 ///
@@ -190,12 +190,10 @@ struct FormattedBodyContent: View, Equatable {
     /// Asks the store for the titles of the body's Spotify links. The store
     /// reads only the links it has no answer for, and one read per link.
     private func loadMusicLinkTitles() {
-        #if canImport(AppKit)
-            guard marksMusicLinks, let musicLinkTitles else { return }
-            for link in musicLinkTitleCandidates(inFormattedBody: html, baseFontSize: fontSize) {
-                musicLinkTitles.load(link)
-            }
-        #endif
+        guard marksMusicLinks, let musicLinkTitles else { return }
+        for link in musicLinkTitleCandidates(inFormattedBody: html, baseFontSize: fontSize) {
+            musicLinkTitles.load(link)
+        }
     }
 
     var body: some View {

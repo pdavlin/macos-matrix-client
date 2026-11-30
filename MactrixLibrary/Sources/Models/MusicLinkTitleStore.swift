@@ -305,3 +305,15 @@ public final class MusicLinkTitleStore {
         await cacheWrite?.value
     }
 }
+
+public extension TimelineRow {
+    /// True if a title of one of `keys` can change the height of this row
+    /// (MATRIX-191): its HTML body can hold one of the links
+    /// (`MusicLinkTitleStore.body(_:mayHoldAnyOf:)`). The Mac table and the
+    /// iOS collection measure these rows again when titles arrive
+    /// (`MusicLinkTitleStore.titlesDidChange`, MATRIX-254).
+    func mayShowMusicLinkTitle(ofAnyOf keys: [String]) -> Bool {
+        guard let html = heightFingerprint?.body.formattedText else { return false }
+        return MusicLinkTitleStore.body(html, mayHoldAnyOf: keys)
+    }
+}

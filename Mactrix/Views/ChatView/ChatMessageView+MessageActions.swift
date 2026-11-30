@@ -44,8 +44,8 @@ struct ChatMessageActions {
     /// Whether the account bookmarked this message (MATRIX-208). The row's
     /// own room holds the event, also in a merged chat.
     var isBookmarked: Bool {
-        guard case let .eventId(eventId: eventId) = event.eventOrTransactionId, let roomId = timeline?.room.id else { return false }
-        return appState.matrixClient?.bookmarks?.isBookmarked(roomId: roomId, eventId: eventId) ?? false
+        guard let roomId = timeline?.room.id else { return false }
+        return appState.matrixClient?.bookmarks?.isBookmarked(roomId: roomId, item: event.eventOrTransactionId) ?? false
     }
 
     /// The original target of the first link the body marks as a music link

@@ -40,6 +40,26 @@ public final class BookmarksModel {
         keys.contains(BookmarkKey(roomId: roomId, eventId: eventId))
     }
 
+    /// Whether the account bookmarked the message of a timeline row: the
+    /// row's mark (MATRIX-208), on the Mac and on iOS (MATRIX-254).
+    ///
+    /// - Parameters:
+    ///   - roomId: The room that holds the event. In a merged chat, the
+    ///     member room of the row.
+    ///   - item: The row's event. A local echo has no event ID yet, so it is
+    ///     never bookmarked.
+    public func isBookmarked(roomId: String, item: MatrixRustSDK.EventOrTransactionId) -> Bool {
+        guard let key = Self.key(roomId: roomId, item: item) else { return false }
+        return keys.contains(key)
+    }
+
+    /// The bookmark key of a timeline row's event, or nil for a local echo,
+    /// which has a transaction ID only.
+    public nonisolated static func key(roomId: String, item: MatrixRustSDK.EventOrTransactionId) -> BookmarkKey? {
+        guard case let .eventId(eventId) = item else { return nil }
+        return BookmarkKey(roomId: roomId, eventId: eventId)
+    }
+
     // MARK: Reading
 
     /// Re-reads the bookmarks from the SDK's local store.
