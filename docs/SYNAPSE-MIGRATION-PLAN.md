@@ -37,6 +37,41 @@ Bridges are upstream mautrix appservices on the Synapse host (contract §11, 202
 
 Deployed: Slack (`mautrix-slack` v0.2610.0, port 29335, bot `@slackbot:davlin.io`, puppets `@slack_*`). The shared `doublepuppet` registration serves every bridge.
 
+### Google Chat (MATRIX-72, deployed 2026-11-30)
+
+Upstream state on 2026-11-30: `mautrix/googlechat` is Python only and not archived. The last release is v0.5.2 (2024-07-16). `master` has three later commits (2025-07-16), one of which forces room version 11 for new portals because room v12 breaks mautrix-python. A Go bridgev2 rewrite is on the `megabridge` branch, unreleased, last commit 2025-04-30. Beeper's `bbctl` also runs the PyPI Python package, so the Beeper hybrid on sectional-cache uses the same code.
+
+Synapse 1.165 defaults to room version 12. Because of this, the deploy pins `master` at `c3bea175061de39d537e4280d1ead83acb385b7c`, not the PyPI v0.5.2 release.
+
+| Item | Value |
+|---|---|
+| Version | `0.5.2+dev.c3bea175` (source tarball, sha256 `fc1df261b686da540913788e890faf67b5a11458ee3c693c4251d8198e1ff363`, kept in `/opt/mautrix-googlechat/src/`) |
+| Runtime | Python 3.12 venv `/opt/mautrix-googlechat/venv` (root-owned), resolved deps in `/opt/mautrix-googlechat/requirements.lock`. apt packages `libolm-dev cmake libffi-dev` for `python-olm`. |
+| Upstream bug | The package does not declare `async-timeout`, which Python 3.11+ no longer gets through aiohttp. `async-timeout==5.0.1` is installed into the venv by hand. A rebuild needs it too. |
+| Config | `/opt/mautrix-googlechat/config.yaml` (0600, `mautrix-googlechat`). Python config format: tokens under `appservice`, double puppet in `bridge.login_shared_secret_map` (same `as_token:` secret as Slack), permissions `davlin.io: user`, `@patrick:davlin.io: admin`. |
+| Encryption | `bridge.encryption` allow and default true, require false, appservice false, key sharing on, same verification levels as Slack. mautrix-python has no `self_sign` option. |
+| Registration | `/opt/mautrix-googlechat/registration.yaml`, Synapse copy `/etc/matrix-synapse/appservices/googlechat.yaml` (`root:matrix-synapse` 0640), listed in `conf.d/appservices.yaml` |
+| Database | Postgres role and DB `mautrix_googlechat` (password auth on 127.0.0.1, like Slack) |
+| Service | systemd `mautrix-googlechat.service`, user `mautrix-googlechat`, appservice on `127.0.0.1:29320` |
+| Log | text log at `/opt/mautrix-googlechat/logs/bridge.log` (rotating, 10 MB x 10), also in the journal |
+| Bot | `@googlechatbot:davlin.io`, puppets `@googlechat_*:davlin.io`, command prefix `!gc` |
+
+Backup coverage is not added yet. It needs the MATRIX-70 steps for `mautrix_googlechat` (dispatch entry, sudoers line, davbuntu loop, `tar-bridges` paths). A restore must also rebuild the venv from the tarball and `requirements.lock`.
+
+**Google Chat login (Patrick, once):**
+
+1. Start a DM with `@googlechatbot:davlin.io` in Round. The bot joins by itself.
+2. Open a private Firefox window. Chrome with Device Bound Session Credentials does not work.
+3. Log in at `https://chat.google.com`.
+4. Open the developer tools (F12), then Storage, then Cookies, then `https://chat.google.com`.
+5. Copy the values of `COMPASS`, `SSID`, `SID`, `OSID`, and `HSID`. For `COMPASS`, use the cookie with path `/`.
+6. Close the private window within a few minutes, before Google rotates the cookies.
+7. Send this to the bot (one line): `login-cookie {"compass": "...", "ssid": "...", "sid": "...", "osid": "...", "hsid": "..."}`
+8. The bot redacts the message and replies "Successfully logged in as ...". Recent chats get portals automatically.
+9. Use `ping` to check the session and `logout` to end it.
+
+The Beeper hybrid on sectional-cache keeps its own Google session. Until the cutover (MATRIX-74), the same chats show on `@pdav:beeper.com` and on `@patrick:davlin.io`.
+
 **Backup coverage (MATRIX-70, live 2026-10-23):** the nightly davbuntu run dumps each bridge DB to `dumps/mautrix_<net>-<date>.dump` (forced command `pg-dump-mautrix_<net>`), copies `/opt/mautrix-<net>/{config,registration}.yaml` to `config/<date>/bridges/` (`tar-bridges`), and `tar-config` now includes `appservices/`. Each new bridge needs its own `pg-dump-<db>` entry in `/home/synbackup/bin/dispatch.sh`, a matching exact-command line in `/etc/sudoers.d/synbackup`, its DB name in the davbuntu loop, and its paths in `tar-bridges`. The bridge config holds the crypto pickle key: losing it means resetting bridge encryption and a fresh network login.
 
 **Restore order** (failover step 3 and 4 add these):
