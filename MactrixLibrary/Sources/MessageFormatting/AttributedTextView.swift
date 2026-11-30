@@ -69,6 +69,11 @@ import SwiftUI
     /// The iOS twin of the AppKit view above, with the same public API. A
     /// non-editable `UITextView` keeps the text selectable and its links tappable,
     /// which a `UILabel` cannot do.
+    ///
+    /// A tap on a link goes to the environment's `openURL` (MATRIX-257), as a
+    /// link of a SwiftUI `Text` does. The app's action opens a Matrix link in
+    /// the app; the default action opens the link outside, as the text view
+    /// did before.
     public struct AttributedTextView: UIViewRepresentable {
         public let attributedString: NSAttributedString
 
@@ -76,8 +81,14 @@ import SwiftUI
             self.attributedString = attributedString.trimmed.withBodyTextColor
         }
 
-        public func makeUIView(context _: Context) -> UITextView {
+        public func makeCoordinator() -> LinkTapDelegate {
+            LinkTapDelegate()
+        }
+
+        public func makeUIView(context: Context) -> UITextView {
             let textView = UITextView()
+            context.coordinator.openURL = context.environment.openURL
+            textView.delegate = context.coordinator
             textView.attributedText = attributedString
 
             textView.isEditable = false
@@ -92,7 +103,8 @@ import SwiftUI
             return textView
         }
 
-        public func updateUIView(_ textView: UITextView, context _: Context) {
+        public func updateUIView(_ textView: UITextView, context: Context) {
+            context.coordinator.openURL = context.environment.openURL
             if textView.attributedText != attributedString {
                 textView.attributedText = attributedString
             }
@@ -103,6 +115,19 @@ import SwiftUI
 
             let size = textView.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
             return CGSize(width: ceil(size.width), height: ceil(size.height))
+        }
+    }
+
+    /// Sends a tap on a link of `AttributedTextView` to the SwiftUI
+    /// `openURL` action of the view's environment (MATRIX-257). Any other
+    /// text item keeps the text view's own action.
+    @MainActor
+    public final class LinkTapDelegate: NSObject, UITextViewDelegate {
+        var openURL: OpenURLAction?
+
+        public func textView(_: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
+            guard case let .link(url) = textItem.content, let openURL else { return defaultAction }
+            return UIAction { _ in openURL(url) }
         }
     }
 #endif

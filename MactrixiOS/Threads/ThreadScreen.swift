@@ -1,4 +1,5 @@
 import Core
+import MatrixRustSDK
 import Models
 import SwiftUI
 import UI
@@ -60,7 +61,19 @@ struct ThreadScreen: View {
             // there (`ThreadReplyStart`), as the Mac thread panel does.
             thread.sendReplyTo = request.quotedMessage
             timeline = thread
+            showLinkedEvent()
         }
+        .onChange(of: request.focusedEventId) {
+            showLinkedEvent()
+        }
+    }
+
+    /// Scrolls to the reply a Matrix link asked for (MATRIX-257). The
+    /// thread fill loads the whole thread, so the scroll waits for the
+    /// reply to arrive (`LiveTimeline.focusEvent(id:)`).
+    private func showLinkedEvent() {
+        guard let eventId = request.focusedEventId else { return }
+        timeline?.focusEvent(id: .eventId(eventId: eventId))
     }
 }
 

@@ -1,4 +1,5 @@
 import Core
+import Foundation
 import Observation
 
 /// The session state the placeholder root view shows. MATRIX-83 replaces the
@@ -34,6 +35,9 @@ final class RootViewModel {
     let session: SessionLifecycle
     /// MATRIX-242: the scene phases that stop and start sync.
     private let sceneObserver: SceneSyncObserver
+    /// MATRIX-257: a `matrix:` URI that the system sent the app, until the
+    /// signed-in shell opens it.
+    var sentURL: URL?
 
     init(appState: AppState) {
         self.appState = appState

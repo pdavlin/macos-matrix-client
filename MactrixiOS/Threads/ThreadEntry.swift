@@ -17,12 +17,21 @@ struct ThreadScreenRequest: Hashable, Identifiable {
     /// message (`ThreadReplyStart.quotedEventId`). Not part of the identity:
     /// an SDK item has no equality of its own.
     let quotedMessage: MatrixRustSDK.EventTimelineItem?
+    /// The thread message a Matrix link asks the thread screen to show
+    /// (MATRIX-257), or nil.
+    var focusedEventId: String?
 
     var id: String { rootEventId }
 
     /// A tap on the thread chip of `rootEventId`.
     static func chip(rootEventId: String) -> ThreadScreenRequest {
         ThreadScreenRequest(rootEventId: rootEventId, focusesComposer: false, quotedMessage: nil)
+    }
+
+    /// A Matrix link to `eventId`, a reply in the thread of `rootEventId`
+    /// (MATRIX-257): the thread opens and scrolls to the reply.
+    static func link(rootEventId: String, eventId: String) -> ThreadScreenRequest {
+        ThreadScreenRequest(rootEventId: rootEventId, focusesComposer: false, quotedMessage: nil, focusedEventId: eventId)
     }
 
     /// "Reply in Thread" on `message`, with the start that
@@ -39,6 +48,7 @@ struct ThreadScreenRequest: Hashable, Identifiable {
         lhs.rootEventId == rhs.rootEventId
             && lhs.focusesComposer == rhs.focusesComposer
             && lhs.quotedMessage?.eventOrTransactionId.id == rhs.quotedMessage?.eventOrTransactionId.id
+            && lhs.focusedEventId == rhs.focusedEventId
     }
 
     func hash(into hasher: inout Hasher) {

@@ -41,4 +41,38 @@ struct MatrixLinkParseTests {
     func otherLinksDoNotParse(_ string: String) {
         #expect(Self.parse(string) == nil)
     }
+
+    // MARK: Outside the app (MATRIX-257)
+
+    private static func outside(_ string: String) -> URL? {
+        guard let url = URL(string: string), let link = MatrixLink(url: url) else { return nil }
+        return link.outsideURL(tapped: url)
+    }
+
+    @Test(arguments: [
+        "https://matrix.to/#/!abc:davlin.io/$evt?via=davlin.io",
+        "https://matrix.to/#/%23general:davlin.io",
+        "https://matrix.to/#/@seth:davlin.io",
+    ])
+    func matrixToLinkGoesOutAsItIs(_ string: String) {
+        #expect(Self.outside(string) == URL(string: string))
+    }
+
+    /// A `matrix:` URI never goes outside: the iOS app handles the scheme.
+    /// The SDK's matrix.to permalink goes in its place, and parses back to
+    /// the same link.
+    @Test(arguments: [
+        ("matrix:u/seth:davlin.io", MatrixLink.user(id: "@seth:davlin.io")),
+        ("matrix:r/general:davlin.io", MatrixLink.room(.alias("#general:davlin.io"), eventId: nil, via: [])),
+    ])
+    func matrixUriGoesOutAsMatrixTo(_ string: String, _ expected: MatrixLink) throws {
+        let url = try #require(Self.outside(string))
+        #expect(url.scheme == "https")
+        #expect(url.host() == "matrix.to")
+        #expect(MatrixLink(url: url) == expected)
+    }
+
+    @Test func matrixUriOfARoomIdHasNoOutsideLink() {
+        #expect(Self.outside("matrix:roomid/abc:davlin.io/e/evt") == nil)
+    }
 }

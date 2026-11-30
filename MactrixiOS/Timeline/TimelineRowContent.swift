@@ -58,6 +58,8 @@ struct TimelineRowContext {
     /// MATRIX-254). The row draws the mark before its time. The row calls it
     /// as it draws, so a row draws again when the bookmarks change.
     var isBookmarked: @MainActor (MatrixRustSDK.EventOrTransactionId) -> Bool = { _ in false }
+    /// The container's `openURL` for body links (MATRIX-257, `rowOpenURL`).
+    var openURL: OpenURLAction?
 }
 
 /// Reply and send-failure actions for non-SDK rows, keyed by row id.
@@ -85,6 +87,7 @@ struct TimelineRowContent: View {
             .environment(\.ownAccountAvatarUrl, context.ownAvatarUrl)
             .environment(\.ownServiceAvatarUrl, context.ownServiceAvatarUrl())
             .environment(\.reactionEmojiName, context.reactionEmojiName)
+            .rowOpenURL(context.openURL)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 

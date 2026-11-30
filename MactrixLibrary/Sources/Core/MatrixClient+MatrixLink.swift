@@ -29,6 +29,30 @@ public extension MatrixLink {
             self = .user(id: id)
         }
     }
+
+    /// The link that opens outside the app when the app cannot open this
+    /// link itself (MATRIX-257, iOS).
+    ///
+    /// A matrix.to link opens as it is. The iOS app is the handler of the
+    /// `matrix:` scheme, so a `matrix:` URI that went outside would come back
+    /// to the app. It goes out as the SDK's matrix.to permalink of the alias
+    /// (`matrixToRoomAliasPermalink(roomAlias:)`) or the user
+    /// (`matrixToUserPermalink(userId:)`). The SDK has no permalink for a
+    /// room ID without its room, so such a URI gets nil.
+    ///
+    /// - Parameter url: the link the user tapped or the system sent.
+    func outsideURL(tapped url: URL) -> URL? {
+        guard url.scheme?.lowercased() == "matrix" else { return url }
+        let permalink: String? = switch self {
+        case let .user(userId):
+            try? matrixToUserPermalink(userId: userId)
+        case let .room(.alias(alias), _, _):
+            try? matrixToRoomAliasPermalink(roomAlias: alias)
+        case .room(.id, _, _):
+            nil
+        }
+        return permalink.flatMap(URL.init(string:))
+    }
 }
 
 public extension MatrixClient {

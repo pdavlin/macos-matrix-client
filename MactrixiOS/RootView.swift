@@ -12,13 +12,22 @@ struct RootView: View {
         // list navigation.
         SessionGate(session: model.session) {
             if let matrixClient = model.appState.matrixClient {
-                SignedInRoomNavigation(matrixClient: matrixClient) {
+                SignedInRoomNavigation(matrixClient: matrixClient, sentURL: sentURL) {
                     await model.session.retrySync()
                 }
             } else {
                 signedOut
             }
         }
+        // MATRIX-257: a `matrix:` URI from another app. It waits here until
+        // the signed-in shell shows, so a cold launch keeps it.
+        .onOpenURL { url in
+            model.sentURL = url
+        }
+    }
+
+    private var sentURL: Binding<URL?> {
+        Binding(get: { model.sentURL }, set: { model.sentURL = $0 })
     }
 
     private var signedOut: some View {

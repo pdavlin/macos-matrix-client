@@ -22,10 +22,26 @@ import UIKit
 /// has no Archive or Snooze action: it shows what the Mac writes.
 ///
 /// MATRIX-242: the list shows the client's sync line, with Retry.
+///
+/// MATRIX-257: a tap on a Matrix link in a message body opens the room, or
+/// the room at the event (`MatrixLinkNavigator`). So does a `matrix:` URI
+/// that another app sends.
 struct SignedInRoomNavigation: View {
     let matrixClient: MatrixClient
+    /// A `matrix:` URI that the system sent the app, or nil. The shell opens
+    /// it and sets it to nil.
+    @Binding var sentURL: URL?
     /// Starts sync again, for the sync line's Retry.
     let retrySync: @MainActor () async -> Void
+
+    @State private var linkNavigator: MatrixLinkNavigator
+
+    init(matrixClient: MatrixClient, sentURL: Binding<URL?>, retrySync: @escaping @MainActor () async -> Void) {
+        self.matrixClient = matrixClient
+        _sentURL = sentURL
+        self.retrySync = retrySync
+        _linkNavigator = State(initialValue: MatrixLinkNavigator(client: matrixClient))
+    }
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -57,9 +73,17 @@ struct SignedInRoomNavigation: View {
             ),
             loadMore: matrixClient.loadMoreRooms,
             roomOutsideList: roomOutsideList,
-            sync: RoomListSync(line: matrixClient.syncStatusLine, retry: retrySync)
+            sync: RoomListSync(line: matrixClient.syncStatusLine, retry: retrySync),
+            openRequest: linkNavigator.roomRequest
         ) { sidebarRoom in
             LiveRoomScreen(sidebarRoom: sidebarRoom, imageLoader: imageLoader)
+        }
+        .environment(\.matrixLinkNavigator, linkNavigator)
+        .environment(\.openURL, linkNavigator.openURLAction)
+        .onChange(of: sentURL, initial: true) {
+            guard let sentURL else { return }
+            self.sentURL = nil
+            linkNavigator.openSentURL(sentURL)
         }
         .onChange(of: storedFilter, initial: true) {
             applyFilter()
@@ -205,6 +229,9 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     private let roomOutsideList: (@MainActor (String) -> Item?)?
     /// The sync line under the list (MATRIX-242). Nil: no line.
     private let sync: RoomListSync?
+    /// A room that a Matrix link opens (MATRIX-257). Each new request opens
+    /// its room: pushed on iPhone (`RoomLinkOpening`), selected on iPad.
+    private let openRequest: RoomOpenRequest?
     private let roomDetail: (Item) -> RoomDetail
 
     @State private var selection: String?
@@ -230,6 +257,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         loadMore: (@MainActor () -> Void)? = nil,
         roomOutsideList: (@MainActor (String) -> Item?)? = nil,
         sync: RoomListSync? = nil,
+        openRequest: RoomOpenRequest? = nil,
         @ViewBuilder roomDetail: @escaping (Item) -> RoomDetail
     ) {
         self.rooms = rooms
@@ -242,6 +270,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         self.loadMore = loadMore
         self.roomOutsideList = roomOutsideList
         self.sync = sync
+        self.openRequest = openRequest
         self.roomDetail = roomDetail
         _path = State(initialValue: usesStack ? openedRoomID.map { [$0] } ?? [] : [])
         _selection = State(initialValue: usesStack ? nil : openedRoomID)
@@ -280,6 +309,21 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         }
         .sheet(isPresented: $showsSettings) {
             SettingsView()
+        }
+        .onChange(of: openRequest) {
+            guard let openRequest else { return }
+            open(openRequest.roomID)
+        }
+    }
+
+    /// Opens a room for a Matrix link (MATRIX-257). The search field closes,
+    /// so the room shows over the list.
+    private func open(_ roomID: String) {
+        isSearchPresented = false
+        if usesStack {
+            path = RoomLinkOpening.path(path, opening: roomID)
+        } else {
+            selection = roomID
         }
     }
 

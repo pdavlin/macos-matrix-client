@@ -174,3 +174,29 @@ public enum MatrixLinkPlan: Equatable, Sendable {
         return false
     }
 }
+
+/// What the iOS app does with a Matrix link (MATRIX-257).
+///
+/// It reads the Mac's plan (`MatrixLinkPlan.make`) with no merged chats:
+/// iOS has no merged timeline, so a link to a member room opens that room
+/// (MATRIX-248), and a thread reply keeps its thread root. iOS has no New
+/// Chat screen, so a link that the Mac opens there goes outside the app.
+public enum MatrixLinkPhoneRoute: Equatable, Sendable {
+    /// Open this joined room, and show the event if there is one.
+    case open(roomId: String, focus: MatrixLinkEventFocus?)
+    /// The app cannot open the link: a room the account has not joined, an
+    /// alias that did not resolve, or a user with no DM. The link opens
+    /// outside the app.
+    case outside
+
+    /// - Parameters:
+    ///   - link: the SDK's parse of the link.
+    ///   - facts: the SDK's answers about the link.
+    public static func make(link: MatrixLink, facts: MatrixLinkFacts) -> MatrixLinkPhoneRoute {
+        let plan = MatrixLinkPlan.make(link: link, address: "", facts: facts, document: MergedChatDocument())
+        guard case let .open(selection, focus) = plan, let roomId = selection.roomId else {
+            return .outside
+        }
+        return .open(roomId: roomId, focus: focus)
+    }
+}

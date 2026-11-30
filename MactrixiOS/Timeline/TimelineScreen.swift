@@ -17,6 +17,9 @@ import UIKit
 /// A thread chip or "Reply in Thread" pushes the thread screen over it
 /// (MATRIX-245, `ThreadScreen`).
 struct TimelineScreen: View {
+    /// MATRIX-257: the event a Matrix link asks this room to show.
+    @Environment(\.matrixLinkNavigator) private var linkNavigator
+
     let room: LiveRoom
     let imageLoader: (any UI.ImageLoader)?
 
@@ -48,7 +51,21 @@ struct TimelineScreen: View {
             if timeline?.room.id != room.id {
                 timeline = LiveTimeline(room: room)
             }
+            showLinkedEvent()
         }
+        .onChange(of: linkNavigator?.pendingFocus) {
+            showLinkedEvent()
+        }
+    }
+
+    /// Shows the event of a Matrix link to this room (MATRIX-257), with the
+    /// Mac's steps (`LinkEventFocusSteps`). An event that the timeline has
+    /// not loaded stays a pending scroll (`LiveTimeline.focusEvent(id:)`).
+    private func showLinkedEvent() {
+        guard let timeline, let focus = linkNavigator?.takeFocus(inRoom: room.id) else { return }
+        let steps = LinkEventFocusSteps(focus)
+        timeline.focusEvent(id: .eventId(eventId: steps.roomEventId))
+        openThread = steps.thread
     }
 }
 
@@ -213,6 +230,8 @@ struct TimelineContainer: View {
     @State private var reactionPicker: TimelineReactionPickerRequest?
 
     @AppStorage(TypographyToken.fontSizeStorageKey) private var fontSize = TypographyToken.defaultBaseFontSize
+    /// MATRIX-257: the shell's link action, handed to the cells.
+    @Environment(\.openURL) private var openURL
 
     private var typography: TimelineTypography {
         TimelineTypography(base: CGFloat(fontSize))
@@ -242,7 +261,8 @@ struct TimelineContainer: View {
             isBookmarked: { [client, roomId = timeline?.room.id] item in
                 guard let roomId, let bookmarks = client?.bookmarks else { return false }
                 return bookmarks.isBookmarked(roomId: roomId, item: item)
-            }
+            },
+            openURL: openURL
         )
     }
 

@@ -132,3 +132,56 @@ struct MatrixLinkRouteTests {
         #expect(!MatrixLinkPlan.opens(Self.userLink, inWindowOf: Self.roomId))
     }
 }
+
+/// MATRIX-257: what the iOS app does with a Matrix link, from the Mac's plan.
+struct MatrixLinkPhoneRouteTests {
+    private static let roomId = "!dreamteam:davlin.io"
+    private static let roomLink = MatrixLink.room(.id(roomId), eventId: nil, via: [])
+    private static let eventLink = MatrixLink.room(.id(roomId), eventId: "$event", via: ["davlin.io"])
+    private static let aliasLink = MatrixLink.room(.alias("#general:davlin.io"), eventId: nil, via: [])
+    private static let userLink = MatrixLink.user(id: "@seth:davlin.io")
+
+    @Test func joinedRoomOpens() {
+        let route = MatrixLinkPhoneRoute.make(link: Self.roomLink, facts: MatrixLinkFacts(roomId: Self.roomId, isJoined: true))
+        #expect(route == .open(roomId: Self.roomId, focus: nil))
+    }
+
+    @Test func resolvedAliasOpensItsRoom() {
+        let route = MatrixLinkPhoneRoute.make(link: Self.aliasLink, facts: MatrixLinkFacts(roomId: Self.roomId, isJoined: true))
+        #expect(route == .open(roomId: Self.roomId, focus: nil))
+    }
+
+    @Test func eventOpensItsRoomFocused() {
+        let route = MatrixLinkPhoneRoute.make(link: Self.eventLink, facts: MatrixLinkFacts(roomId: Self.roomId, isJoined: true))
+        #expect(route == .open(roomId: Self.roomId, focus: MatrixLinkEventFocus(roomId: Self.roomId, eventId: "$event")))
+    }
+
+    /// A merged chat on the Mac shows the thread root. iOS has no merged
+    /// timeline, so the reply keeps its root, even in a member room.
+    @Test func threadReplyKeepsItsRoot() {
+        let route = MatrixLinkPhoneRoute.make(
+            link: Self.eventLink,
+            facts: MatrixLinkFacts(roomId: Self.roomId, isJoined: true, threadRootId: "$root")
+        )
+        let focus = MatrixLinkEventFocus(roomId: Self.roomId, eventId: "$event", threadRootId: "$root")
+        #expect(route == .open(roomId: Self.roomId, focus: focus))
+    }
+
+    @Test func unjoinedRoomGoesOutside() {
+        let route = MatrixLinkPhoneRoute.make(link: Self.roomLink, facts: MatrixLinkFacts(roomId: Self.roomId, isJoined: false))
+        #expect(route == .outside)
+    }
+
+    @Test func unresolvedAliasGoesOutside() {
+        #expect(MatrixLinkPhoneRoute.make(link: Self.aliasLink, facts: MatrixLinkFacts()) == .outside)
+    }
+
+    @Test func userWithADirectRoomOpensIt() {
+        let route = MatrixLinkPhoneRoute.make(link: Self.userLink, facts: MatrixLinkFacts(directRoomId: "!dm:davlin.io"))
+        #expect(route == .open(roomId: "!dm:davlin.io", focus: nil))
+    }
+
+    @Test func userWithoutADirectRoomGoesOutside() {
+        #expect(MatrixLinkPhoneRoute.make(link: Self.userLink, facts: MatrixLinkFacts()) == .outside)
+    }
+}
