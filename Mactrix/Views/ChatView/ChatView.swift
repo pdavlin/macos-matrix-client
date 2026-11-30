@@ -43,6 +43,11 @@ struct ChatJoinedRoom: View {
         timeline.room
     }
 
+    /// The thread panel (MATRIX-169) shows a thread-focused timeline.
+    private var isThreadTimeline: Bool {
+        timeline.focusedThreadId != nil
+    }
+
     var toolbarSubtitle: String {
         guard let topic = room.room.topic() else { return "" }
         let firstLine = topic.split(whereSeparator: \.isNewline).first ?? ""
@@ -88,8 +93,11 @@ struct ChatJoinedRoom: View {
                 Logger.viewCycle.error("failed to mark room as recently visited: \(error)")
             }
         }
+        // MATRIX-265: the thread panel sends a threaded `.read` and leaves
+        // the room's fully-read marker alone (`TimelineReadReceiptRule`).
         .task(id: TimelineReadKey(count: timeline.timelineItems.count, active: appearsActive), priority: .background) {
-            guard appearsActive else { return }
+            guard appearsActive,
+                  Models.TimelineReadReceiptRule.sendsReadReceipt(isThreadTimeline: isThreadTimeline) else { return }
             do {
                 try await Task.sleep(for: .seconds(1))
                 Logger.viewCycle.debug("Mark room as read")
@@ -101,6 +109,7 @@ struct ChatJoinedRoom: View {
             }
         }
         .onDisappear {
+            guard Models.TimelineReadReceiptRule.sendsFullyReadMarker(isThreadTimeline: isThreadTimeline) else { return }
             Task {
                 guard let timeline = timeline.timeline else { return }
                 do {

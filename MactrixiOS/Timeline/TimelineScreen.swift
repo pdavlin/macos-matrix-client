@@ -73,8 +73,9 @@ struct TimelineScreen: View {
 /// `ChatJoinedRoom` sends. The room screen and the thread screen
 /// (MATRIX-245) both show one.
 ///
-/// Only a room timeline sends read receipts. The Mac thread panel sends
-/// none, so the thread screen sends none either.
+/// Only a room timeline sends read receipts. The thread screen sends none
+/// until MATRIX-260. The Mac thread panel sends a threaded `.read` and no
+/// `.fullyRead` (MATRIX-265, `TimelineReadReceiptRule`).
 struct LiveTimelineContainer: View {
     @Environment(AppState.self) private var appState
     @Environment(\.scenePhase) private var scenePhase
