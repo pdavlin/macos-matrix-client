@@ -1,6 +1,6 @@
 # Project status
 
-Snapshot of 2026-11-13, main at `d3de850` (PR #129). Plane holds the live
+Snapshot of 2026-11-30, main at `fd9fca0`. Plane holds the live
 state of each story. The contract (`docs/PROJECT_CONTRACT.md`) holds scope and
 decisions. Update this file when a milestone or an epic changes state.
 
@@ -12,8 +12,8 @@ decisions. Update this file when a milestone or an epic changes state.
 | M1 Read path | Built and merged. The manual exit day is open (MATRIX-125). The gate bars are not re-derived (MATRIX-66) |
 | M2 Send path and Mac integration | All 14 stories merged (#72 to #93). Exit checks open (MATRIX-124, 125) |
 | M3 Search and archive | Not started |
-| M4 Refinement | Not started. Room creation came forward (MATRIX-75) |
-| E-APP-05 iOS port | Code for P1 to P4 merged. Blocked on the Apple Developer Program (MATRIX-92) |
+| M4 Refinement | Not started. Room creation (MATRIX-75) and the Beeper parity set came forward: archive, snooze, bookmarks, Send Later, edit history |
+| E-APP-05 iOS port | P1 to P4, the MATRIX-238 parity audit, and stories 240 to 257 landed, many in Review. The app is named Round (MATRIX-236, 240). No device build has run. Every device check waits on MATRIX-92 (the Team ID) |
 | E-HS-01 Homeserver | davlin.io runs on Synapse on exe.dev. The failover rehearsal is open (MATRIX-23) |
 | E-HS-03 Bridges | Slack runs on davlin.io (5 workspaces). Google Chat, GroupMe, and the Beeper cutover are open |
 
@@ -60,6 +60,18 @@ Chat list (sidebar)
   the first member the filter shows. Text only. Nothing is stored. Never for
   the Inbox.
 - New chat: start a DM or a group, or join a room.
+- Archive (MATRIX-206), Snooze and Remind me later (MATRIX-207). After
+  Archive, Snooze, or Mark Read the next chat opens, and Archive All Read
+  clears the read chats (MATRIX-222). ⌘E acts on the selected chat
+  (MATRIX-235).
+- Rows show a Draft prefix and a typing state. Unanswered and Drafts
+  filters (MATRIX-224). The active filter is a tinted chip in the header
+  (MATRIX-226).
+- A low priority chat adds nothing to the rail badges or the Dock badge
+  (MATRIX-180, 184).
+- The window restores its selected chat and rail filter at launch
+  (MATRIX-175). The sidebar shows the state of the sync that runs
+  (MATRIX-237).
 
 Timeline
 
@@ -77,7 +89,19 @@ Timeline
   hover bar (MATRIX-154).
 - Back-pagination. Unable-to-decrypt and error rows.
 - Inline images and video, Quick Look, save to Downloads.
-- Threads and pins in the inspector (inherited from Mactrix).
+- Threads and pins in the inspector (inherited from Mactrix). The Threads
+  pane lists the threads of the open room (MATRIX-200). The thread panel
+  has a replies divider and loads the whole thread (MATRIX-183, 229).
+- Matrix links in message bodies open in the app (MATRIX-203). X and
+  Bluesky post links open a peek popover (MATRIX-201).
+- Music links show Artist and Song, a gradient bar, and open song.link
+  (MATRIX-178, 187, 191).
+- Edit history of a message (MATRIX-209). Code text uses Berkeley Mono when
+  it is installed (MATRIX-202).
+- The timeline scrolls under the glass composer and keeps its scroll anchor
+  during a window live resize (MATRIX-197, 198). Rolling unread and
+  reaction counts, a morphing glass composer, and the bridge network badge
+  (MATRIX-193, 194, 195).
 - Jumbo emoji: 1 to 9 emoji alone render at 40 pt (MATRIX-137). A custom
   emoji counts as an emoji (MATRIX-162). Mac only.
 - A jumped-to message flashes. An accent "New" divider glows, then dims.
@@ -93,6 +117,11 @@ Composer and message actions
 
 - Enter or Shift-Enter behavior is a setting. Drafts survive relaunch.
 - Replies, edits (Up arrow edits the last own message), redaction.
+- In a Slack room every reply goes into a thread (MATRIX-232). The first
+  reply in a new thread, and a reply to an image, go into the thread
+  (MATRIX-216).
+- The composer's emoji button opens the app's emoji picker (MATRIX-234). A
+  chat opened by any path focuses its composer (MATRIX-188).
 - Send Later (MATRIX-212): "Send Later…" in the send button's right-click
   menu, or ⌥⌘↩. The sheet has "In 1 Hour", "This Evening", "Tomorrow",
   "Next Week", a typed time, and a date picker, in the local time zone. The
@@ -134,6 +163,7 @@ Composer and message actions
 Mac platform
 
 - File, Edit, View, and Go menus. ⌘K quick switcher.
+- Go > Next Unread Chat on ⌘U (MATRIX-223).
 - Go-menu keys (MATRIX-217):
   - ⌘1 to ⌘9 select the sidebar rail items in rail order: ⌘1 is the Inbox,
     then the spaces, then the labels.
@@ -143,7 +173,8 @@ Mac platform
   - No ⌥-digit or ⌥⌘-digit key: AeroSpace takes ⌥1 to ⌥9.
 - A room in its own window, with window and sidebar-width restoration.
 - Settings: Composer and Notifications tabs.
-- Local notifications and a Dock badge that counts chats. A message
+- Local notifications show while the app is active, and Settings shows a
+  blocked row (MATRIX-215). A Dock badge counts chats. A message
   notification has Reply, Mark as Read, and Remind in 1 Hour (MATRIX-221).
 - Follow Thread and Unfollow Thread in the thread panel header and on the
   iOS thread screen, synced on the server (MSC4306). No banner for a reply
@@ -196,6 +227,9 @@ Tooling
   folder (MATRIX-128).
 - CI pins SwiftFormat 0.64.6, the local version, so `scripts/lint.sh` runs
   locally (MATRIX-134).
+- The SDK is at matrix-rust-components-swift 26.11.11 (MATRIX-211). The
+  test host has its own identity (MATRIX-213). Snapshot and CI tests do not
+  depend on the display or on timing (MATRIX-218).
 - `MatrixClient.swift` is split into topic files: Session, Sync,
   Verification, ImageCache, Actions (MATRIX-127).
 - The local snapshot suite is stable: new scrollChip references, a retry for
@@ -209,6 +243,15 @@ Tooling
 - `UICollectionView` timeline, composer, text send, replies, media view.
 - App Group store, shared keychain group, Notification Service Extension,
   pusher registration, cross-process lock.
+- The app builds as Round.app (MATRIX-240). iOS stops sync in the
+  background and shows the sync line (MATRIX-242).
+- The app icon badge counts unread chats. The inbox activity rule runs on
+  the Mac only, and the phone reads the inbox state (MATRIX-244, 248).
+- Every chat is reachable (MATRIX-247). Thread chip, thread screen, and the
+  Slack reply rule (MATRIX-245, 246).
+- Reactions work (MATRIX-249). Edit and delete own messages (MATRIX-252).
+- Jumbo emoji, Spotify titles, the own Slack image, and the bookmark mark
+  (MATRIX-254). Matrix links open in the iOS navigation (MATRIX-257).
 - No device test has run. Every device check waits on MATRIX-92.
 
 ## Incomplete work
@@ -218,28 +261,16 @@ Tooling
 | Issue | What is needed |
 |---|---|
 | MATRIX-130 | One day of use with no SIGBUS in `SidebarRoom.updateRoom` |
-| MATRIX-135, 136, 137, 138, 145 | Smoke the visual flair batch on the running app |
-| MATRIX-141, 142, 143, 144 | Smoke merged chats on the running app |
-| MATRIX-147, 148, 149 | Smoke the merged-chat member labels and workspace icons on real bridged chats, the Edit menu, and the merged-chat inspector |
-| MATRIX-150, 157 | Smoke the pinned grid spacing and the day dividers on the running app |
-| MATRIX-153, 154, 155 | Smoke Slack custom emoji in message bodies, reaction chips, and the reaction picker |
-| MATRIX-162 | Smoke a Slack message of only custom emoji: it draws large, and the row does not move when the images load |
-| MATRIX-165 | Smoke own messages in two Slack workspaces and in a merged chat: each shows the Slack profile image of its workspace. Checks 2 and 3 of `docs/research/own-service-profile.md` say why if it does not |
-| MATRIX-167 | Smoke the spaces on the rail: each Slack workspace is an item, a click filters the list, the unread marks agree with the list, the selection is there after a relaunch, and "Browse Rooms…" opens the rooms |
-| MATRIX-168 | Smoke the broadcast on the dev account: select a label with 2 scratch chats, see "Broadcast…" in the list header and in the File menu, and see neither for the Inbox. Send one message with Markdown: both chats show it one time. Clear one checkbox: that chat gets nothing. Press Escape while a run is active: the sheet asks before it stops. Then one label with a merged chat: one message, in the expected member room |
-| MATRIX-170 | Quit and relaunch two times: the rail shows the spaces at once and they do not go away, the chat rows show their workspace icons at once, and a selected space is still selected with its chats. Then leave a space (dev account): it goes off the rail and is not there after the next relaunch |
-| MATRIX-169 | Smoke threads in a Slack chat: open the panel of a root with replies and see the root and each reply; open a second thread and see its rows, not those of the first; reply to a root from the main composer and see the count under the root go up, the reply in the panel, no quoted reply in the main timeline, and a thread reply in Slack; reply from the panel composer; reply to a message with no thread and see a plain quoted reply |
+| MATRIX-266 | Smoke on the running app: the main window columns stop at a maximum width and the window does not grow |
+| MATRIX-237 | Smoke on the running app: the sidebar sync line shows the state of the sync that runs |
+| MATRIX-171 | Smoke on the running app: space data survives an offline launch, and the own service image follows a new Slack login |
 | MATRIX-173 | Smoke the thread reply notice in a scratch chat: turn the network off, reply to a thread root from the main composer with the thread panel closed, and see "Reply to thread not sent" above the composer; Open Thread shows the thread and the line goes away; close the panel, turn the network on, click Retry, and see the line go away and the reply in the thread; do it again and click Discard, and see no reply in the thread |
-| MATRIX-172 | Smoke the broadcast target list on the dev account (send nothing): select a space with more chats than the sidebar shows, set the list filter to Unread, open "Broadcast…", and see "All N chats of <name>" with every chat of the space in the list. Cancel the sheet. |
-| MATRIX-186 | Launch and quit after about 90 seconds, then launch again: the rail shows the spaces in the first frame both times, also when the spaces come late |
-| MATRIX-178 | Smoke music links in a Slack chat: a Spotify track link and an album link show a note glyph and the gradient bar of MATRIX-187, and the row does not move; a click opens song.link in the browser, and from there Apple Music opens the song and the album (this also checks the song.link form for an album); a playlist link has no glyph; right-click shows "Open Original Link" and "Copy Original Link"; Copy Text has the original URL; Settings > Appearance turns the glyph off and on with no clipped row |
-| MATRIX-187 | Smoke a Spotify track link in a Slack chat, in light and dark mode: the link text has the color of the message text (not blue) and a violet-to-sky gradient bar in place of the underline, also on each line of a link that wraps; the note glyph is violet; the row does not move; a resize of the window moves the bar with the text; a click on the link text or the glyph opens song.link, the pointer is a hand over it, and a drag from other text still selects |
-| MATRIX-217 | Smoke the Go-menu keys, one time with the composer focused and one time with the chat list focused: ⌘1 selects the Inbox and ⌘2 to ⌘9 the next rail items, with the item names in the Go menu; ⌘] and ⌘[ open the next and previous chat of the selected space and the composer takes the focus; ⇧⌘] and ⇧⌘[ step through the rail items and wrap; ⌥1 to ⌥9 still reach AeroSpace |
-| MATRIX-221 | Smoke the notification actions on the dev account, with Mactrix in the background and no window on the chat: Reply to a message sends the text to that chat, with no quote; Reply to a thread message puts the reply in its thread; Mark as Read clears the chat's unread mark and its other notifications; Remind in 1 Hour shows the chat's reminder in the chat list |
-| MATRIX-264, 261 | Set the server flag `msc4306_enabled` with Patrick present, then smoke Follow and Unfollow on the dev account (steps in the MATRIX-261 resolution comment) |
-| MATRIX-151 | Run `import-image-pack <team url>` in the Slack bridge bot's room, one time for each workspace. Say if `custom_emoji_reactions` is true |
+| MATRIX-261, 262 | Smoke on the running app: thread Follow and Unfollow on the dev account (steps in the MATRIX-261 resolution comment), and quick reactions that follow the room, its spaces, and its labels |
+| MATRIX-240, 242, 244, 245, 246, 247, 248, 249, 252, 254, 257 | Smoke on the running app: the iOS stories in Review (product name, sync line, icon badge, thread screen, Slack reply rule, all chats, Mac inbox state, reactions, edit and delete, display parity, matrix links). The simulator is the only target until MATRIX-92 |
+| MATRIX-258 | Answer the iOS decisions from the MATRIX-238 audit |
+| MATRIX-160 | Decide: report the SwiftUI text-field line-height fault to Apple, and decide about the app |
 | MATRIX-124, 66 | Run `spike/run-gate.sh` on the 120 Hz display (now also covers #99, #103, #112, and the merged timeline #115) |
-| MATRIX-125 | Daily-action keyboard checklist and a full day with Beeper closed |
+| MATRIX-125, 99 | Daily-action keyboard checklist and a full day with Beeper closed. This closes the M2 epic |
 | MATRIX-92 | Apple Developer enrollment, Team ID, keys. Then MATRIX-90, 91 |
 | MATRIX-71 | Confirm Slack backfill depth and a send from Mactrix |
 | MATRIX-23 | Pick a window for the failover rehearsal |
@@ -249,16 +280,25 @@ Tooling
 
 | Issue | Work |
 |---|---|
-| MATRIX-156 | Custom emoji in the composer (in progress) |
-| MATRIX-158 | Deterministic text-field snapshots (in progress) |
-| MATRIX-72, 73, 74 | Google Chat and GroupMe bridges, then the Beeper cutover |
+| MATRIX-269, 265, 268, 72 | In progress with agents (2026-11-30): SDK parser for matrix: URIs, thread panel read receipts, the iOS Snoozed note, the Google Chat bridge |
+| MATRIX-73, 74 | GroupMe bridge, then the Beeper cutover. Both follow MATRIX-72 |
+| MATRIX-146 | Mac notifications with sender and chat avatars |
+| MATRIX-177 | Broadcast an image to the chats of the filter |
+| MATRIX-179 | Music links phase 2 |
+| MATRIX-181 | Timeline gate quiet-machine baseline |
+| MATRIX-231 | iOS reply rows re-measure when a quote loads |
 
-### Watch list (no new evidence)
+- Blocked: MATRIX-260 (threads stay out of previews and unread counts) waits
+  on the SDK. Patrick said no to upstream work.
+- Waits on a device (MATRIX-92): MATRIX-239, 241, 243, 250, 251, 253, 255, 256.
 
+### Watch list
+
+- MATRIX-266: urgent crash, the main window grew to 14,774 pt wide. The fix
+  is in Review.
 - MATRIX-62: NSException during window layout (last seen 2026-09-15).
 - MATRIX-76: NSHostingView use-after-free in row dealloc (last seen 2026-10-23).
-- MATRIX-97: sign-in client has no session delegate. No effect while
-  davlin.io has no OIDC provider.
+- MATRIX-228: reentrant NSTableView delegate operation in the timeline.
 
 ### Known limits
 
@@ -267,17 +307,17 @@ Tooling
 - The pinned "+N" text can touch the third bubble. Tiny bubbles show
   initials that are hard to read. Both are polish items noted on MATRIX-129,
   not filed.
-- The SwiftUI text-field fault in snapshot tests (MATRIX-120) is hidden by a
-  retry, not removed (MATRIX-158).
+- The SwiftUI text-field fault in snapshot tests (MATRIX-120) is cured in
+  the tests (MATRIX-158). MATRIX-160 covers the report to Apple.
 - Animated custom emoji draw as a still image. A long emoticon alt text is
   cut to fit the square while the image loads.
 
 ### Not started
 
 - M3: local FTS5 index, in-room and global search, media browser.
-- M4: share extension, App Intents, app icon, invites. Custom emoji moved
-  into scope on 2026-11-13 (contract §11); pack management stays deferred.
+- M4: share extension, App Intents. Custom emoji moved into scope on
+  2026-11-13 (contract §11), and pack management stays deferred.
 - Deferred flair (contract §11, 2026-11-09): bubble setting, single-hue
   theme, sounds, send animation, typing bubble, send-state styling.
-- Epics MATRIX-36 (design system, first flair batch in Review), 37 (broadcast composer),
-  38 (native integration and on-device models).
+- Epics MATRIX-36 (design system), 37 (broadcast composer), 38 (native
+  integration and on-device models).
