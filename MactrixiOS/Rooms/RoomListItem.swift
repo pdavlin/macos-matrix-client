@@ -61,15 +61,27 @@ enum RoomMuteState {
 /// (`MatrixClient.visibleChatList`, `ChatListMerging.visible`), so the
 /// member rooms of a merged chat are one row, as on the Mac. iOS has no
 /// merged timeline: a merged row opens its newest member room.
+///
+/// MATRIX-268: a room carries its row's inbox note ("Snoozed until …" on
+/// the Snoozed list, `VisibleChatList.withInboxNotes`), and a merged chat
+/// carries it in its row model.
 enum RoomListChat<Item: RoomListItem>: Identifiable {
-    case room(Item)
+    case room(Item, inboxNote: String? = nil)
     case merged(MergedChatListEntry)
 
     /// The room ID, or the merged chat's ID.
     var id: String {
         switch self {
-        case let .room(room): room.id
+        case let .room(room, _): room.id
         case let .merged(merged): merged.id
+        }
+    }
+
+    /// The note the row shows under its name, or nil for none.
+    var inboxNote: String? {
+        switch self {
+        case let .room(_, note): note
+        case let .merged(merged): merged.row.inboxNote
         }
     }
 
@@ -78,7 +90,7 @@ enum RoomListChat<Item: RoomListItem>: Identifiable {
     /// the newest message, `ChatListMerging`).
     var roomToOpen: String {
         switch self {
-        case let .room(room): room.id
+        case let .room(room, _): room.id
         case let .merged(merged): merged.newestRoomId
         }
     }
@@ -86,7 +98,7 @@ enum RoomListChat<Item: RoomListItem>: Identifiable {
     /// A merged chat is a favourite when any present member is one.
     @MainActor var isFavourite: Bool {
         switch self {
-        case let .room(room): room.isFavourite
+        case let .room(room, _): room.isFavourite
         case let .merged(merged): merged.isFavourite
         }
     }
@@ -94,14 +106,14 @@ enum RoomListChat<Item: RoomListItem>: Identifiable {
     /// A merged chat is direct when the member it takes its avatar from is.
     @MainActor var isDirect: Bool {
         switch self {
-        case let .room(room): room.isDirect
+        case let .room(room, _): room.isDirect
         case let .merged(merged): merged.row.isDirect
         }
     }
 
     @MainActor var isSpace: Bool {
         switch self {
-        case let .room(room): room.isSpace
+        case let .room(room, _): room.isSpace
         case .merged: false
         }
     }
@@ -110,8 +122,8 @@ enum RoomListChat<Item: RoomListItem>: Identifiable {
 /// The iOS chat list's rows from the shared chat list (MATRIX-248).
 enum RoomListChats {
     /// Each item of the shared list as a row: a plain room as its list
-    /// item, a merged chat as itself, in the items' order. A room that
-    /// `rooms` does not hold is left out.
+    /// item with its row's inbox note, a merged chat as itself, in the
+    /// items' order. A room that `rooms` does not hold is left out.
     ///
     /// - Parameters:
     ///   - items: the shared list, favourites first
@@ -123,7 +135,7 @@ enum RoomListChats {
         return items.compactMap { item -> RoomListChat<Item>? in
             switch item {
             case let .room(entry):
-                return roomsByID[entry.id].map { RoomListChat<Item>.room($0) }
+                return roomsByID[entry.id].map { RoomListChat<Item>.room($0, inboxNote: entry.row.inboxNote) }
             case let .merged(merged):
                 return RoomListChat<Item>.merged(merged)
             }

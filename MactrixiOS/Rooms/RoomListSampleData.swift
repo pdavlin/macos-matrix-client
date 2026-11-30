@@ -79,16 +79,21 @@
         /// calls it, with no rail and no labels) over `items`. Each item's
         /// latest message is one minute older than the one before it, so
         /// the order is the SDK's recency order.
+        ///
+        /// MATRIX-268: the Snoozed list's notes (`withInboxNotes`) are
+        /// written for `newest` as now, in UTC and US English, so they do
+        /// not follow the clock or the simulator's time zone.
         static func chats(
             _ items: [SampleRoomListItem],
             merges: MergedChatDocument = sethMerge,
             inbox: InboxStateDocument = InboxStateDocument(),
             filter: ChatListFilter = .inbox
         ) -> [RoomListChat<SampleRoomListItem>] {
-            let newest = Date(timeIntervalSince1970: 1_800_000_000)
             let entries = items.filter { !$0.isSpace }.enumerated().map { index, item in
                 item.chatListEntry(lastActivity: newest.addingTimeInterval(-60 * Double(index)))
             }
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(identifier: "UTC") ?? .gmt
             let visible = ChatListMerging.visible(
                 entries: entries,
                 filter: .inbox,
@@ -98,8 +103,19 @@
                 inbox: inbox,
                 placement: filter.inboxPlacement
             )
+            .withInboxNotes(
+                placement: filter.inboxPlacement,
+                inbox: inbox,
+                merges: merges,
+                now: newest,
+                calendar: utc,
+                locale: Locale(identifier: "en_US")
+            )
             return RoomListChats.make(from: visible.ordered, rooms: items)
         }
+
+        /// The time of the newest sample message, and the sample lists' now.
+        static let newest = Date(timeIntervalSince1970: 1_800_000_000)
 
         static let all: [SampleRoomListItem] = [
             .init(id: "!fav", title: "Family", isFavourite: true, unreadMessages: 3, unreadNotifications: 3),

@@ -123,6 +123,22 @@ final class RoomListTests: XCTestCase {
         XCTAssertEqual(Item.chats(sethAndOthers, inbox: inbox, filter: .snoozed).map(\.id), ["merged-seth"])
     }
 
+    /// MATRIX-268: the Snoozed list's rows carry the Mac's "Snoozed until"
+    /// note, a room and a merged chat alike. The other lists have none.
+    func testSnoozedRowsCarryTheSnoozeNote() {
+        let now = Item.newest
+        var inbox = InboxStateDocument()
+        inbox.snooze(["!dm2"], until: now.addingTimeInterval(3600), at: now)
+        inbox.snooze(["!seth-wa", "!seth-signal"], until: now.addingTimeInterval(24 * 3600), at: now)
+
+        let snoozed = Item.chats(sethAndOthers, inbox: inbox, filter: .snoozed)
+        let notes = Dictionary(uniqueKeysWithValues: snoozed.map { ($0.id, $0.inboxNote) })
+
+        XCTAssertEqual(notes["!dm2"], "Snoozed until 9:00\u{202F}AM")
+        XCTAssertEqual(notes["merged-seth"], "Snoozed until tomorrow 8:00\u{202F}AM")
+        XCTAssertTrue(Item.chats(sethAndOthers, inbox: inbox).allSatisfy { $0.inboxNote == nil })
+    }
+
     func testRowsLeaveOutRoomsTheListDoesNotHold() {
         let items = ChatListMerging.items(entries: [Item.all[1].chatListEntry()], document: MergedChatDocument())
 

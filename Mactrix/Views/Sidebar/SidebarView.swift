@@ -61,32 +61,27 @@ struct SidebarView: View {
     /// - Parameter now: decides the rows' timestamp buckets.
     static func visibleChatList(client: MatrixClient?, windowState: WindowState, now: Date = .now) -> SidebarChatList {
         let chatRooms = client?.chatRooms ?? []
-        let merges = client?.mergedChats?.document ?? MergedChatDocument()
-        let inbox = client?.inbox?.document ?? InboxStateDocument()
-        let placement = windowState.chatListFilter.inboxPlacement
         // MATRIX-248: the rule the iOS chat list calls too. MATRIX-206,
         // MATRIX-207: archived and snoozed chats show under their own list
-        // filter only.
+        // filter only, and on the Snoozed list each row says when its
+        // snooze ends (MATRIX-268: in Core, for iOS too).
         let merged = client.map { client in
             client.visibleChatList(
                 entries: client.chatListEntries(rooms: chatRooms, now: now),
                 rail: SidebarRail.filter(client: client, windowState: windowState),
                 filter: windowState.chatListFilter,
-                labels: client.labels?.document ?? ChatLabelDocument()
+                labels: client.labels?.document ?? ChatLabelDocument(),
+                now: now
             )
         } ?? VisibleChatList(favorites: [], list: [])
         // MATRIX-212: a clock on each chat with a scheduled message.
         // MATRIX-224: the drafts, then the Unanswered and Drafts filters,
         // then the typing state of the chats that are left.
-        var visible = merged
+        let visible = merged
             .withScheduledMarks(roomIds: client?.scheduledMessages?.document.roomIds ?? [])
             .withDrafts(client?.composerDrafts.drafts ?? ChatListDrafts())
             .filtered(for: windowState.chatListFilter)
             .withTyping(client?.chatListTyping.names ?? [:])
-        if placement == .snoozed {
-            // MATRIX-207: each row says when its snooze ends.
-            visible = visible.withSnoozeNotes(inbox: inbox, merges: merges, now: now)
-        }
         return SidebarChatList(visible: visible, rooms: chatRooms)
     }
 

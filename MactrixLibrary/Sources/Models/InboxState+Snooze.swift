@@ -121,14 +121,36 @@ public extension InboxStateDocument {
 }
 
 public extension VisibleChatList where Room == ChatListItem {
+    /// The list with the notes of the list filter's placement: on the
+    /// Snoozed list, "Snoozed until …" in place of each chat's preview
+    /// (`withSnoozeNotes`). The other lists are returned as they are. The
+    /// Mac sidebar and the iOS chat list (MATRIX-268) call this rule.
+    func withInboxNotes(
+        placement: InboxPlacement,
+        inbox: InboxStateDocument,
+        merges: MergedChatDocument,
+        now: Date,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> VisibleChatList<ChatListItem> {
+        guard placement == .snoozed else { return self }
+        return withSnoozeNotes(inbox: inbox, merges: merges, now: now, calendar: calendar, locale: locale)
+    }
+
     /// The list with "Snoozed until …" in place of each chat's preview
     /// (MATRIX-207), for the Snoozed list filter.
-    func withSnoozeNotes(inbox: InboxStateDocument, merges: MergedChatDocument, now: Date) -> VisibleChatList<ChatListItem> {
+    func withSnoozeNotes(
+        inbox: InboxStateDocument,
+        merges: MergedChatDocument,
+        now: Date,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> VisibleChatList<ChatListItem> {
         func noted(_ item: ChatListItem) -> ChatListItem {
             guard let roomId = item.roomIds.first, let until = inbox.snoozedUntil(of: roomId, merges: merges) else {
                 return item
             }
-            let note = InboxTimeText.snoozed(until: until, now: now)
+            let note = InboxTimeText.snoozed(until: until, now: now, calendar: calendar, locale: locale)
             switch item {
             case var .room(entry):
                 entry.row.inboxNote = note

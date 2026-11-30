@@ -39,6 +39,8 @@ public extension MatrixClient {
     ///
     /// MATRIX-206, MATRIX-207: archived and snoozed chats show under their
     /// own list filter only. MATRIX-141: a merged chat is one item.
+    /// MATRIX-207, MATRIX-268: on the Snoozed list, each row says when its
+    /// snooze ends (`VisibleChatList.withInboxNotes`), on the Mac and on iOS.
     ///
     /// - Parameters:
     ///   - entries: the chat-list entries (`chatListEntries(rooms:now:)`).
@@ -46,21 +48,26 @@ public extension MatrixClient {
     ///   - filter: the list filter. It picks the inbox placement.
     ///   - labels: the labels document. The Inbox leaves out the rooms of
     ///     labels hidden from the Inbox.
+    ///   - now: decides the words of the "Snoozed until" notes.
     func visibleChatList(
         entries: [ChatListEntry],
         rail: ChatListRailFilter,
         filter: ChatListFilter,
-        labels: ChatLabelDocument
+        labels: ChatLabelDocument,
+        now: Date = .now
     ) -> VisibleChatList<ChatListItem> {
-        ChatListMerging.visible(
+        let merges = mergedChats?.document ?? MergedChatDocument()
+        let inbox = inbox?.document ?? InboxStateDocument()
+        return ChatListMerging.visible(
             entries: entries,
             filter: rail,
             labels: labels,
             spaces: roomAccounts.spaceMap,
-            document: mergedChats?.document ?? MergedChatDocument(),
-            inbox: inbox?.document ?? InboxStateDocument(),
+            document: merges,
+            inbox: inbox,
             placement: filter.inboxPlacement
         )
+        .withInboxNotes(placement: filter.inboxPlacement, inbox: inbox, merges: merges, now: now)
     }
 }
 

@@ -228,4 +228,50 @@ struct InboxSnoozeTests {
         #expect(visible.ordered.map(\.id) == ["!a"])
         #expect(visible.ordered.first?.row.inboxNote?.hasPrefix("Snoozed until ") == true)
     }
+
+    /// MATRIX-268: the rule the Mac sidebar and the iOS chat list call.
+    /// The Snoozed list gets the notes, with the latest end of a merged
+    /// chat's members.
+    @Test
+    func inboxNotesOnTheSnoozedList() {
+        var inbox = InboxStateDocument()
+        inbox.snooze(["!a"], until: time(60), at: time(0))
+        inbox.snooze(["!s1"], until: time(90), at: time(0))
+        inbox.snooze(["!s2"], until: time(24 * 60), at: time(0))
+        let visible = snoozedList(inbox: inbox).withInboxNotes(
+            placement: .snoozed,
+            inbox: inbox,
+            merges: Self.merges,
+            now: Self.wednesday,
+            calendar: Self.utc,
+            locale: Locale(identifier: "en_US")
+        )
+        let notes = Dictionary(uniqueKeysWithValues: visible.ordered.map { ($0.id, $0.row.inboxNote) })
+        #expect(notes["!a"] == "Snoozed until 11:30\u{202F}AM")
+        #expect(notes["m-seth"] == "Snoozed until tomorrow 10:30\u{202F}AM")
+    }
+
+    /// MATRIX-268: the other lists keep their previews.
+    @Test(arguments: [InboxPlacement.inbox, .archived])
+    func noInboxNotesOnTheOtherLists(placement: InboxPlacement) {
+        var inbox = InboxStateDocument()
+        inbox.snooze(["!a", "!s1", "!s2"], until: time(60), at: time(0))
+        let visible = snoozedList(inbox: inbox)
+            .withInboxNotes(placement: placement, inbox: inbox, merges: Self.merges, now: Self.wednesday)
+        #expect(visible.ordered.count == 2)
+        #expect(visible.ordered.allSatisfy { $0.row.inboxNote == nil })
+    }
+
+    /// The Snoozed list of "!a" and the merged chat with Seth.
+    private func snoozedList(inbox: InboxStateDocument) -> VisibleChatList<ChatListItem> {
+        ChatListMerging.visible(
+            entries: ["!a", "!s1", "!s2"].map { ChatListEntry(row: ChatListRowModel(id: $0, title: $0, preview: "Hi")) },
+            filter: .inbox,
+            labels: ChatLabelDocument(),
+            spaces: RoomSpaceMap(),
+            document: Self.merges,
+            inbox: inbox,
+            placement: .snoozed
+        )
+    }
 }

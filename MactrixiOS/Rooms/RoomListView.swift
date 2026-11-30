@@ -71,8 +71,8 @@ struct RoomListView<Item: RoomListItem>: View {
                 ForEach(section.chats) { chat in
                     NavigationLink(value: chat.roomToOpen) {
                         switch chat {
-                        case let .room(room):
-                            RoomListRow(room: room, imageLoader: imageLoader)
+                        case let .room(room, note):
+                            RoomListRow(room: room, imageLoader: imageLoader, note: note)
                         case let .merged(merged):
                             MergedChatListRow(row: merged.row, imageLoader: imageLoader)
                         }
@@ -88,9 +88,13 @@ struct RoomListView<Item: RoomListItem>: View {
 
 /// One room: the shared `UI.RoomRow` (avatar, DM or room placeholder icon,
 /// bold title and badge when unread) plus a muted indicator.
+///
+/// MATRIX-268: on the Snoozed list, the row's inbox note ("Snoozed until
+/// …", the Mac row's text) shows under the name. Other rows have one line.
 struct RoomListRow<Item: RoomListItem>: View {
     let room: Item
     let imageLoader: (any UI.ImageLoader)?
+    var note: String?
 
     var body: some View {
         UI.RoomRow(
@@ -98,7 +102,8 @@ struct RoomListRow<Item: RoomListItem>: View {
             avatarUrl: room.avatarUrl,
             roomInfo: room.info,
             imageLoader: imageLoader,
-            joinRoom: nil
+            joinRoom: nil,
+            note: note
         )
         .modifier(RoomRowMuteMark(isMuted: room.isMuted))
         .accessibilityIdentifier("roomRow")
@@ -113,6 +118,9 @@ struct RoomListRow<Item: RoomListItem>: View {
 /// the counts of the members that are not muted add up, and the row is
 /// muted when every member is. The badge is gray only when the row is
 /// muted, as the Mac's count capsule.
+///
+/// MATRIX-268: on the Snoozed list, the row's inbox note shows under the
+/// name, as on a room row.
 struct MergedChatListRow: View {
     let row: ChatListRowModel
     let imageLoader: (any UI.ImageLoader)?
@@ -121,9 +129,7 @@ struct MergedChatListRow: View {
 
     var body: some View {
         Label {
-            Text(row.title)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            UI.RoomRowTitle(title: row.title, note: row.inboxNote)
         } icon: {
             UI.AvatarImage(avatarUrl: row.avatarUrl, imageLoader: imageLoader) {
                 RoundedRectangle(cornerRadius: 4)

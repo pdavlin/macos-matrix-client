@@ -6,7 +6,8 @@ import UIKit
 import XCTest
 
 /// MATRIX-248: the chat list with a merged chat as one row, the Archived
-/// list and its empty state, the Snoozed empty state, and the search
+/// list and its empty state, the Snoozed list (MATRIX-268: the "Snoozed
+/// until" note under each name) and its empty state, and the search
 /// results with a merged chat and the archived and snoozed marks, in light
 /// and dark.
 ///
@@ -44,6 +45,16 @@ final class RoomListInboxSnapshotTests: XCTestCase {
         assertSnapshot(of: archivedShell(), as: image(.dark), named: "dark")
     }
 
+    /// MATRIX-268: each row of the Snoozed list says when its snooze ends,
+    /// a room and a merged chat alike.
+    func testSnoozedListLight() {
+        assertSnapshot(of: snoozedShell(), as: image(.light), named: "light")
+    }
+
+    func testSnoozedListDark() {
+        assertSnapshot(of: snoozedShell(), as: image(.dark), named: "dark")
+    }
+
     func testNoArchivedChats() {
         assertSnapshot(of: emptyShell(.archived), as: image(.light), named: "light")
     }
@@ -79,6 +90,16 @@ final class RoomListInboxSnapshotTests: XCTestCase {
 
     private func archivedShell() -> some View {
         shell(filter: .archived, chats: Item.chats(Self.rooms, inbox: Self.inbox, filter: .archived))
+    }
+
+    /// "!dm2" is snoozed for an hour and the merged chat with Seth until
+    /// tomorrow, from the sample lists' now.
+    private func snoozedShell() -> some View {
+        let now = Item.newest
+        var inbox = InboxStateDocument()
+        inbox.snooze(["!dm2"], until: now.addingTimeInterval(3600), at: now)
+        inbox.snooze(["!seth-wa", "!seth-signal"], until: now.addingTimeInterval(24 * 3600), at: now)
+        return shell(filter: .snoozed, chats: Item.chats(Self.rooms, inbox: inbox, filter: .snoozed))
     }
 
     private func emptyShell(_ filter: ChatListFilter) -> some View {
