@@ -271,7 +271,11 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
         case .replyInThread: replyInThread()
         case let .toggleReaction(key): toggleReaction(key: key)
         case .openReactionPicker: context.openReactionPicker(TimelineReactionPickerRequest(itemId: event.eventOrTransactionId))
-        case .pin, .edit, .forward, .copyText, .copyLink, .unpin, .quickLook, .playInline, .saveToDownloads, .redact,
+        // MATRIX-252: the composer starts edit mode, and the container shows
+        // the delete confirmation. Both are the Mac's shared calls.
+        case .edit: context.timeline?.requestEdit(of: event)
+        case .redact: context.timeline?.requestRedaction(of: event.eventOrTransactionId, isOwn: event.isOwn)
+        case .pin, .forward, .copyText, .copyLink, .unpin, .quickLook, .playInline, .saveToDownloads,
              .copyMessages, .openOriginalLink, .copyOriginalLink, .bookmark, .removeBookmark, .showEditHistory:
             break
         }
@@ -328,8 +332,12 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
     /// The message as the shared action model reads it for the long-press
     /// menu. Not `actionSubject`: that one would add the Mac's right-click
     /// menu to the row.
+    ///
+    /// MATRIX-252: the room's redact permission, its own part only
+    /// (`TimelineEditMenu`).
     private var menuSubject: MessageActionSubject {
-        var subject = MessageActionSubject(event: event, msg: msgLike, pinnedEventIds: [], redactPermission: .none)
+        let redactPermission = context.timeline?.room.redactPermission.ownMessagesOnly ?? .none
+        var subject = MessageActionSubject(event: event, msg: msgLike, pinnedEventIds: [], redactPermission: redactPermission)
         subject.repliesInThreads = context.repliesInThreads
         return subject
     }
@@ -435,17 +443,23 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
         .contextMenu {
             // MATRIX-249: the reactions first, as the Mac hover row starts
             // with them.
-            TimelineReactionMenuSection(subject: menuSubject, reactions: event.reactions, context: context, perform: perform)
+            let subject = menuSubject
+            TimelineReactionMenuSection(subject: subject, reactions: event.reactions, context: context, perform: perform)
             ForEach(replyActions, id: \.self) { action in
-                Button(
-                    UI.MessageActionPresentation.title(of: action),
-                    systemImage: UI.MessageActionPresentation.systemImage(of: action) ?? "arrowshape.turn.up.left"
-                ) {
-                    perform(action)
-                }
+                TimelineMenuActionButton(action: action, perform: perform)
+            }
+            // MATRIX-252: Edit after the replies, Delete last after a
+            // divider, as in the Mac menu.
+            let editActions = TimelineEditMenu.actions(for: subject)
+            if editActions.contains(.edit) {
+                TimelineMenuActionButton(action: .edit, perform: perform)
             }
             if let copyableText {
                 TimelineCopyButton(text: copyableText)
+            }
+            if editActions.contains(.redact) {
+                Divider()
+                TimelineMenuActionButton(action: .redact, perform: perform)
             }
         }
     }
@@ -475,17 +489,6 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
             }
         }
         .padding(.bottom, 10)
-    }
-}
-
-/// The Copy action of a message's context menu.
-struct TimelineCopyButton: View {
-    let text: String
-
-    var body: some View {
-        Button("Copy", systemImage: "doc.on.doc") {
-            UIPasteboard.general.string = text
-        }
     }
 }
 

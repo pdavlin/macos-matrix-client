@@ -1,5 +1,6 @@
 import Core
 import MatrixRustSDK
+import Models
 import OSLog
 
 /// The composer's target for a live room or thread (MATRIX-86, MATRIX-245).
@@ -15,9 +16,17 @@ import OSLog
 /// goes into the thread of its target through a thread-focused SDK
 /// timeline. Any other reply from the room timeline is a plain reply. On a
 /// thread timeline every message goes into its thread.
+///
+/// MATRIX-252: the row's Edit action sets the shared
+/// `LiveTimeline.pendingComposerEdit` (`requestEdit(of:)`). The composer
+/// takes it from here, and the save goes through the shared
+/// `LiveTimeline.edit(_:with:)`, as on the Mac.
 @MainActor
 final class LiveComposerTarget: ComposerTarget {
     struct TimelineNotReadyError: Error {}
+
+    /// The edit to save is not the one the composer started.
+    struct UnknownEditError: Error {}
 
     /// The `openThreadRoot` that the composer gives the shared route: always
     /// nil. The Mac passes the thread its panel shows beside the room
@@ -27,9 +36,18 @@ final class LiveComposerTarget: ComposerTarget {
     nonisolated static let openThreadRoot: String? = nil
 
     let timeline: LiveTimeline
+    /// The client whose image packs resolve the `:name:` tokens of an edit
+    /// (MATRIX-156), as on the Mac. Nil before a session is restored.
+    let client: MatrixClient?
 
-    init(timeline: LiveTimeline) {
+    /// The SDK side of the edit in progress (MATRIX-252).
+    private var editTarget: MessageEditTarget?
+    /// The reply target from before the edit, or nil.
+    private var suspendedReply: MatrixRustSDK.EventTimelineItem?
+
+    init(timeline: LiveTimeline, client: MatrixClient? = nil) {
         self.timeline = timeline
+        self.client = client
     }
 
     var reply: ComposerReply? {
@@ -61,5 +79,38 @@ final class LiveComposerTarget: ComposerTarget {
         } catch {
             Logger.composerIOS.warning("failed to send typing notice: \(error)")
         }
+    }
+
+    // MARK: - Edit (MATRIX-252)
+
+    var pendingEditId: String? {
+        timeline.pendingComposerEdit?.id
+    }
+
+    func takePendingEdit() -> ComposerEditRequest? {
+        guard let target = timeline.pendingComposerEdit else { return nil }
+        timeline.pendingComposerEdit = nil
+        editTarget = target
+        // MATRIX-156: the save resolves emoji against the message's room.
+        client?.loadImagePacks(forRoom: timeline.room.id)
+        return ComposerEditRequest(id: target.id, kind: target.kind, originalDraftText: target.originalDraftText)
+    }
+
+    func suspendReply() {
+        suspendedReply = timeline.sendReplyTo
+        timeline.sendReplyTo = nil
+    }
+
+    func resumeReply(restores: Bool) {
+        if restores {
+            timeline.sendReplyTo = suspendedReply
+        }
+        suspendedReply = nil
+    }
+
+    func saveEdit(_ request: ComposerEditRequest, content: ComposerEditContent) async throws {
+        guard let target = editTarget, target.id == request.id else { throw UnknownEditError() }
+        let packs = client?.imagePacks.packs(forRoom: timeline.room.id) ?? []
+        try await timeline.edit(target, with: content.resolvingEmoji(in: packs))
     }
 }

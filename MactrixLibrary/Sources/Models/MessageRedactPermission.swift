@@ -20,6 +20,15 @@ public struct MessageRedactPermission: Equatable, Sendable {
     /// failed read.
     public static let none = Self(canRedactOwn: false, canRedactOther: false)
 
+    /// The same permission without the moderator part: the account may
+    /// redact its own messages when the power levels allow it, and no other
+    /// messages. The iOS fence takes delete of own messages only (MATRIX-252,
+    /// contract §11 row of 2026-11-25), so the iOS menu gives the action
+    /// model this value.
+    public var ownMessagesOnly: Self {
+        Self(canRedactOwn: canRedactOwn, canRedactOther: false)
+    }
+
     /// Whether the account may redact a message.
     /// - Parameter isOwn: Whether the account sent the message.
     public func allows(isOwn: Bool) -> Bool {

@@ -1,0 +1,121 @@
+import Core
+import Models
+import SwiftUI
+import UI
+import UIKit
+
+// MATRIX-252: edit and delete of own messages on iOS. The long-press menu
+// takes Edit and Delete from the shared action model. Edit sets the shared
+// `LiveTimeline.pendingComposerEdit` (`requestEdit(of:)`), and the composer
+// saves through `LiveTimeline.edit(_:with:)`. Delete sets the shared
+// `LiveTimeline.pendingRedaction` (`requestRedaction(of:isOwn:)`), and the
+// confirmation calls `LiveTimeline.confirmRedaction(_:reason:)`. These are
+// the Mac's paths (MATRIX-109, MATRIX-110).
+
+/// The Edit and Delete entries of the iOS long-press menu (MATRIX-252).
+///
+/// The shared action model decides them, as it decides the Mac right-click
+/// menu (`MessageActionModel`, surface `.contextMenu`):
+/// - Edit: an own message that the SDK marks editable, with content the
+///   composer can edit (`MessageActionSubject.isEditable`). A bridge that
+///   cannot take an edit makes the SDK say no, as on the Mac.
+/// - Delete: a message the power levels let the account redact. The iOS
+///   fence takes own messages only, so the row gives the model the
+///   permission's own part (`MessageRedactPermission.ownMessagesOnly`).
+enum TimelineEditMenu {
+    /// - Parameter subject: the message, with the own part of the room's
+    ///   redact permission.
+    /// - Returns: the enabled edit actions, in menu order: `.edit`, then
+    ///   `.redact`.
+    static func actions(for subject: MessageActionSubject) -> [MessageAction] {
+        MessageActionModel.items(for: subject, on: .contextMenu)
+            .filter { $0.isEnabled && ($0.action == .edit || $0.action == .redact) }
+            .map(\.action)
+    }
+}
+
+/// One action of the long-press menu as a button with the shared title and
+/// icon (MATRIX-245, MATRIX-252). Delete is destructive, so the system draws
+/// it in red.
+struct TimelineMenuActionButton: View {
+    let action: MessageAction
+    let perform: @MainActor (MessageAction) -> Void
+
+    var body: some View {
+        Button(
+            UI.MessageActionPresentation.title(of: action),
+            systemImage: UI.MessageActionPresentation.systemImage(of: action) ?? "arrowshape.turn.up.left",
+            role: action == .redact ? .destructive : nil
+        ) {
+            perform(action)
+        }
+    }
+}
+
+/// The Copy action of a message's context menu.
+struct TimelineCopyButton: View {
+    let text: String
+
+    var body: some View {
+        Button("Copy", systemImage: "doc.on.doc") {
+            UIPasteboard.general.string = text
+        }
+    }
+}
+
+/// The delete confirmation of one timeline (MATRIX-252), and the alert when
+/// the delete fails. The iOS twin of the Mac `TimelineActionSheets`.
+///
+/// The Mac asks once in a sheet, with an optional reason, and Cancel is its
+/// default button. iOS asks once in a confirmation dialog: the question and
+/// the note of the Mac sheet, a destructive Delete, and Cancel. The dialog
+/// has no reason field: the iOS fence deletes own messages only, and a
+/// reason is a moderator's note. A Delete sends no reason.
+///
+/// The request lives on the timeline, not in a row, because a cell is
+/// recycled or reconfigured at any update.
+struct TimelineRedactionConfirmation: ViewModifier {
+    let timeline: LiveTimeline?
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                UI.MessageRedactionSheet.title,
+                isPresented: Binding(
+                    get: { timeline?.pendingRedaction != nil },
+                    set: { if !$0 { timeline?.cancelRedaction() } }
+                ),
+                titleVisibility: .visible,
+                presenting: timeline?.pendingRedaction
+            ) { request in
+                // The Mac sheet's button.
+                Button("Delete", role: .destructive) {
+                    timeline?.confirmRedaction(request, reason: "")
+                }
+                Button("Cancel", role: .cancel) {
+                    timeline?.cancelRedaction()
+                }
+            } message: { request in
+                Text(UI.MessageRedactionSheet.explanation(isOwn: request.isOwn))
+            }
+            .alert(
+                "Could not delete the message",
+                isPresented: Binding(
+                    get: { timeline?.redactionFailure != nil },
+                    set: { if !$0 { timeline?.redactionFailure = nil } }
+                ),
+                presenting: timeline?.redactionFailure
+            ) { _ in
+                Button("OK") { timeline?.redactionFailure = nil }
+            } message: { failure in
+                Text(failure)
+            }
+    }
+}
+
+extension View {
+    /// Adds the delete confirmation of `timeline` (MATRIX-252).
+    func timelineRedactionConfirmation(timeline: LiveTimeline?) -> some View {
+        modifier(TimelineRedactionConfirmation(timeline: timeline))
+    }
+}

@@ -1,4 +1,5 @@
 import Foundation
+import Models
 import Observation
 import OSLog
 
@@ -16,6 +17,17 @@ enum ComposerRules {
     static func canSend(text: String, isSending: Bool) -> Bool {
         !isSending && outgoingBody(text) != nil
     }
+
+    /// The send button in edit mode (MATRIX-252). An edit cannot empty a
+    /// text message (`ComposerEdit.saveDecision` keeps editing), so a blank
+    /// text disables the button. A blank caption removes the caption.
+    static func canSaveEdit(kind: ComposerEditKind, text: String, isSending: Bool) -> Bool {
+        if isSending { return false }
+        switch kind {
+        case .message: return outgoingBody(text) != nil
+        case .caption: return true
+        }
+    }
 }
 
 /// The message a send will reply to, reduced to what the preview bar draws.
@@ -24,6 +36,30 @@ struct ComposerReply: Equatable {
     let id: String
     let senderName: String
     let preview: String
+}
+
+/// A message the composer edits (MATRIX-252), with no SDK types. The live
+/// target keeps the SDK side (`Core.MessageEditTarget`) under `id`.
+struct ComposerEditRequest: Equatable {
+    /// The event or transaction ID of the message.
+    let id: String
+    /// Whether the edit replaces the body or the caption.
+    let kind: ComposerEditKind
+    /// The text the composer starts with, as draft text.
+    let originalDraftText: String
+}
+
+/// One edit in the composer (MATRIX-252): the message, and the text from
+/// before the edit, which comes back when the edit ends. The iOS twin of the
+/// Mac `ComposerEditSession`.
+struct ComposerEditState: Equatable {
+    let request: ComposerEditRequest
+    let previousText: String
+
+    /// The one-line preview of the original text that the edit bar shows.
+    var previewText: String {
+        ComposerEdit.previewText(fromDraftText: request.originalDraftText)
+    }
 }
 
 /// What the composer sends through (MATRIX-86). The live target wraps the
@@ -39,25 +75,66 @@ protocol ComposerTarget: AnyObject {
     func send(body: String) async throws
     /// The user typed into a non-empty composer.
     func noteTyping() async
+
+    // MARK: Edit (MATRIX-252)
+
+    /// The ID of the edit that a message action asked for, or nil. The
+    /// composer watches it.
+    var pendingEditId: String? { get }
+    /// Returns the edit that a message action asked for, and clears it.
+    func takePendingEdit() -> ComposerEditRequest?
+    /// Puts the reply target aside while an edit runs, as the Mac composer
+    /// does: Send never sends an edit with a reply bar on screen.
+    func suspendReply()
+    /// Ends the reply pause. `restores` puts the reply from before the edit
+    /// back. False drops it, because a new reply took its place.
+    func resumeReply(restores: Bool)
+    /// Sends the edit through the shared `LiveTimeline.edit(_:with:)`.
+    func saveEdit(_ request: ComposerEditRequest, content: ComposerEditContent) async throws
 }
 
-/// The composer's text and send state (MATRIX-86).
+/// The defaults for a target with no edits: the DEBUG fixture.
+extension ComposerTarget {
+    var pendingEditId: String? { nil }
+
+    func takePendingEdit() -> ComposerEditRequest? {
+        nil
+    }
+
+    func suspendReply() {}
+
+    func resumeReply(restores _: Bool) {}
+
+    func saveEdit(_: ComposerEditRequest, content _: ComposerEditContent) async throws {}
+}
+
+/// The composer's text and send state (MATRIX-86), and its edit mode
+/// (MATRIX-252).
 @MainActor @Observable
 final class ComposerModel {
     var text = ""
     private(set) var isSending = false
+    /// The edit in progress, or nil.
+    private(set) var edit: ComposerEditState?
 
     var canSend: Bool {
-        ComposerRules.canSend(text: text, isSending: isSending)
+        if let edit {
+            return ComposerRules.canSaveEdit(kind: edit.request.kind, text: text, isSending: isSending)
+        }
+        return ComposerRules.canSend(text: text, isSending: isSending)
     }
 
-    /// Sends the text through `target`.
+    /// Sends the text through `target`, or saves the edit in edit mode.
     ///
     /// The field clears at once, so the next message can start while this one
     /// is enqueued. When the enqueue fails, nothing reached the send queue, so
     /// no local echo carries a retry: the text comes back unless the user has
     /// typed something new, and the reply target stays.
     func send(to target: ComposerTarget) async {
+        if let edit {
+            await saveEdit(edit, to: target)
+            return
+        }
         guard !isSending, let body = ComposerRules.outgoingBody(text) else { return }
         let draft = text
         isSending = true
@@ -71,6 +148,72 @@ final class ComposerModel {
             if text.isEmpty {
                 text = draft
             }
+        }
+    }
+
+    // MARK: - Edit mode (MATRIX-252)
+
+    /// Starts the edit that a message action asked for, if there is one. The
+    /// field holds the original text. The reply and the text from before
+    /// wait until the edit ends. A second edit keeps the text and the reply
+    /// from before the first one, as on the Mac.
+    ///
+    /// - Returns: true if an edit started.
+    @discardableResult
+    func beginPendingEdit(from target: ComposerTarget) -> Bool {
+        guard let request = target.takePendingEdit() else { return false }
+        if edit == nil {
+            target.suspendReply()
+        }
+        edit = ComposerEditState(request: request, previousText: edit?.previousText ?? text)
+        text = request.originalDraftText
+        return true
+    }
+
+    /// Leaves edit mode and puts back the text and the reply from before the
+    /// edit. The cancel button and a finished save both end here.
+    func endEdit(target: ComposerTarget) {
+        guard let edit else { return }
+        self.edit = nil
+        text = edit.previousText
+        target.resumeReply(restores: true)
+    }
+
+    /// A Reply chosen in edit mode ends the edit and keeps the new reply, as
+    /// on the Mac.
+    func leaveEditForReply(target: ComposerTarget) {
+        guard let edit, target.reply != nil else { return }
+        self.edit = nil
+        text = edit.previousText
+        target.resumeReply(restores: false)
+    }
+
+    /// Send in edit mode. `ComposerEdit.saveDecision` decides, as on the
+    /// Mac. On a failure the composer stays in edit mode, so nothing is lost.
+    private func saveEdit(_ edit: ComposerEditState, to target: ComposerTarget) async {
+        guard !isSending else { return }
+        let decision = ComposerEdit.saveDecision(
+            kind: edit.request.kind,
+            originalDraftText: edit.request.originalDraftText,
+            draftText: text
+        )
+        switch decision {
+        case .keepEditing:
+            return
+        case .finishWithoutSending:
+            endEdit(target: target)
+        case let .send(content):
+            isSending = true
+            defer { isSending = false }
+            do {
+                try await target.saveEdit(edit.request, content: content)
+            } catch {
+                Logger.composerIOS.error("failed to edit message: \(error)")
+                return
+            }
+            // The user can start another edit while the call runs.
+            guard self.edit == edit else { return }
+            endEdit(target: target)
         }
     }
 }

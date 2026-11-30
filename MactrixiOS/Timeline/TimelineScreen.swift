@@ -139,7 +139,7 @@ struct LiveTimelineContainer: View {
         .onAppear {
             if feed?.timeline !== timeline {
                 feed = LiveTimelineFeed(timeline: timeline)
-                composerTarget = LiveComposerTarget(timeline: timeline)
+                composerTarget = LiveComposerTarget(timeline: timeline, client: appState.matrixClient)
             }
         }
         // The account's recent emoji rank the quick reactions (MATRIX-262)
@@ -276,6 +276,8 @@ struct TimelineContainer: View {
                 }
             }
         }
+        // MATRIX-252: Delete in a message's long-press menu.
+        .timelineRedactionConfirmation(timeline: timeline)
     }
 }
 

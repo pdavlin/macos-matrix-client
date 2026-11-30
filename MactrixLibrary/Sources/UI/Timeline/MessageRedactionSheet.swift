@@ -32,7 +32,15 @@ public struct MessageRedactionSheet: View {
         self.onCancel = onCancel
     }
 
-    private var explanation: LocalizedStringKey {
+    /// The question the confirmation asks. The iOS confirmation dialog
+    /// (MATRIX-252) asks it too.
+    public static let title: LocalizedStringKey = "Delete this message?"
+
+    /// The note under the question. The iOS confirmation dialog
+    /// (MATRIX-252) shows it too.
+    ///
+    /// - Parameter isOwn: Whether the signed-in account sent the message.
+    public static func explanation(isOwn: Bool) -> LocalizedStringKey {
         isOwn
             ? "The message is removed for everyone in the room. Bridged chats remove it where they can."
             : "You delete another person's message as a moderator. The message is removed for everyone in the room."
@@ -40,11 +48,11 @@ public struct MessageRedactionSheet: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("Delete this message?", systemImage: "trash")
+            Label(Self.title, systemImage: "trash")
                 .font(.title2)
                 .bold()
 
-            Text(explanation)
+            Text(Self.explanation(isOwn: isOwn))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
