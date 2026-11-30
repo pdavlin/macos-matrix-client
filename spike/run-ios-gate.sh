@@ -64,7 +64,7 @@ xcodebuild build \
     -destination "generic/platform=iOS Simulator" \
     -derivedDataPath "$WORK_DIR/DerivedData" \
     CODE_SIGNING_ALLOWED=NO >"$BUILD_LOG" 2>&1
-APP="$WORK_DIR/DerivedData/Build/Products/Debug-iphonesimulator/Mactrix.app"
+APP="$WORK_DIR/DerivedData/Build/Products/Debug-iphonesimulator/Round.app"
 
 if [[ -z "$UDID" ]]; then
     echo "==> creating a $DEVICE_TYPE simulator"

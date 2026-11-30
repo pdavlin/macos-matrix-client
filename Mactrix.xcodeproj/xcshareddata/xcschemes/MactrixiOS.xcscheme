@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "65E75D14ED38EA29CC78B9E1"
-               BuildableName = "Mactrix.app"
+               BuildableName = "Round.app"
                BlueprintName = "MactrixiOS"
                ReferencedContainer = "container:Mactrix.xcodeproj">
             </BuildableReference>
@@ -57,7 +57,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "65E75D14ED38EA29CC78B9E1"
-            BuildableName = "Mactrix.app"
+            BuildableName = "Round.app"
             BlueprintName = "MactrixiOS"
             ReferencedContainer = "container:Mactrix.xcodeproj">
          </BuildableReference>
@@ -74,7 +74,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "65E75D14ED38EA29CC78B9E1"
-            BuildableName = "Mactrix.app"
+            BuildableName = "Round.app"
             BlueprintName = "MactrixiOS"
             ReferencedContainer = "container:Mactrix.xcodeproj">
          </BuildableReference>

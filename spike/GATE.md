@@ -683,7 +683,7 @@ cost.** It needs a signing team; a personal team is enough for a phone of your o
 2. Install and run, with the phone unlocked, on a charger, with Low Power Mode off (it caps the
    display at 60Hz):
    ```
-   xcrun devicectl device install app --device <phone> build/gate-device/Build/Products/Debug-iphoneos/Mactrix.app
+   xcrun devicectl device install app --device <phone> build/gate-device/Build/Products/Debug-iphoneos/Round.app
    xcrun devicectl device process launch --console --terminate-existing --device <phone> \
        io.davlin.matrixclient.ios -TimelineGate
    ```
