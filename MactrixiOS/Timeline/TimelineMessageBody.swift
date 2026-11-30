@@ -8,6 +8,9 @@ import UI
 /// label for kinds outside the M1 read path.
 struct TimelineMessageBody: View {
     let kind: MatrixRustSDK.MsgLikeKind
+    /// The body of the row's height fingerprint: it holds the jumbo emoji
+    /// decision (MATRIX-254).
+    let bodyGeometry: MessageBodyGeometry
     let context: TimelineRowContext
 
     var body: some View {
@@ -43,6 +46,7 @@ struct TimelineMessageBody: View {
             TimelineFormattedText(
                 text: content.body,
                 html: content.formatted?.format == .html ? content.formatted?.body : nil,
+                bodyGeometry: bodyGeometry,
                 imageLoader: context.imageLoader
             )
         case let .notice(content):

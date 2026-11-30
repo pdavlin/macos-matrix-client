@@ -79,6 +79,9 @@ final class TimelineCollectionController: NSObject {
     var widthRemeasureQueue: [String] = []
     /// The anchor a width change holds, restored after the pass.
     var widthChangeAnchor: WidthChangeAnchor?
+    /// The keys of the music link titles that arrived since the last
+    /// re-measure (MATRIX-254, `TimelineCollectionMusicLinkTitles.swift`).
+    var pendingMusicLinkTitleKeys: [String] = []
 
     /// Offscreen measurement. One view type for cells and measurement, so a
     /// measured height is the drawn height. A measured row runs none of its
@@ -104,6 +107,7 @@ final class TimelineCollectionController: NSObject {
         configureCollectionView()
         rebuildSnapshot()
         observeFeed()
+        listenForMusicLinkTitles()
         scheduleScrollReport()
     }
 

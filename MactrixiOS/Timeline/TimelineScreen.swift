@@ -148,6 +148,12 @@ struct LiveTimelineContainer: View {
         .task(priority: .utility) {
             await appState.matrixClient?.loadRecentEmojisIfNeeded()
         }
+        // MATRIX-165, MATRIX-254: the own Slack image of the room's
+        // workspace, for own messages. A chat open is the trigger, as on the
+        // Mac; the store reads only when its answer is absent or old.
+        .task(id: timeline.room.id, priority: .utility) {
+            appState.matrixClient?.loadOwnServiceAvatar(forRoom: timeline.room.id)
+        }
         .task(id: ReadKey(count: timeline.timelineItems.count, active: scenePhase == .active), priority: .background) {
             guard isRoomTimeline, scenePhase == .active else { return }
             do {
@@ -228,7 +234,15 @@ struct TimelineContainer: View {
             openThread: openThread,
             focusComposer: focusComposer,
             client: client,
-            openReactionPicker: { reactionPicker = $0 }
+            openReactionPicker: { reactionPicker = $0 },
+            ownServiceAvatarUrl: { [client, roomId = timeline?.room.id] in
+                guard let client, let roomId else { return nil }
+                return client.ownServiceAvatars.avatarUrl(forRoom: roomId)
+            },
+            isBookmarked: { [client, roomId = timeline?.room.id] item in
+                guard let roomId, let bookmarks = client?.bookmarks else { return false }
+                return bookmarks.isBookmarked(roomId: roomId, item: item)
+            }
         )
     }
 

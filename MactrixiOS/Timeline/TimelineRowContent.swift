@@ -49,6 +49,15 @@ struct TimelineRowContext {
     /// Shows the reaction picker sheet on a message: "Add Reaction…" in the
     /// long-press menu (MATRIX-249).
     var openReactionPicker: @MainActor (TimelineReactionPickerRequest) -> Void = { _ in }
+    /// The user's own image on the service of this timeline's room: the
+    /// Slack image of its workspace (MATRIX-165, MATRIX-254). An own message
+    /// draws it first. The row calls it as it draws, so a row reads the
+    /// client's observable store and draws again when the answer arrives.
+    var ownServiceAvatarUrl: @MainActor () -> String? = { nil }
+    /// Whether the account bookmarked the event of a row (MATRIX-208,
+    /// MATRIX-254). The row draws the mark before its time. The row calls it
+    /// as it draws, so a row draws again when the bookmarks change.
+    var isBookmarked: @MainActor (MatrixRustSDK.EventOrTransactionId) -> Bool = { _ in false }
 }
 
 /// Reply and send-failure actions for non-SDK rows, keyed by row id.
@@ -74,6 +83,7 @@ struct TimelineRowContent: View {
             .environment(\.timelineTypography, context.typography)
             .environment(\.timelineShowsReadReceipts, context.showsReadReceipts)
             .environment(\.ownAccountAvatarUrl, context.ownAvatarUrl)
+            .environment(\.ownServiceAvatarUrl, context.ownServiceAvatarUrl())
             .environment(\.reactionEmojiName, context.reactionEmojiName)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -81,11 +91,17 @@ struct TimelineRowContent: View {
     @ViewBuilder
     private var content: some View {
         switch row {
-        case let .message(uniqueId, event, _, _):
+        case let .message(uniqueId, event, _, fingerprint):
             if let event = event as? MatrixRustSDK.EventTimelineItem, case let .msgLike(content: msgLike) = event.content {
-                TimelineMessageRow(event: event, msgLike: msgLike, showsSenderHeader: showsSenderHeader, context: context)
+                TimelineMessageRow(
+                    event: event,
+                    msgLike: msgLike,
+                    bodyGeometry: fingerprint.body,
+                    showsSenderHeader: showsSenderHeader,
+                    context: context
+                )
             } else {
-                fallbackMessage(event, rowId: uniqueId)
+                fallbackMessage(event, rowId: uniqueId, bodyGeometry: fingerprint.body)
             }
         case let .state(_, event, name):
             if let event = event as? MatrixRustSDK.EventTimelineItem {
@@ -113,12 +129,16 @@ struct TimelineRowContent: View {
     ///
     /// Type-erased because the row holds its event as an existential; only
     /// fixture rows take this path.
-    private func fallbackMessage(_ event: some Models.EventTimelineItem, rowId: String) -> AnyView {
+    private func fallbackMessage(
+        _ event: some Models.EventTimelineItem,
+        rowId: String,
+        bodyGeometry: MessageBodyGeometry
+    ) -> AnyView {
         let textEvent = event as? any TimelineTextEvent
         let actions = context.fallbackActions
         return AnyView(VStack(spacing: 0) {
             if showsSenderHeader {
-                UI.MessageEventProfileView(event: event, actions: TimelineNoActions(), imageLoader: nil)
+                UI.MessageEventProfileView(event: event, actions: TimelineNoActions(), imageLoader: context.imageLoader)
             }
             UI.MessageEventBodyView(
                 event: event,
@@ -140,6 +160,7 @@ struct TimelineRowContent: View {
                         TimelineFormattedText(
                             text: textEvent?.body ?? "",
                             html: textEvent?.formattedBody,
+                            bodyGeometry: bodyGeometry,
                             imageLoader: context.imageLoader
                         )
                     }
@@ -158,6 +179,8 @@ struct TimelineRowContent: View {
                 }
             }
         }
+        // MATRIX-208: the bookmark mark, as on an SDK row.
+        .environment(\.timelineRowIsBookmarked, context.isBookmarked(.eventId(eventId: rowId)))
         .contextMenu {
             if event.canBeRepliedTo {
                 Button("Reply", systemImage: "arrowshape.turn.up.left") {
@@ -229,6 +252,9 @@ struct TimelineNoActions: UI.MessageEventActions {
 private struct TimelineMessageRow: View, UI.MessageEventActions {
     let event: MatrixRustSDK.EventTimelineItem
     let msgLike: MatrixRustSDK.MsgLikeContent
+    /// The body of the row's height fingerprint: it holds the jumbo emoji
+    /// decision (MATRIX-254).
+    let bodyGeometry: MessageBodyGeometry
     let showsSenderHeader: Bool
     let context: TimelineRowContext
 
@@ -384,7 +410,7 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
                     if let replyTo = msgLike.inReplyTo {
                         replyPreview(replyTo)
                     }
-                    TimelineMessageBody(kind: msgLike.kind, context: context)
+                    TimelineMessageBody(kind: msgLike.kind, bodyGeometry: bodyGeometry, context: context)
                     if case let .sendingFailed(message, isRecoverable) = event.sendState {
                         UI.MessageSendFailureView(
                             message: message,
@@ -403,6 +429,9 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
             }
         }
         .environment(\.timelineRowIsThreadRoot, isThreadScreenRoot)
+        // MATRIX-208: the bookmark mark before the time. An overlay, so it
+        // changes no row height.
+        .environment(\.timelineRowIsBookmarked, context.isBookmarked(event.eventOrTransactionId))
         .contextMenu {
             // MATRIX-249: the reactions first, as the Mac hover row starts
             // with them.
@@ -456,32 +485,6 @@ struct TimelineCopyButton: View {
     var body: some View {
         Button("Copy", systemImage: "doc.on.doc") {
             UIPasteboard.general.string = text
-        }
-    }
-}
-
-/// A text body: the HTML formatted body through `MessageFormatting` when the
-/// event has one, the raw body otherwise. The Mac `FormattedBodyView` rule:
-/// formatted is used when its format is HTML (MATRIX-86).
-///
-/// Text is not selectable: a long press opens the message's context menu,
-/// which carries Copy. The formatted view keeps its own selection, so its
-/// links stay tappable.
-struct TimelineFormattedText: View {
-    let text: String
-    let html: String?
-    /// Loads the custom emoticons of an HTML body (MATRIX-153).
-    let imageLoader: (any UI.ImageLoader)?
-
-    @Environment(\.timelineTypography) private var typography
-
-    var body: some View {
-        if let html {
-            FormattedBodyText(html: html, baseFontSize: typography.base, imageLoader: imageLoader)
-                .fixedSize(horizontal: false, vertical: true)
-        } else {
-            Text(text)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

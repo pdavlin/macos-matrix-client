@@ -74,10 +74,12 @@ struct SignedInRoomNavigation: View {
             applyFilter()
             // MATRIX-248: merged chats and inbox states have no change
             // listener. The Mac reads them again when a window becomes
-            // active; the phone does when the scene becomes active.
+            // active; the phone does when the scene becomes active. The
+            // bookmarks too, for the timeline's bookmark mark (MATRIX-254).
             Task {
                 await matrixClient.mergedChats?.refresh()
                 await matrixClient.inbox?.refresh()
+                await matrixClient.bookmarks?.refresh()
             }
         }
         .task(id: isSearching) {
