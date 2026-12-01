@@ -72,6 +72,40 @@ Backup coverage is not added yet. It needs the MATRIX-70 steps for `mautrix_goog
 
 The Beeper hybrid on sectional-cache keeps its own Google session. Until the cutover (MATRIX-74), the same chats show on `@pdav:beeper.com` and on `@patrick:davlin.io`.
 
+### GroupMe (MATRIX-73, deployed 2026-12-01)
+
+Upstream state on 2026-12-01: `https://github.com/beeper/groupme` (AGPL-3.0, not archived) is a Go bridgev2 bridge. The rewrite from the legacy bridge started on 2026-09-18. `main` had 15 commits from 2026-11-13 to 2026-11-30, and open pull requests. There are no tags, no releases, and no CI binaries, and `bbctl` v0.15.0 has no `groupme` bridge type. The README calls it a development bridge. Its live tests used a local binary against a Beeper account. A run on a homeserver that is not Beeper is not in the README, but this deploy starts clean.
+
+The commit in the story, `a080d746`, is not on any branch. It is the legacy bridge (mautrix-go v0.15.0, 2023) with two fixes from 2026-07-22. The deploy does not use it. It uses `main`, which is the bridgev2 code. The data of the Beeper hybrid does not move: GroupMe gets a fresh login on davlin.io.
+
+| Item | Value |
+|---|---|
+| Version | `0.2.0+dev.38abdb80`, commit `38abdb80e2493bd2da4dd08509a8d74b08fa5e25` on `main` |
+| Build | `go build` on the VM with go1.27.1 (from `toolchain` in `go.mod`), `CGO_ENABLED=1`, no build tags. mautrix-go v0.33.1-0.20261124181705-cd9fbdda8ed9 uses goolm, so the binary does not link libolm. |
+| Binary | `/opt/mautrix-groupme/mautrix-groupme`, `root` 0755, sha256 `acb8ef99aa3220de68d0700ec828812f7ce8b8d16d0274403ad20c676df7052e` |
+| Source | `/opt/mautrix-groupme/src/groupme-38abdb80.tar.gz` (`git archive`), sha256 `80afc6de36d252ec15c33f89619dfdf6eda7038dd35e99cea388fe715d0cf17b`. `go.sum` pins the dependencies. |
+| Config | `/opt/mautrix-groupme/config.yaml` (0600, `mautrix-groupme`). bridgev2 format, same values as Slack: permissions `davlin.io: user`, `@patrick:davlin.io: admin`, personal filtering spaces, double puppet secret from the shared `doublepuppet` registration, backfill on (1000 initial, 500 catch-up), same logging. |
+| Encryption | allow and default true, require false, appservice false, `self_sign` true, key sharing on, same verification levels as Slack |
+| Registration | `/opt/mautrix-groupme/registration.yaml` (0600), Synapse copy `/etc/matrix-synapse/appservices/groupme.yaml` (`root:matrix-synapse` 0640), listed in `conf.d/appservices.yaml` (backup `appservices.yaml.bak-matrix73-20261201T151416Z`) |
+| Database | Postgres role and DB `mautrix_groupme` (password auth on 127.0.0.1, `C` collation) |
+| Service | systemd `mautrix-groupme.service` (enabled), user `mautrix-groupme`, appservice on `127.0.0.1:29340` |
+| Log | JSON log at `/opt/mautrix-groupme/logs/bridge.log`, also in the journal |
+| Bot | `@groupmebot:davlin.io`, puppets `@groupme_*:davlin.io`, command prefix `!gm` |
+
+Backup coverage is not added yet. MATRIX-270 adds the MATRIX-70 steps for `mautrix_googlechat`, and the same work applies to `mautrix_groupme`. A restore must also rebuild the binary from the source tarball at the same commit, or keep a copy of the binary.
+
+**GroupMe login (Patrick, once):**
+
+1. Get the GroupMe access token. Use one of these two procedures:
+   - Sign in at `https://dev.groupme.com/` and click "Access Token" at the top right. Copy the token.
+   - Sign in at `https://web.groupme.com/` in Chrome. Open DevTools, then Application, then Local Storage, then `https://web.groupme.com`. Copy the value of `access_token`.
+2. Start a DM with `@groupmebot:davlin.io` in Round. The bot joins by itself.
+3. Send this to the bot (one line): `login access-token <token>`
+4. The bot redacts the message and logs in. Groups and DMs get portals automatically.
+5. Use `list-logins` to check the session and `logout <login ID>` to end it.
+
+Do not use the `web` login: it needs the Beeper webview. The `password` login can need a browser verification step that only the Beeper client shows.
+
 **Backup coverage (MATRIX-70, live 2026-10-23):** the nightly davbuntu run dumps each bridge DB to `dumps/mautrix_<net>-<date>.dump` (forced command `pg-dump-mautrix_<net>`), copies `/opt/mautrix-<net>/{config,registration}.yaml` to `config/<date>/bridges/` (`tar-bridges`), and `tar-config` now includes `appservices/`. Each new bridge needs its own `pg-dump-<db>` entry in `/home/synbackup/bin/dispatch.sh`, a matching exact-command line in `/etc/sudoers.d/synbackup`, its DB name in the davbuntu loop, and its paths in `tar-bridges`. The bridge config holds the crypto pickle key: losing it means resetting bridge encryption and a fresh network login.
 
 **Restore order** (failover step 3 and 4 add these):
