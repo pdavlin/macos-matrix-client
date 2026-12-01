@@ -14,26 +14,72 @@ struct NotificationDecisionTests {
     // MARK: Decision
 
     @Test func defaultsPostWithSound() {
-        let decision = NotificationDecision.decide(isMutedByLabel: false, settings: NotificationPreferences())
+        let decision = NotificationDecision.decide(isMutedByLabel: false, isLowPriority: false, settings: NotificationPreferences())
         #expect(decision == .post(playsSound: true))
     }
 
     @Test func soundOffPostsSilently() {
         let settings = NotificationPreferences(showsNotifications: true, playsSound: false)
-        #expect(NotificationDecision.decide(isMutedByLabel: false, settings: settings) == .post(playsSound: false))
+        #expect(NotificationDecision.decide(isMutedByLabel: false, isLowPriority: false, settings: settings) == .post(playsSound: false))
     }
 
     @Test(arguments: [true, false])
     func notificationsOffSuppressesWhateverTheSound(playsSound: Bool) {
         let settings = NotificationPreferences(showsNotifications: false, playsSound: playsSound)
-        #expect(NotificationDecision.decide(isMutedByLabel: false, settings: settings) == .suppress(.notificationsOff))
+        let decision = NotificationDecision.decide(isMutedByLabel: false, isLowPriority: false, settings: settings)
+        #expect(decision == .suppress(.notificationsOff))
     }
 
     /// The MATRIX-77 label mute applies first, whatever the settings hold.
     @Test(arguments: [true, false], [true, false])
     func labelMuteAppliesFirst(showsNotifications: Bool, playsSound: Bool) {
         let settings = NotificationPreferences(showsNotifications: showsNotifications, playsSound: playsSound)
-        #expect(NotificationDecision.decide(isMutedByLabel: true, settings: settings) == .suppress(.mutedByLabel))
+        #expect(NotificationDecision.decide(isMutedByLabel: true, isLowPriority: false, settings: settings) == .suppress(.mutedByLabel))
+    }
+
+    // MARK: Low Priority (MATRIX-272)
+
+    /// A Low Priority room never notifies, whatever the label mute and the
+    /// settings hold. The tag comes first, so the log names it.
+    @Test(arguments: [true, false], [true, false])
+    func lowPriorityAlwaysSuppresses(isMutedByLabel: Bool, showsNotifications: Bool) {
+        for playsSound in [true, false] {
+            let settings = NotificationPreferences(showsNotifications: showsNotifications, playsSound: playsSound)
+            let decision = NotificationDecision.decide(isMutedByLabel: isMutedByLabel, isLowPriority: true, settings: settings)
+            #expect(decision == .suppress(.lowPriority))
+        }
+    }
+
+    /// Every combination of label mute, low priority, and the settings. The
+    /// room mode and a mention are not inputs: the SDK applies the push
+    /// rules before the gate (a `.mute` room, mention or not, never reaches
+    /// it), and nothing a mention changes can pass a Low Priority room.
+    @Test(arguments: [true, false], [true, false])
+    func everyCombination(isMutedByLabel: Bool, isLowPriority: Bool) {
+        for showsNotifications in [true, false] {
+            for playsSound in [true, false] {
+                let settings = NotificationPreferences(showsNotifications: showsNotifications, playsSound: playsSound)
+                let expected: NotificationDecision = if isLowPriority {
+                    .suppress(.lowPriority)
+                } else if isMutedByLabel {
+                    .suppress(.mutedByLabel)
+                } else if !showsNotifications {
+                    .suppress(.notificationsOff)
+                } else {
+                    .post(playsSound: playsSound)
+                }
+                let decision = NotificationDecision.decide(isMutedByLabel: isMutedByLabel, isLowPriority: isLowPriority, settings: settings)
+                #expect(decision == expected)
+            }
+        }
+    }
+
+    /// Moving the chat back to the Inbox lets its notifications through
+    /// again: the tag is read for each notification, with no state kept.
+    @Test func leavingLowPriorityPostsAgain() {
+        let settings = NotificationPreferences()
+        #expect(NotificationDecision.decide(isMutedByLabel: false, isLowPriority: true, settings: settings) == .suppress(.lowPriority))
+        #expect(NotificationDecision.decide(isMutedByLabel: false, isLowPriority: false, settings: settings) == .post(playsSound: true))
     }
 
     // MARK: Reading the store

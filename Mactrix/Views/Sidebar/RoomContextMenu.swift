@@ -63,6 +63,18 @@ struct RoomContextMenu: View {
                 }
             }
 
+            // MATRIX-272: the room's notification mode on the server, the
+            // same call as the merged chat's Mute (MATRIX-141).
+            Button {
+                Task { await appState.matrixClient?.setMuted(!roomInfo.isMuted, roomIds: [room.id]) }
+            } label: {
+                if roomInfo.isMuted {
+                    Label("Unmute", systemImage: "bell")
+                } else {
+                    Label("Mute", systemImage: "bell.slash")
+                }
+            }
+
             Button {
                 Task {
                     do {

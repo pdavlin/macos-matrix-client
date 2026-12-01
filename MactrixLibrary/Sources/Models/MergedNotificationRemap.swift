@@ -25,8 +25,9 @@ import Foundation
 /// then follows the member's own mute and does not post. This needs no code
 /// here: per-room mute is a push rule, so the SDK does not report the event,
 /// and the MATRIX-77 label mute is still read for the member room
-/// (`NotificationDecision.decide(isMutedByLabel:settings:)`). A merged chat
-/// whose members are all muted therefore never notifies.
+/// (`NotificationDecision.decide(isMutedByLabel:isLowPriority:settings:)`).
+/// A merged chat whose members are all muted therefore never notifies. The
+/// low priority tag (MATRIX-272) is read for the member room the same way.
 public struct MergedNotificationRemap: Equatable, Sendable {
     /// The notification title.
     public var title: String

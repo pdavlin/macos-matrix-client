@@ -28,6 +28,12 @@ import UserNotifications
     /// notification for them; push rules and other clients are untouched.
     @ObservationIgnored var labelMutedRoomIds: Set<String> = []
 
+    /// MATRIX-272: whether a room has the low priority tag, read for each
+    /// message notification, so a tag change applies at once. A Low
+    /// Priority room shows no message notification. Defaults to no room;
+    /// `MatrixClient.startSync()` sets it to `MatrixClient.isLowPriority(roomId:)`.
+    @ObservationIgnored public var isLowPriority: @MainActor (String) async -> Bool = { _ in false }
+
     /// MATRIX-117: the store that holds Settings > Notifications. Read for
     /// each notification, so a change in Settings applies at once.
     @ObservationIgnored private let settingsStore: UserDefaults
@@ -154,14 +160,18 @@ extension MatrixNotifications: MatrixRustSDK.SyncNotificationListener {
 
 public extension MatrixNotifications {
     func sendNotification(notification: MatrixRustSDK.NotificationItem, roomId: String) async {
-        let decision = NotificationDecision.decide(
+        let decision = await NotificationDecision.decide(
             isMutedByLabel: labelMutedRoomIds.contains(roomId),
+            isLowPriority: isLowPriority(roomId),
             settings: NotificationPreferences(defaults: settingsStore)
         )
         let playsSound: Bool
         switch decision {
         case .post(playsSound: let withSound):
             playsSound = withSound
+        case .suppress(.lowPriority):
+            Logger.notification.debug("skipping notification from room \(roomId): low priority")
+            return
         case .suppress(.mutedByLabel):
             Logger.notification.debug("skipping notification from room \(roomId): muted by label")
             return
@@ -212,9 +222,14 @@ public extension MatrixNotifications {
 
     /// Posts a local notification that no Matrix event carries: a snooze
     /// end or a reminder (MATRIX-207). Settings > Notifications applies; a
-    /// click opens `roomId`.
+    /// click opens `roomId`. The user set it, so it shows in a Low Priority
+    /// chat too (MATRIX-272).
     func postLocalNotification(title: String, body: String, roomId: String) async {
-        let decision = NotificationDecision.decide(isMutedByLabel: false, settings: NotificationPreferences(defaults: settingsStore))
+        let decision = NotificationDecision.decide(
+            isMutedByLabel: false,
+            isLowPriority: false,
+            settings: NotificationPreferences(defaults: settingsStore)
+        )
         guard case let .post(playsSound) = decision else {
             Logger.notification.debug("skipping local notification for \(roomId): notifications are off in Settings")
             return

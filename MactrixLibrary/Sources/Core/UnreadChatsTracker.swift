@@ -59,6 +59,14 @@ public final class UnreadChatsTracker {
         sdkRooms.map { room in (room, latest[room.id()]?.isDirect) }
     }
 
+    /// The newest state of a listed room, without the publish delay of
+    /// `chats` (MATRIX-272: the notification gate reads the low priority
+    /// tag). Nil for a room whose info the tracker has not read. The read
+    /// is not observable.
+    public func latestState(of roomId: String) -> UnreadChatState? {
+        latest[roomId]
+    }
+
     /// Opens the unfiltered room list. Does nothing if the tracker already
     /// runs. A failure is logged and leaves the badge empty: the rest of the
     /// session does not depend on it.

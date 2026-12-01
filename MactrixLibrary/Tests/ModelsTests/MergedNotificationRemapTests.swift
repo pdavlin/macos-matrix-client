@@ -135,8 +135,19 @@ struct MergedNotificationRemapTests {
     /// member does not post even when its sibling is not muted.
     @Test(arguments: [false, true])
     func memberFollowsItsOwnLabelMute(isMutedByLabel: Bool) {
-        let decision = NotificationDecision.decide(isMutedByLabel: isMutedByLabel, settings: NotificationPreferences())
+        let settings = NotificationPreferences()
+        let decision = NotificationDecision.decide(isMutedByLabel: isMutedByLabel, isLowPriority: false, settings: settings)
         #expect(decision == (isMutedByLabel ? .suppress(.mutedByLabel) : .post(playsSound: true)))
+    }
+
+    /// MATRIX-272: a member follows its own low priority tag. In a merged
+    /// chat with one Low Priority member, that member is silent and its
+    /// sibling in the Inbox still notifies. A merged chat whose members are
+    /// all Low Priority never notifies.
+    @Test(arguments: [false, true])
+    func memberFollowsItsOwnLowPriorityTag(isLowPriority: Bool) {
+        let decision = NotificationDecision.decide(isMutedByLabel: false, isLowPriority: isLowPriority, settings: NotificationPreferences())
+        #expect(decision == (isLowPriority ? .suppress(.lowPriority) : .post(playsSound: true)))
     }
 }
 

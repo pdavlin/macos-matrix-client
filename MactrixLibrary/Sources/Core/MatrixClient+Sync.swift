@@ -133,6 +133,8 @@ public extension MatrixClient {
         // recomputes it. After a sign-out `mergedChats` is nil: no merges.
         notifications.mergedChats = { [weak self] in self?.mergedChats?.document ?? MergedChatDocument() }
         dockBadge.mergedChats = { [weak self] in self?.mergedChats?.document ?? MergedChatDocument() }
+        // MATRIX-272: a Low Priority room shows no message notification.
+        notifications.isLowPriority = { [weak self] roomId in await self?.isLowPriority(roomId: roomId) ?? false }
         // MATRIX-221: Reply, Mark as Read, and Remind in 1 Hour on a
         // notification.
         notifications.actionPerformer = LiveNotificationActions(client: self)

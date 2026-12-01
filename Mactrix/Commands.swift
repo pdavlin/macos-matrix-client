@@ -11,6 +11,9 @@ struct AppCommands: Commands {
     /// The key window's Archive command (MATRIX-206), or nil when no chat is
     /// selected.
     @FocusedValue(\.inboxCommand) private var inboxCommand: InboxCommand?
+    /// The key window's Mute command (MATRIX-272), or nil when no chat is
+    /// selected.
+    @FocusedValue(\.muteCommand) private var muteCommand: MuteCommand?
     @AppStorage(TypographyToken.fontSizeStorageKey) var fontSize = TypographyToken.defaultBaseFontSize
 
     /// The key window's state when it is a main window. A single-room
@@ -106,6 +109,12 @@ struct AppCommands: Commands {
             }
             .keyboardShortcut("e", modifiers: [.command])
             .disabled(inboxCommand == nil)
+
+            // MATRIX-272: no shortcut yet.
+            Button(muteCommand?.isMuted == true ? "Unmute Chat" : "Mute Chat") {
+                muteCommand?.toggle()
+            }
+            .disabled(muteCommand == nil)
         }
     }
 

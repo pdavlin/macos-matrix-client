@@ -288,8 +288,9 @@ extension MatrixRustSDK.RoomInfo {
         return Models.ChatListHero.visible(candidates, serviceMembers: serviceMembers)
     }
 
-    /// The user set the room's notification mode to mute. Display only.
-    var isMuted: Bool {
+    /// The user set the room's notification mode to mute. The row's mute
+    /// glyph, and the Mute or Unmute item of a chat (MATRIX-272).
+    public var isMuted: Bool {
         if case .mute = cachedUserDefinedNotificationMode {
             return true
         }

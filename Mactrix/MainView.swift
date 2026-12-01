@@ -209,6 +209,8 @@ struct MainView: View {
         .modifier(BroadcastCommandPublisher(windowState: windowState))
         // File > Archive Chat (MATRIX-206).
         .modifier(InboxCommandPublisher(windowState: windowState))
+        // File > Mute Chat (MATRIX-272).
+        .modifier(MuteCommandPublisher(windowState: windowState))
     }
 
     /// MATRIX-175: the first main window of a launch that macOS did not

@@ -10,7 +10,7 @@ import Foundation
 ///
 /// Per-room mute (a push rule) and the MATRIX-77 label mute are not settings
 /// here: they apply before these values, see
-/// `NotificationDecision.decide(isMutedByLabel:settings:)`.
+/// `NotificationDecision.decide(isMutedByLabel:isLowPriority:settings:)`.
 public struct NotificationPreferences: Equatable, Sendable {
     /// Post a system notification for a new message.
     public var showsNotifications: Bool
@@ -77,6 +77,8 @@ public enum NotificationDecision: Equatable, Sendable {
 
     /// Why a notification does not post. Used for the debug log.
     public enum SuppressReason: Equatable, Sendable {
+        /// The room has the Matrix low priority tag (MATRIX-272).
+        case lowPriority
         /// Every label that holds the room is muted (MATRIX-77).
         case mutedByLabel
         /// The user turned off Settings > Notifications > Show notifications.
@@ -85,14 +87,33 @@ public enum NotificationDecision: Equatable, Sendable {
 
     /// Decides what to do with one notification.
     ///
-    /// The label mute applies first, the same as before MATRIX-117. Per-room
+    /// MATRIX-272: a Low Priority room never shows a message notification,
+    /// so the tag applies first, before the label mute and the settings. A
+    /// mention, a keyword, a followed thread, or the room's notification
+    /// mode does not change this. A local notification (a reminder or a
+    /// snooze end that the user set) passes `isLowPriority: false`.
+    ///
+    /// The label mute applies next, the same as before MATRIX-117. Per-room
     /// mute is a push rule: it applies upstream of this function, and this
-    /// function does not change it.
+    /// function does not change it. The SDK calls the sync notification
+    /// handler only for an event whose push actions notify, and the `.mute`
+    /// mode is an override rule that does not notify (MATRIX-272 check of
+    /// the pinned SDK).
+    ///
+    /// A merged chat (MATRIX-144) has no tag of its own: each member room
+    /// decides with its own tag, as for the mute and the Dock badge. A
+    /// merged chat is in Low Priority when every member is, so then no
+    /// member notifies.
     ///
     /// - Parameters:
     ///   - isMutedByLabel: the room is in `MatrixNotifications.labelMutedRoomIds`.
+    ///   - isLowPriority: the room has the low priority tag
+    ///     (`RoomInfo.isLowPriority`), read when the notification is due.
     ///   - settings: the user's settings, read when the notification is due.
-    public static func decide(isMutedByLabel: Bool, settings: NotificationPreferences) -> NotificationDecision {
+    public static func decide(isMutedByLabel: Bool, isLowPriority: Bool, settings: NotificationPreferences) -> NotificationDecision {
+        if isLowPriority {
+            return .suppress(.lowPriority)
+        }
         if isMutedByLabel {
             return .suppress(.mutedByLabel)
         }
