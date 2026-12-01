@@ -1,4 +1,6 @@
+import Models
 import SwiftUI
+import UI
 
 /// The bar under the iOS timeline (MATRIX-86): the reply preview, when there
 /// is a reply target, or the edit preview in edit mode (MATRIX-252), above
@@ -74,6 +76,28 @@ struct ComposerBar: View {
         .onChange(of: target.reply?.id) {
             model.leaveEditForReply(target: target)
         }
+        // MATRIX-179: the Songlink prompt before the send.
+        .confirmationDialog(
+            MusicLinkSendPrompt.Strings.title,
+            isPresented: Binding(
+                get: { model.musicLinkOffer != nil },
+                set: { if !$0 { model.dismissMusicLinkOffer() } }
+            ),
+            titleVisibility: .visible,
+            presenting: model.musicLinkOffer
+        ) { offer in
+            Button(MusicLinkSendPrompt.Strings.songLink) { choose(.songLink, for: offer) }
+            Button(MusicLinkSendPrompt.Strings.asWritten) { choose(.asWritten, for: offer) }
+            Button(MusicLinkSendPrompt.Strings.cancel, role: .cancel) { choose(.cancel, for: offer) }
+        } message: { _ in
+            Text(MusicLinkSendPrompt.Strings.message)
+        }
+    }
+}
+
+extension ComposerBar {
+    private func choose(_ choice: MusicLinkSendChoice, for offer: OutboundMusicLinks) {
+        Task { await model.chooseMusicLinkSend(choice, for: offer, to: target) }
     }
 }
 

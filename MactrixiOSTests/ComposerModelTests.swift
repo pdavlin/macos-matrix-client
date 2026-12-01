@@ -82,4 +82,87 @@ final class ComposerModelTests: XCTestCase {
         XCTAssertEqual(target.reply, replyTarget)
         XCTAssertFalse(model.isSending)
     }
+
+    // MARK: - Songlink prompt (MATRIX-179)
+
+    private let appleSong = "https://music.apple.com/us/album/never-gonna-give-you-up/1559885420?i=1559885421"
+
+    func testMessageWithoutAppleMusicLinkSendsAtOnce() async {
+        let target = RecordingTarget()
+        let model = ComposerModel()
+        model.text = "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"
+
+        await model.send(to: target)
+
+        XCTAssertNil(model.musicLinkOffer)
+        XCTAssertEqual(target.sent, ["https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"])
+        XCTAssertEqual(model.text, "")
+    }
+
+    func testAppleMusicLinkOpensThePromptAndSendsNothing() async {
+        let target = RecordingTarget()
+        let model = ComposerModel()
+        model.text = "hear \(appleSong)"
+
+        await model.send(to: target)
+
+        XCTAssertEqual(model.musicLinkOffer?.draftText, "hear \(appleSong)")
+        XCTAssertTrue(target.sent.isEmpty)
+        XCTAssertEqual(model.text, "hear \(appleSong)")
+    }
+
+    func testSonglinkChoiceSendsTheConvertedText() async throws {
+        let target = RecordingTarget()
+        let model = ComposerModel()
+        model.text = "hear \(appleSong) "
+        await model.send(to: target)
+        let offer = try XCTUnwrap(model.musicLinkOffer)
+
+        await model.chooseMusicLinkSend(.songLink, for: offer, to: target)
+
+        XCTAssertEqual(target.sent, ["hear https://song.link/i/1559885421"])
+        XCTAssertEqual(model.text, "")
+        XCTAssertNil(model.musicLinkOffer)
+    }
+
+    func testAsWrittenChoiceSendsTheOriginalText() async throws {
+        let target = RecordingTarget()
+        let model = ComposerModel()
+        model.text = "hear \(appleSong)"
+        await model.send(to: target)
+        let offer = try XCTUnwrap(model.musicLinkOffer)
+
+        await model.chooseMusicLinkSend(.asWritten, for: offer, to: target)
+
+        XCTAssertEqual(target.sent, ["hear \(appleSong)"])
+        XCTAssertEqual(model.text, "")
+    }
+
+    func testCancelChoiceKeepsTheText() async throws {
+        let target = RecordingTarget()
+        let model = ComposerModel()
+        model.text = "hear \(appleSong)"
+        await model.send(to: target)
+        let offer = try XCTUnwrap(model.musicLinkOffer)
+
+        await model.chooseMusicLinkSend(.cancel, for: offer, to: target)
+
+        XCTAssertTrue(target.sent.isEmpty)
+        XCTAssertEqual(model.text, "hear \(appleSong)")
+        XCTAssertNil(model.musicLinkOffer)
+    }
+
+    func testChangedTextSendsNothing() async throws {
+        let target = RecordingTarget()
+        let model = ComposerModel()
+        model.text = "hear \(appleSong)"
+        await model.send(to: target)
+        let offer = try XCTUnwrap(model.musicLinkOffer)
+        model.text = "something else"
+
+        await model.chooseMusicLinkSend(.songLink, for: offer, to: target)
+
+        XCTAssertTrue(target.sent.isEmpty)
+        XCTAssertEqual(model.text, "something else")
+    }
 }

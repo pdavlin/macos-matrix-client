@@ -116,6 +116,9 @@ final class ComposerModel {
     private(set) var isSending = false
     /// The edit in progress, or nil.
     private(set) var edit: ComposerEditState?
+    /// MATRIX-179: the Apple Music links of the message that waits for the
+    /// Songlink prompt, or nil when no prompt is open.
+    private(set) var musicLinkOffer: OutboundMusicLinks?
 
     var canSend: Bool {
         if let edit {
@@ -136,6 +139,35 @@ final class ComposerModel {
             return
         }
         guard !isSending, let body = ComposerRules.outgoingBody(text) else { return }
+        // MATRIX-179: a message with an Apple Music song or album link waits
+        // for the Songlink prompt. Any other message sends at once.
+        if let offer = OutboundMusicLinks(draftText: text) {
+            musicLinkOffer = offer
+            return
+        }
+        await enqueue(body, to: target)
+    }
+
+    /// The Songlink prompt's choice for `offer` (MATRIX-179). A text that
+    /// changed while the prompt was open sends nothing.
+    func chooseMusicLinkSend(_ choice: MusicLinkSendChoice, for offer: OutboundMusicLinks, to target: ComposerTarget) async {
+        musicLinkOffer = nil
+        guard text == offer.draftText,
+              let outgoing = offer.outgoingText(for: choice),
+              let body = ComposerRules.outgoingBody(outgoing)
+        else { return }
+        await enqueue(body, to: target)
+    }
+
+    /// Closes the Songlink prompt with no send: a tap outside the dialog.
+    func dismissMusicLinkOffer() {
+        musicLinkOffer = nil
+    }
+
+    /// Enqueues `body` and clears the field. A refused enqueue puts the text
+    /// back.
+    private func enqueue(_ body: String, to target: ComposerTarget) async {
+        guard !isSending else { return }
         let draft = text
         isSending = true
         text = ""

@@ -49,6 +49,9 @@ struct ChatInputView: View {
     /// MATRIX-234: the emoji button's picker is open
     /// (`ChatInputView+EmojiPicker.swift`).
     @State var isEmojiPickerShown = false
+    /// MATRIX-179: the message that waits for the Songlink prompt
+    /// (`ChatInputView+MusicLink.swift`), or nil.
+    @State var musicLinkOffer: OutboundMusicLinks?
 
     func sendMessage() async {
         if let editSession {
@@ -62,11 +65,26 @@ struct ChatInputView: View {
         guard !chatInput.isEmpty else { return }
         guard timeline.timeline != nil else { return }
 
+        // MATRIX-179: a message with an Apple Music song or album link waits
+        // for the Songlink prompt. Any other message sends at once.
+        if let offer = OutboundMusicLinks(draftText: chatInput) {
+            musicLinkOffer = offer
+            return
+        }
+        await sendText(chatInput)
+    }
+
+    /// Sends `draftText` as a text message, as a reply when `replyTo` is
+    /// set. On success the composer clears. Not private: the Songlink
+    /// prompt sends through it (`ChatInputView+MusicLink.swift`).
+    func sendText(_ draftText: String) async {
+        guard timeline.timeline != nil else { return }
+
         // MATRIX-105 (D-6): chips become pill links in the markdown, and the
         // mentioned users go into `m.mentions`.
         // MATRIX-156: each `:name:` of the target room's image packs becomes
         // an emoticon tag. With no such token the markdown is unchanged.
-        let outgoing = MentionMarkdown.outgoingMessage(fromDraftText: chatInput)
+        let outgoing = MentionMarkdown.outgoingMessage(fromDraftText: draftText)
             .resolvingEmoji(in: emojiPacks(for: timeline))
         let markdownContent = messageEventContentFromMarkdown(md: outgoing.markdown)
         let msg = outgoing.mentionedUserIds.isEmpty
@@ -290,6 +308,9 @@ struct ChatInputView: View {
             }
             .sendLaterEnabled(canSendLater)
             .emojiPopover(isPresented: $isEmojiPickerShown) { emojiPicker }
+            .musicLinkPrompt(offer: $musicLinkOffer) { choice, offer in
+                Task { await chooseMusicLinkSend(choice, for: offer) }
+            }
             .onChange(of: isEmojiPickerShown) { emojiPickerShownDidChange() }
             .font(.system(size: .init(fontSize)))
             // Drops on the chips or the buttons. The text view takes drops on
@@ -304,51 +325,10 @@ struct ChatInputView: View {
     }
 }
 
-// MARK: - Mentions (MATRIX-105)
-
-extension ChatInputView {
-    /// Gives the mention controller this room's members and the own user id.
-    /// The provider reads `LiveRoom.members` on each query, so it sees member
-    /// updates without a new SDK call.
-    private func configureMentions() {
-        let liveRoom = timeline.room
-        mentions.candidateProvider = { [weak liveRoom] in
-            guard let liveRoom else { return [] }
-            return liveRoom.members.map {
-                MentionCandidate(userId: $0.userId, displayName: $0.displayName, avatarUrl: $0.avatarUrl)
-            }
-        }
-        if let ownUserId = try? appState.matrixClient?.client.userId() {
-            mentions.excludedUserIds = [ownUserId]
-        }
-        // MATRIX-156: the custom emoji of the room the message goes to. In a
-        // merged chat `timeline` is the target, and this runs again when the
-        // target changes.
-        let client = appState.matrixClient
-        let roomId = timeline.room.id
-        client?.loadImagePacks(forRoom: roomId)
-        mentions.emojiPackProvider = { [weak client] in
-            client?.imagePacks.packs(forRoom: roomId) ?? []
-        }
-        // MATRIX-161: each new ":" query asks again. The store reads the
-        // homeserver only when its last read of the workspace is old.
-        mentions.onEmojiQueryOpen = { [weak client] in
-            client?.loadImagePacks(forRoom: roomId)
-        }
-    }
-
-    /// Inserts the chip that the user profile "Mention" action asked for,
-    /// after the draft has loaded (MATRIX-105).
-    private func insertPendingMention() {
-        guard isDraftLoaded, let target = timeline.pendingComposerMention else { return }
-        timeline.pendingComposerMention = nil
-        mentions.insertMention(target)
-    }
-}
-
 // MARK: - Edit mode (MATRIX-109, M2-B2)
 
-// The draft lives in `ChatInputView+Draft.swift`, the merged chat's parts in
+// The mentions live in `ChatInputView+Mentions.swift`, the draft in
+// `ChatInputView+Draft.swift`, the merged chat's parts in
 // `ChatInputView+Merged.swift` (MATRIX-143).
 
 /// One edit in the composer: the target, and the draft from before the edit,
