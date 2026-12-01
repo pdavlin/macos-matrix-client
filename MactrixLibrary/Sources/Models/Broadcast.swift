@@ -96,16 +96,102 @@ public struct BroadcastTarget: Identifiable, Equatable, Sendable {
     }
 }
 
-/// What the broadcast sheet edits: the text and the checked targets. Not
-/// stored anywhere (contract §11, 2026-11-16, decision 5).
+/// The image of a broadcast, with its caption (MATRIX-177).
+public struct BroadcastImage: Equatable, Sendable {
+    /// The image, as the composer holds it: the bytes or the file, and the
+    /// measured size and thumbnail.
+    public var attachment: ComposerAttachment
+    /// The caption, or nil for none. Never blank.
+    public var caption: String?
+
+    public init(attachment: ComposerAttachment, caption: String?) {
+        self.attachment = attachment
+        self.caption = caption
+    }
+}
+
+/// What a broadcast sends to each target (MATRIX-177).
+public enum BroadcastMessage: Equatable, Sendable {
+    /// A text message (MATRIX-168).
+    case text(String)
+    /// One image with an optional caption.
+    case image(BroadcastImage)
+}
+
+/// The media URLs of the shared upload of a broadcast image (MATRIX-177):
+/// the image, and its thumbnail if it has one.
+public struct BroadcastUpload: Equatable, Sendable {
+    /// The `mxc://` URL of the image.
+    public var url: String
+    /// The `mxc://` URL of the thumbnail, or nil for none.
+    public var thumbnailUrl: String?
+
+    public init(url: String, thumbnailUrl: String? = nil) {
+        self.url = url
+        self.thumbnailUrl = thumbnailUrl
+    }
+}
+
+/// How a broadcast image reaches one chat (MATRIX-177; contract §11,
+/// 2026-12-01).
+///
+/// The SDK has no call that uploads an encrypted file for later use, and
+/// the app does not encrypt files itself (hard rule 1). So an unencrypted
+/// chat gets the image from one shared, plain upload, and each encrypted
+/// chat gets its own upload through its send queue, which encrypts it.
+public enum BroadcastImageRoute: Equatable, Sendable {
+    /// The `mxc://` URL of the one shared upload.
+    case sharedUpload
+    /// An upload for this chat only, through the room's send queue.
+    case ownUpload
+
+    /// The route for a chat.
+    ///
+    /// - Parameter encryption: the room's encryption state, or nil when the
+    ///   client does not know the room.
+    /// - Returns: `.sharedUpload` only for a room that is known to be
+    ///   unencrypted. An unknown state counts as encrypted, so a plain file
+    ///   never goes to an encrypted room.
+    @MainActor
+    public static func route(for encryption: EncryptionState?) -> BroadcastImageRoute {
+        switch encryption {
+        case .notEncrypted: .sharedUpload
+        case .encrypted, .unknown, nil: .ownUpload
+        }
+    }
+
+    /// The targets that get the shared upload.
+    ///
+    /// - Parameters:
+    ///   - targets: the targets of the run.
+    ///   - encryption: the encryption state of a room ID, or nil when the
+    ///     client does not know the room.
+    /// - Returns: the IDs of the targets whose room is known to be
+    ///   unencrypted. Empty when every room is encrypted: then the run has
+    ///   no shared upload.
+    @MainActor
+    public static func sharedUploadTargetIds(
+        _ targets: [BroadcastTarget],
+        encryption: (_ roomId: String) -> EncryptionState?
+    ) -> Set<String> {
+        Set(targets.filter { route(for: encryption($0.roomId)) == .sharedUpload }.map(\.id))
+    }
+}
+
+/// What the broadcast sheet edits: the text, the image, and the checked
+/// targets. Not stored anywhere (contract §11, 2026-11-16, decision 5).
 public struct BroadcastDraft: Equatable, Sendable {
+    /// The message, or the caption when the draft has an image.
     public var text: String
     /// The IDs of the checked targets.
     public var selectedIds: Set<String>
+    /// The one image of the broadcast, or nil for a text (MATRIX-177).
+    public var image: ComposerAttachment?
 
-    public init(text: String = "", selectedIds: Set<String> = []) {
+    public init(text: String = "", selectedIds: Set<String> = [], image: ComposerAttachment? = nil) {
         self.text = text
         self.selectedIds = selectedIds
+        self.image = image
     }
 
     /// A new draft: no text, every target checked.
@@ -119,15 +205,27 @@ public struct BroadcastDraft: Equatable, Sendable {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The message that goes out: the image with the text as its caption,
+    /// else the text. Nil for a draft with no image and a blank text.
+    public var outgoingMessage: BroadcastMessage? {
+        let text = outgoingText
+        if let image {
+            return .image(BroadcastImage(attachment: image, caption: text.isEmpty ? nil : text))
+        }
+        return text.isEmpty ? nil : .text(text)
+    }
+
     /// The checked targets, in the order of `targets`.
     public func selectedTargets(in targets: [BroadcastTarget]) -> [BroadcastTarget] {
         targets.filter { selectedIds.contains($0.id) }
     }
 
-    /// Whether the review step can open: the text is not blank and at least
-    /// one of `targets` is checked.
+    /// Whether the review step can open: at least one of `targets` is
+    /// checked, and the draft has a text that is not blank, or an image
+    /// whose measurement is done (the caption is optional).
     public func canReview(targets: [BroadcastTarget]) -> Bool {
-        !outgoingText.isEmpty && targets.contains { selectedIds.contains($0.id) }
+        guard outgoingMessage != nil, image?.isReady ?? true else { return false }
+        return targets.contains { selectedIds.contains($0.id) }
     }
 
     public mutating func setSelected(_ isSelected: Bool, id: String) {

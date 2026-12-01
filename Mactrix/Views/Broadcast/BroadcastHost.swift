@@ -1,3 +1,4 @@
+import AppKit
 import Core
 import MatrixRustSDK
 import Models
@@ -7,7 +8,8 @@ import UI
 // MATRIX-168: the app-side glue for the broadcast (contract §11,
 // 2026-11-16). The sheet's views live in `UI/Broadcast`, the rules in
 // `Models` (`BroadcastTarget`, `BroadcastDraft`, `BroadcastRun`), and the
-// send in `Core` (`MatrixClient.sendBroadcast(text:toRoom:)`).
+// send in `Core` (`MatrixClient.sendBroadcast(text:toRoom:)`). MATRIX-177:
+// the image input (file picker, paste, drop) is in `BroadcastImageInput`.
 
 /// What a window can broadcast to now.
 @MainActor
@@ -101,96 +103,124 @@ struct BroadcastCommandPublisher: ViewModifier {
     }
 }
 
-/// The broadcast sheet of one window: holds the draft and the run.
+/// The state of one broadcast sheet: the draft, the step, the run, and the
+/// image input (MATRIX-177).
 ///
 /// Nothing is stored: the draft and the run end with the sheet.
-struct BroadcastHost: View {
-    @Environment(AppState.self) private var appState
-    @Environment(\.dismiss) private var dismiss
-
+@MainActor @Observable
+final class BroadcastHostModel {
     let request: BroadcastRequest
+    var draft: BroadcastDraft
+    var typedCount = ""
+    var step: BroadcastSheetStep = .compose
+    var run: BroadcastRun?
+    /// Why the last image was not taken, or what was left out.
+    var imageNotice: String?
+    /// The sheet's window, for the paste monitor and the file picker.
+    @ObservationIgnored weak var window: NSWindow?
 
-    @State private var draft: BroadcastDraft
-    @State private var typedCount = ""
-    @State private var step: BroadcastSheetStep = .compose
-    @State private var run: BroadcastRun?
-    @State private var confirmsClose = false
+    @ObservationIgnored private let pasteMonitor = BroadcastPasteMonitor()
+    @ObservationIgnored private var measureTask: Task<Void, Never>?
 
     init(request: BroadcastRequest) {
         self.request = request
-        self._draft = State(initialValue: BroadcastDraft(targets: request.targets))
+        self.draft = BroadcastDraft(targets: request.targets)
     }
 
-    var body: some View {
-        BroadcastSheet(
-            filterName: request.filterName,
-            targets: request.targets,
-            gap: request.gap,
-            draft: $draft,
-            typedCount: $typedCount,
-            step: step,
-            states: run?.states ?? [:],
-            phase: run?.phase ?? .idle,
-            imageLoader: appState.matrixClient,
-            actions: actions
-        )
-        .confirmationDialog("Stop the broadcast?", isPresented: $confirmsClose) {
-            Button("Stop and Close", role: .destructive) {
-                run?.stop()
-                dismiss()
-            }
-            Button("Continue", role: .cancel) {}
-        } message: {
-            Text("The chats that are still waiting get no message. Sent messages are not recalled.")
-        }
-        // The window closed, or the account signed out: no further send
-        // starts. The send in flight finishes.
-        .onDisappear {
-            run?.stop()
+    /// Puts a picked, pasted, or dropped image in the draft.
+    ///
+    /// - Returns: true if the input was used (an image, or a notice).
+    @discardableResult
+    func apply(_ input: BroadcastImageInput) -> Bool {
+        switch input {
+        case .nothing:
+            return false
+        case let .rejected(notice):
+            imageNotice = notice
+            return true
+        case let .image(attachment, notice):
+            setImage(attachment)
+            imageNotice = notice
+            return true
         }
     }
 
-    private var actions: BroadcastSheetActions {
-        BroadcastSheetActions(
-            review: {
-                guard draft.canReview(targets: request.targets) else { return }
-                typedCount = ""
-                step = .review
-            },
-            back: {
-                typedCount = ""
-                step = .compose
-            },
-            send: start,
-            stop: { run?.stop() },
-            retryFailed: {
-                guard let run else { return }
-                Task { await run.retryFailed() }
-            },
-            close: {
-                if run?.isActive == true {
-                    confirmsClose = true
-                } else {
-                    dismiss()
-                }
-            }
+    /// Puts the image in the draft and measures it (the size and the
+    /// thumbnail), as the composer does. Review waits for the measurement.
+    private func setImage(_ attachment: ComposerAttachment) {
+        measureTask?.cancel()
+        draft.image = attachment
+        measureTask = Task { [weak self] in
+            // Detached: ImageIO work stays off the main actor.
+            let measurement = await Task.detached(priority: .userInitiated) {
+                await MediaAttachmentMeasurer.measure(attachment)
+            }.value
+            guard let self, !Task.isCancelled, draft.image?.id == attachment.id else { return }
+            draft.image?.measurement = measurement
+        }
+    }
+
+    /// Opens the file picker for one image.
+    func pickImage() {
+        BroadcastImageInput.presentOpenPanel(for: window) { [weak self] input in
+            self?.apply(input)
+        }
+    }
+
+    /// Takes a drop, if it can hold an image.
+    func drop(_ providers: [NSItemProvider]) -> Bool {
+        guard step == .compose, BroadcastImageInput.mayHoldImage(providers) else { return false }
+        Task { [weak self] in
+            let input = await BroadcastImageInput.take(providers: providers)
+            self?.apply(input)
+        }
+        return true
+    }
+
+    /// Starts to take Command-V with an image while the compose step shows.
+    func startPasteMonitor() {
+        pasteMonitor.start(
+            window: { [weak self] in self?.window },
+            isEnabled: { [weak self] in self?.step == .compose },
+            take: { [weak self] input in self?.apply(input) ?? false }
         )
+    }
+
+    /// Ends the sheet: no further send starts, and the paste monitor stops.
+    func end() {
+        run?.stop()
+        measureTask?.cancel()
+        pasteMonitor.stop()
     }
 
     /// Starts the run. The review step's button is the one caller, and the
     /// confirm rule is checked again here.
-    private func start() {
+    ///
+    /// MATRIX-177: for an image, each target's route comes from its room's
+    /// encryption state now (`BroadcastImageRoute`): the unencrypted chats
+    /// share one upload, and every other chat gets its own.
+    func start(client: MatrixClient?) {
         let selected = draft.selectedTargets(in: request.targets)
         guard run == nil, draft.canReview(targets: request.targets),
+              let message = draft.outgoingMessage,
               BroadcastConfirmation.isConfirmed(targetCount: selected.count, typedCount: typedCount),
-              let client = appState.matrixClient
+              let client
         else { return }
+        var sharedUploadTargetIds = Set<String>()
+        if case .image = message {
+            sharedUploadTargetIds = BroadcastImageRoute.sharedUploadTargetIds(selected) { client.broadcastEncryption(roomId: $0) }
+        }
         let newRun = BroadcastRun(
             targets: selected,
-            text: draft.outgoingText,
-            send: { [weak client] target, text in
+            message: message,
+            sharedUploadTargetIds: sharedUploadTargetIds,
+            send: { [weak client] target, delivery in
                 guard let client else { throw BroadcastSendError.clientUnavailable }
-                try await client.sendBroadcast(text: text, toRoom: target.roomId)
+                try await client.sendBroadcast(delivery, toRoom: target.roomId)
+            },
+            upload: { [weak client] image in
+                guard let client else { throw BroadcastSendError.clientUnavailable }
+                return try await client.uploadBroadcastImage(image)
             },
             pause: {
                 try? await Task.sleep(for: MatrixClient.broadcastPause)
@@ -201,5 +231,86 @@ struct BroadcastHost: View {
         // Not tied to the view: a send in flight finishes if the sheet
         // closes. `stop()` ends the run.
         Task { await newRun.start() }
+    }
+}
+
+/// The broadcast sheet of one window.
+struct BroadcastHost: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var model: BroadcastHostModel
+    @State private var confirmsClose = false
+
+    init(request: BroadcastRequest) {
+        self._model = State(initialValue: BroadcastHostModel(request: request))
+    }
+
+    var body: some View {
+        @Bindable var model = model
+        BroadcastSheet(
+            filterName: model.request.filterName,
+            targets: model.request.targets,
+            gap: model.request.gap,
+            draft: $model.draft,
+            typedCount: $model.typedCount,
+            step: model.step,
+            states: model.run?.states ?? [:],
+            phase: model.run?.phase ?? .idle,
+            imageLoader: appState.matrixClient,
+            imageNotice: model.imageNotice,
+            actions: actions
+        )
+        .background(BroadcastWindowReader { [model] window in model.window = window })
+        .confirmationDialog("Stop the broadcast?", isPresented: $confirmsClose) {
+            Button("Stop and Close", role: .destructive) {
+                model.run?.stop()
+                dismiss()
+            }
+            Button("Continue", role: .cancel) {}
+        } message: {
+            Text("The chats that are still waiting get no message. Sent messages are not recalled.")
+        }
+        .onAppear {
+            model.startPasteMonitor()
+        }
+        // The window closed, or the account signed out: no further send
+        // starts. The send in flight finishes.
+        .onDisappear {
+            model.end()
+        }
+    }
+
+    private var actions: BroadcastSheetActions {
+        BroadcastSheetActions(
+            review: {
+                guard model.draft.canReview(targets: model.request.targets) else { return }
+                model.typedCount = ""
+                model.step = .review
+            },
+            back: {
+                model.typedCount = ""
+                model.step = .compose
+            },
+            send: { model.start(client: appState.matrixClient) },
+            stop: { model.run?.stop() },
+            retryFailed: {
+                guard let run = model.run else { return }
+                Task { await run.retryFailed() }
+            },
+            close: {
+                if model.run?.isActive == true {
+                    confirmsClose = true
+                } else {
+                    dismiss()
+                }
+            },
+            pickImage: { model.pickImage() },
+            dropImage: { model.drop($0) },
+            retryUpload: {
+                guard let run = model.run else { return }
+                Task { await run.retryUpload() }
+            }
+        )
     }
 }

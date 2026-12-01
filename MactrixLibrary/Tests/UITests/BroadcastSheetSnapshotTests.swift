@@ -9,7 +9,9 @@ import Testing
 /// review step at 3 and at 21 targets (the typed count), a run in progress,
 /// and a finished run with one failure. MATRIX-172: the compose step shows
 /// the source line ("All 5 chats of Work"), and a list with missing chats
-/// shows how many and why in the compose and the review steps.
+/// shows how many and why in the compose and the review steps. MATRIX-177:
+/// the compose and the review steps with an image, a rejected image, and
+/// the upload in flight and failed.
 ///
 /// The sheet has text fields, so every test uses `assertTextFieldSnapshot`.
 /// The spinner uses the static stand-in. The loader has no image, so each
@@ -173,6 +175,112 @@ struct BroadcastSheetSnapshotTests {
         ]
         assertTextFieldSnapshot(
             of: host(sheet(targets: targets, draft: makeDraft(targets), step: .progress, states: states, phase: .finished)),
+            as: .scaledImage
+        )
+    }
+
+    // MARK: - Image (MATRIX-177)
+
+    /// A 4:3 PNG with two color bands, drawn in code so the bytes are the
+    /// same on each run.
+    private static let imagePNG: Data = {
+        let width = 160
+        let height = 120
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return Data() }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor(deviceRed: 0.2, green: 0.45, blue: 0.85, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        NSColor(deviceRed: 0.95, green: 0.7, blue: 0.2, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: width, height: height / 3).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:]) ?? Data()
+    }()
+
+    private static let imageAttachment = ComposerAttachment(
+        source: .data(imagePNG),
+        filename: "office-poster.png",
+        kind: .image,
+        mimeType: "image/png",
+        byteCount: 245_000,
+        measurement: MediaMeasurement(
+            width: 1600, height: 1200, isAnimated: false,
+            preview: MediaThumbnail(data: imagePNG, width: 160, height: 120, mimeType: "image/png")
+        )
+    )
+
+    private func makeImageDraft(_ targets: [BroadcastTarget], caption: String = "The new office poster.") -> BroadcastDraft {
+        var draft = BroadcastDraft(targets: targets)
+        draft.text = caption
+        draft.image = Self.imageAttachment
+        return draft
+    }
+
+    /// The image chip above the caption field.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil))
+    func composeWithImage() {
+        let targets = makeTargets(3)
+        assertTextFieldSnapshot(of: host(sheet(targets: targets, draft: makeImageDraft(targets), step: .compose)), as: .scaledImage)
+    }
+
+    /// No caption: the field shows its placeholder, and Review is enabled.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil))
+    func composeWithImageNoCaption() {
+        let targets = makeTargets(3)
+        assertTextFieldSnapshot(
+            of: host(sheet(targets: targets, draft: makeImageDraft(targets, caption: ""), step: .compose)),
+            as: .scaledImage
+        )
+    }
+
+    /// A rejected drop: the Add Image button with the notice.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil))
+    func composeWithImageNotice() {
+        let targets = makeTargets(3)
+        let view = BroadcastSheet(
+            filterName: "Work",
+            targets: targets,
+            draft: .constant(BroadcastDraft(targets: targets)),
+            typedCount: .constant(""),
+            step: .compose,
+            imageLoader: NoImageLoader(),
+            imageNotice: "A broadcast sends a JPEG, PNG, GIF, or WebP image. Other files cannot be sent.",
+            actions: BroadcastSheetActions()
+        )
+        assertTextFieldSnapshot(of: host(view), as: .scaledImage)
+    }
+
+    /// The thumbnail and the caption.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil))
+    func reviewWithImage() {
+        let targets = makeTargets(3)
+        assertTextFieldSnapshot(of: host(sheet(targets: targets, draft: makeImageDraft(targets), step: .review)), as: .scaledImage)
+    }
+
+    /// The shared upload is in flight: no chat got a send yet.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil))
+    func uploadingImage() {
+        let targets = makeTargets(3)
+        assertTextFieldSnapshot(
+            of: host(sheet(targets: targets, draft: makeImageDraft(targets), step: .progress, phase: .uploading)),
+            as: .scaledImage
+        )
+    }
+
+    /// The shared upload failed: Retry Upload and Close.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil))
+    func imageUploadFailed() {
+        let targets = makeTargets(3)
+        assertTextFieldSnapshot(
+            of: host(sheet(
+                targets: targets,
+                draft: makeImageDraft(targets),
+                step: .progress,
+                phase: .uploadFailed("The server refused the upload.")
+            )),
             as: .scaledImage
         )
     }

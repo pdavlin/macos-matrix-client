@@ -1,6 +1,7 @@
 import Models
 import SwiftUI
 import Tokens
+import UniformTypeIdentifiers
 
 /// The step the broadcast sheet shows (MATRIX-168).
 public enum BroadcastSheetStep: Equatable, Sendable {
@@ -26,6 +27,13 @@ public struct BroadcastSheetActions {
     public var retryFailed: () -> Void
     /// Closes the sheet: Cancel, Done, or Escape.
     public var close: () -> Void
+    /// Opens the file picker for the image (MATRIX-177).
+    public var pickImage: () -> Void
+    /// Takes a dropped image or image file (MATRIX-177). Returns true if
+    /// the drop holds one.
+    public var dropImage: ([NSItemProvider]) -> Bool
+    /// Tries the shared image upload again (MATRIX-177).
+    public var retryUpload: () -> Void
 
     public init(
         review: @escaping () -> Void = {},
@@ -33,7 +41,10 @@ public struct BroadcastSheetActions {
         send: @escaping () -> Void = {},
         stop: @escaping () -> Void = {},
         retryFailed: @escaping () -> Void = {},
-        close: @escaping () -> Void = {}
+        close: @escaping () -> Void = {},
+        pickImage: @escaping () -> Void = {},
+        dropImage: @escaping ([NSItemProvider]) -> Bool = { _ in false },
+        retryUpload: @escaping () -> Void = {}
     ) {
         self.review = review
         self.back = back
@@ -41,6 +52,9 @@ public struct BroadcastSheetActions {
         self.stop = stop
         self.retryFailed = retryFailed
         self.close = close
+        self.pickImage = pickImage
+        self.dropImage = dropImage
+        self.retryUpload = retryUpload
     }
 }
 
@@ -57,6 +71,12 @@ public struct BroadcastSheetActions {
 /// count. Progress: each target as waiting, sending, sent, or failed, with
 /// Stop while the run is active, and the summary, Retry Failed, and Done
 /// when it ended.
+///
+/// MATRIX-177: the compose step takes one image (Add Image, a paste, or a
+/// drop), and the text becomes its optional caption. The review step shows
+/// a thumbnail and the caption. Before the first send, the progress step
+/// can show the shared upload: in flight (with Stop), or failed (with
+/// Retry Upload).
 ///
 /// The view makes no SDK call and holds no state: the owner holds the draft
 /// and the `BroadcastRun`.
@@ -77,15 +97,20 @@ public struct BroadcastSheet: View {
     let states: [String: BroadcastTargetState]
     let phase: BroadcastRun.Phase
     let imageLoader: ImageLoader?
+    let imageNotice: String?
     let actions: BroadcastSheetActions
+
+    /// The types a drop on the compose step can hold: an image file, or
+    /// image data (MATRIX-177).
+    public static let droppableTypes: [UTType] = [.fileURL] + PastedImage.readableTypes
 
     /// Set by snapshot tests to swap the indeterminate spinner for a static
     /// substitute. Production never sets it.
-    @Environment(\.usesStaticProgressIndicators) private var usesStaticProgressIndicators
+    @Environment(\.usesStaticProgressIndicators) var usesStaticProgressIndicators
 
     private static let width: CGFloat = 460
-    private static let listMaxHeight: CGFloat = 264
-    private static let statusSize: CGFloat = 16
+    static let listMaxHeight: CGFloat = 264
+    static let statusSize: CGFloat = 16
 
     /// - Parameters:
     ///   - filterName: The label's or the space's name.
@@ -98,6 +123,8 @@ public struct BroadcastSheet: View {
     ///   - states: The run's target states, by target ID. Empty before a run.
     ///   - phase: The run's phase. `.idle` before a run.
     ///   - imageLoader: Loads the avatars.
+    ///   - imageNotice: Why the last image the user gave was not taken
+    ///     (MATRIX-177), or nil.
     ///   - actions: What the buttons do.
     public init(
         filterName: String,
@@ -109,8 +136,10 @@ public struct BroadcastSheet: View {
         states: [String: BroadcastTargetState] = [:],
         phase: BroadcastRun.Phase = .idle,
         imageLoader: ImageLoader?,
+        imageNotice: String? = nil,
         actions: BroadcastSheetActions
     ) {
+        self.imageNotice = imageNotice
         self.filterName = filterName
         self.targets = targets
         self.gap = gap
@@ -139,21 +168,24 @@ public struct BroadcastSheet: View {
         }
         .padding(20)
         .sheetContentWidth(Self.width)
+        .onDrop(of: Self.droppableTypes, isTargeted: nil) { providers in
+            step == .compose && actions.dropImage(providers)
+        }
         .cancelsOnExitCommand(step == .review ? actions.back : actions.close)
         .interactiveDismissDisabled(isActive)
     }
 
     // MARK: - Values
 
-    private var selectedTargets: [BroadcastTarget] {
+    var selectedTargets: [BroadcastTarget] {
         draft.selectedTargets(in: targets)
     }
 
-    private var isActive: Bool {
-        phase == .running || phase == .stopping
+    var isActive: Bool {
+        phase == .uploading || phase == .running || phase == .stopping
     }
 
-    private var summary: BroadcastSummary {
+    var summary: BroadcastSummary {
         var summary = BroadcastSummary()
         for target in selectedTargets {
             switch states[target.id] ?? .waiting {
@@ -199,7 +231,9 @@ public struct BroadcastSheet: View {
     @ViewBuilder private var compose: some View {
         sourceLines
 
-        TextField("Message", text: $draft.text, axis: .vertical)
+        imageField
+
+        TextField(draft.image == nil ? "Message" : "Caption (optional)", text: $draft.text, axis: .vertical)
             .textFieldStyle(.roundedBorder)
             .lineLimit(3 ... 8)
 
@@ -226,7 +260,7 @@ public struct BroadcastSheet: View {
         }
     }
 
-    private func checkRow(_ target: BroadcastTarget) -> some View {
+    func checkRow(_ target: BroadcastTarget) -> some View {
         let isSelected = draft.selectedIds.contains(target.id)
         return Button {
             draft.setSelected(!isSelected, id: target.id)
@@ -245,6 +279,34 @@ public struct BroadcastSheet: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    /// The image of the broadcast (MATRIX-177): its chip with a remove
+    /// button, else the Add Image button. A paste or a drop adds one too.
+    private var imageField: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let image = draft.image {
+                ComposerAttachmentChip(attachment: image) { draft.image = nil }
+            } else {
+                HStack(spacing: 8) {
+                    Button("Add Image…", systemImage: "photo", action: actions.pickImage)
+                    Text("or paste or drop one")
+                        .foregroundStyle(.secondary)
+                }
+                .controlSize(.small)
+            }
+            if let imageNotice {
+                Label {
+                    Text(imageNotice)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                }
+                .font(.callout)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
     // MARK: - Review
 
     @ViewBuilder private var review: some View {
@@ -253,9 +315,7 @@ public struct BroadcastSheet: View {
 
         messagePreview
 
-        Text(count == 1
-            ? "This sends one message to 1 chat. It cannot be recalled."
-            : "This sends one message to \(count) chats. It cannot be recalled.")
+        Text(reviewLine(count: count))
             .fixedSize(horizontal: false, vertical: true)
 
         gapLine
@@ -284,189 +344,77 @@ public struct BroadcastSheet: View {
         }
     }
 
-    /// The message as it goes out, quoted.
-    private var messagePreview: some View {
-        Text(draft.outgoingText)
-            .lineLimit(8)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    /// "This sends one message to 3 chats. It cannot be recalled."
+    private func reviewLine(count: Int) -> String {
+        let chats = count == 1 ? "1 chat" : "\(count) chats"
+        let item = draft.image == nil ? "message" : "image"
+        return "This sends one \(item) to \(chats). It cannot be recalled."
     }
-}
 
-// MARK: - Progress
-
-private extension BroadcastSheet {
-    @ViewBuilder var progress: some View {
-        let summary = summary
-
-        messagePreview
-
-        VStack(alignment: .leading, spacing: 4) {
-            Text(progressLine(summary))
-                .monospacedDigit()
-                .fixedSize(horizontal: false, vertical: true)
-            if phase == .finished {
-                Text("A message that fails later shows Retry in its chat. Sent messages cannot be recalled here.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+    /// The message as it goes out, quoted: the text, or the image thumbnail
+    /// with the caption under it (MATRIX-177).
+    var messagePreview: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let image = draft.image {
+                BroadcastImageThumbnail(attachment: image)
+            }
+            if !draft.outgoingText.isEmpty {
+                Text(draft.outgoingText)
+                    .lineLimit(8)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-
-        targetList(selectedTargets, rows: .status)
-
-        HStack {
-            if phase == .finished, summary.failed > 0 {
-                Button("Retry Failed", action: actions.retryFailed)
-            }
-            Spacer()
-            if isActive {
-                Button("Stop", action: actions.stop)
-                    .disabled(phase == .stopping)
-            } else {
-                Button("Done", action: actions.close)
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
+}
 
-    func progressLine(_ summary: BroadcastSummary) -> String {
-        switch phase {
-        case .idle, .running:
-            return "Sending: \(summary.completed) of \(summary.total)"
-        case .stopping:
-            return "Stopping after the current chat: \(summary.completed) of \(summary.total)"
-        case .finished:
-            var parts = ["\(summary.sent) sent"]
-            if summary.failed > 0 {
-                parts.append("\(summary.failed) failed")
-            }
-            if summary.notSent > 0 {
-                parts.append("\(summary.notSent) not sent")
-            }
-            return parts.joined(separator: " · ")
-        }
-    }
+/// The thumbnail of a broadcast image in the review and the progress steps
+/// (MATRIX-177): the measured thumbnail, else the chip preview, else an
+/// icon. The filename shows under it.
+struct BroadcastImageThumbnail: View {
+    let attachment: ComposerAttachment
 
-    func failureReason(of target: BroadcastTarget) -> String? {
-        if case let .failed(reason) = states[target.id] {
-            return reason
-        }
-        return nil
-    }
+    private static let maxHeight: CGFloat = 120
+    private static let maxWidth: CGFloat = 240
 
-    @ViewBuilder
-    func status(of target: BroadcastTarget) -> some View {
-        switch states[target.id] ?? .waiting {
-        case .waiting:
-            Text(phase == .finished ? "Not sent" : "Waiting")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        case .sending:
-            spinner
-                .accessibilityLabel("Sending")
-        case .sent:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: Self.statusSize))
-                .foregroundStyle(.green)
-                .accessibilityLabel("Sent")
-        case .failed:
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: Self.statusSize))
-                .foregroundStyle(.orange)
-                .accessibilityLabel("Failed")
-        }
-    }
-
-    @ViewBuilder var spinner: some View {
-        if usesStaticProgressIndicators {
-            // Snapshot-only: a ring drawn with SwiftUI shapes, at the small
-            // spinner's 16 pt (see `RecoveryKeyEntrySheet`).
-            Circle()
-                .trim(from: 0, to: 0.5)
-                .stroke(.secondary, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .frame(width: Self.statusSize, height: Self.statusSize)
-        } else {
-            ProgressView()
-                .controlSize(.small)
-        }
-    }
-
-    // MARK: - Target list
-
-    /// What a row of the target list shows next to the chat.
-    enum RowKind {
-        /// A checkbox: the compose step.
-        case check
-        /// Nothing: the review step.
-        case plain
-        /// The send state: the progress step.
-        case status
-    }
-
-    @ViewBuilder
-    func row(_ target: BroadcastTarget, kind: RowKind) -> some View {
-        switch kind {
-        case .check:
-            checkRow(target)
-        case .plain:
-            HStack(spacing: 8) {
-                identity(of: target)
-                Spacer(minLength: 8)
-            }
-        case .status:
-            HStack(alignment: .center, spacing: 8) {
-                identity(of: target, reason: failureReason(of: target))
-                Spacer(minLength: 8)
-                status(of: target)
-            }
-        }
-    }
-
-    /// The avatar and the title of a target, with the failure reason under
-    /// the title.
-    func identity(of target: BroadcastTarget, reason: String? = nil) -> some View {
-        // The network badge scales with the avatar, but on this 24 pt avatar
-        // it would cover most of the face (as in the label sheet).
-        var avatarModel = target.row
-        avatarModel.network = nil
-        avatarModel.account = nil
-        avatarModel.additionalNetworks = []
-        avatarModel.memberBadges = []
-        return HStack(spacing: 8) {
-            ChatListAvatar(model: avatarModel, size: LabelToken.sheetAvatarSize, imageLoader: imageLoader)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(target.title)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if let reason {
-                    Text(reason)
-                        .font(.caption)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Group {
+                if let image {
+                    image
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    Image(systemName: "photo")
+                        .font(.largeTitle)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: Self.maxHeight, height: Self.maxHeight * 2 / 3)
                 }
             }
+            .frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight, alignment: .leading)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .accessibilityHidden(true)
+            Text(attachment.filename)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("Image \(attachment.filename)"))
     }
 
-    /// The scrollable list of targets. Opaque content: no glass here
-    /// (hard rule 2).
-    func targetList(_ shown: [BroadcastTarget], rows: RowKind) -> some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(shown) { target in
-                    row(target, kind: rows)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                }
-            }
-            .padding(.vertical, 4)
-        }
-        .frame(maxHeight: Self.listMaxHeight)
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+    private var image: Image? {
+        let measurement = attachment.measurement
+        guard let data = (measurement?.thumbnail ?? measurement?.preview)?.data,
+              let platformImage = PlatformImage(data: data)
+        else { return nil }
+        #if canImport(AppKit)
+            return Image(nsImage: platformImage)
+        #else
+            return Image(uiImage: platformImage)
+        #endif
     }
 }

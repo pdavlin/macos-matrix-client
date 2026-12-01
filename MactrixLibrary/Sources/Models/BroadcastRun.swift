@@ -37,7 +37,7 @@ public struct BroadcastSummary: Equatable, Sendable {
     }
 }
 
-/// One broadcast: the same text to each target, one send at a time, in
+/// One broadcast: the same message to each target, one send at a time, in
 /// order (MATRIX-168; contract §11, 2026-11-16, decision 2).
 ///
 /// - A failure does not stop the run: the target becomes `.failed` and the
@@ -48,8 +48,22 @@ public struct BroadcastSummary: Equatable, Sendable {
 /// - `retryFailed()` sends again to the failed targets only. A target that
 ///   is `.sent` never gets a second message.
 ///
-/// The send and the pause are injected, so tests use no network and no
-/// clock.
+/// MATRIX-177: an image broadcast (contract §11, 2026-12-01). The targets in
+/// `sharedUploadTargetIds` (the unencrypted chats) get the image from one
+/// shared upload: `upload` runs one time, before the first send, and each
+/// of these targets gets `.uploadedImage` with its result. Every other
+/// target (an encrypted chat, or one whose encryption is unknown) gets
+/// `.ownImage`: the room's send queue uploads and encrypts the image for
+/// that room. With no shared-upload target there is no shared upload.
+///
+/// - While the upload runs the phase is `.uploading`. A failed upload makes
+///   the phase `.uploadFailed`: no chat got the message, and
+///   `retryUpload()` tries again. `stop()` in either phase ends the run with
+///   nothing sent.
+/// - A retry of failed targets uses the upload the run already has.
+///
+/// The send, the upload, and the pause are injected, so tests use no
+/// network and no clock.
 ///
 /// ```swift
 /// let run = BroadcastRun(targets: targets, text: "Lunch at noon",
@@ -60,12 +74,32 @@ public struct BroadcastSummary: Equatable, Sendable {
 /// ```
 @MainActor @Observable
 public final class BroadcastRun {
-    public typealias Send = @MainActor (_ target: BroadcastTarget, _ text: String) async throws -> Void
+    /// What one target gets (MATRIX-177).
+    public enum Delivery: Equatable, Sendable {
+        /// The text message.
+        case text(String)
+        /// The image from the shared upload: an unencrypted chat.
+        case uploadedImage(BroadcastImage, BroadcastUpload)
+        /// The image, which the room's send queue uploads (and encrypts) for
+        /// this room only: an encrypted chat, or one whose encryption is
+        /// unknown.
+        case ownImage(BroadcastImage)
+    }
+
+    public typealias Send = @MainActor (_ target: BroadcastTarget, _ delivery: Delivery) async throws -> Void
+    public typealias TextSend = @MainActor (_ target: BroadcastTarget, _ text: String) async throws -> Void
+    public typealias Upload = @MainActor (_ image: BroadcastImage) async throws -> BroadcastUpload
     public typealias Pause = @MainActor () async -> Void
 
     public enum Phase: Equatable, Sendable {
         /// Before `start()`.
         case idle
+        /// The shared image upload is in flight (MATRIX-177). No send has
+        /// started.
+        case uploading
+        /// The shared image upload failed (MATRIX-177). No chat got the
+        /// message. The value is a short reason for the user.
+        case uploadFailed(String)
         /// Sends are in progress.
         case running
         /// `stop()` was called and one send is still in flight.
@@ -74,18 +108,34 @@ public final class BroadcastRun {
         case finished
     }
 
+    /// Why a target has no image to send.
+    public enum UploadError: LocalizedError, Equatable {
+        /// The run has no upload call, or no upload result.
+        case unavailable
+
+        public var errorDescription: String? {
+            "The image cannot be uploaded."
+        }
+    }
+
     /// The longest failure reason the run keeps.
     public static let reasonLimit = 120
 
     /// The targets, in send order.
     public let targets: [BroadcastTarget]
-    /// The text every target gets.
-    public let text: String
+    /// The message every target gets.
+    public let message: BroadcastMessage
+    /// The IDs of the targets that get the image from the shared upload.
+    /// Empty for a text broadcast.
+    public let sharedUploadTargetIds: Set<String>
     public private(set) var phase: Phase = .idle
     /// The state of each target, by target ID.
     public private(set) var states: [String: BroadcastTargetState]
+    /// The shared upload, when it is done.
+    public private(set) var sharedUpload: BroadcastUpload?
 
     @ObservationIgnored private let send: Send
+    @ObservationIgnored private let upload: Upload?
     @ObservationIgnored private let pause: Pause
     @ObservationIgnored private var stopRequested = false
 
@@ -93,18 +143,60 @@ public final class BroadcastRun {
     ///   - targets: the checked targets, in sidebar order. A second target
     ///     with an ID or a room the list already holds is dropped, so no
     ///     room gets the message twice.
-    ///   - text: the message.
-    ///   - send: sends the text to one target. A throw is a failure.
+    ///   - message: the text, or the image with its caption.
+    ///   - sharedUploadTargetIds: for an image, the targets that get the
+    ///     shared upload (`BroadcastImageRoute`). Ignored for a text.
+    ///   - send: sends the message to one target. A throw is a failure.
+    ///   - upload: uploads the image one time for the shared-upload targets.
+    ///     Nil for a text broadcast.
     ///   - pause: waits between two sends.
-    public init(targets: [BroadcastTarget], text: String, send: @escaping Send, pause: @escaping Pause) {
+    public init(
+        targets: [BroadcastTarget],
+        message: BroadcastMessage,
+        sharedUploadTargetIds: Set<String> = [],
+        send: @escaping Send,
+        upload: Upload? = nil,
+        pause: @escaping Pause
+    ) {
         var seenIds = Set<String>()
         var seenRooms = Set<String>()
         let unique = targets.filter { seenIds.insert($0.id).inserted && seenRooms.insert($0.roomId).inserted }
         self.targets = unique
-        self.text = text
+        self.message = message
+        if case .image = message {
+            self.sharedUploadTargetIds = sharedUploadTargetIds.intersection(unique.map(\.id))
+        } else {
+            self.sharedUploadTargetIds = []
+        }
         self.send = send
+        self.upload = upload
         self.pause = pause
         self.states = Dictionary(uniqueKeysWithValues: unique.map { ($0.id, BroadcastTargetState.waiting) })
+    }
+
+    /// A text broadcast (MATRIX-168).
+    ///
+    /// - Parameters:
+    ///   - targets: the checked targets, as for the designated init.
+    ///   - text: the message.
+    ///   - send: sends the text to one target. A throw is a failure.
+    ///   - pause: waits between two sends.
+    public convenience init(targets: [BroadcastTarget], text: String, send: @escaping TextSend, pause: @escaping Pause) {
+        self.init(
+            targets: targets,
+            message: .text(text),
+            send: { target, delivery in
+                if case let .text(text) = delivery {
+                    try await send(target, text)
+                }
+            },
+            pause: pause
+        )
+    }
+
+    /// Whether the run uploads the image one time before the sends.
+    public var needsSharedUpload: Bool {
+        !sharedUploadTargetIds.isEmpty
     }
 
     /// The state of a target. A target the run does not hold is waiting.
@@ -112,9 +204,10 @@ public final class BroadcastRun {
         states[targetId] ?? .waiting
     }
 
-    /// Whether sends are in progress or one is still in flight.
+    /// Whether the run is busy: the shared upload or the sends are in
+    /// progress, or one send is still in flight.
     public var isActive: Bool {
-        phase == .running || phase == .stopping
+        phase == .uploading || phase == .running || phase == .stopping
     }
 
     public var summary: BroadcastSummary {
@@ -129,19 +222,38 @@ public final class BroadcastRun {
         return summary
     }
 
-    /// Sends to every waiting target, in order. Returns when the run ends.
+    /// Uploads the image if the run needs it, then sends to every waiting
+    /// target, in order. Returns when the run ends or the upload fails.
     /// Does nothing if the run started before.
     public func start() async {
         guard phase == .idle else { return }
+        guard await uploadIfNeeded() else { return }
         await run(targets.map(\.id))
     }
 
-    /// Ends the run after the send in flight. Does nothing if no run is in
-    /// progress.
+    /// Tries the shared upload again after it failed, then sends to every
+    /// target. Does nothing in another phase.
+    public func retryUpload() async {
+        guard case .uploadFailed = phase else { return }
+        guard await uploadIfNeeded() else { return }
+        await run(targets.map(\.id))
+    }
+
+    /// Ends the run after the send in flight. Before the first send (the
+    /// upload is in flight, or it failed) it ends the run at once with
+    /// nothing sent: an upload in flight finishes, and the run does not use
+    /// its result. Does nothing if no run is in progress.
     public func stop() {
-        guard phase == .running else { return }
-        stopRequested = true
-        phase = .stopping
+        switch phase {
+        case .running:
+            stopRequested = true
+            phase = .stopping
+        case .uploading, .uploadFailed:
+            stopRequested = true
+            phase = .finished
+        case .idle, .stopping, .finished:
+            break
+        }
     }
 
     /// Sends again to the failed targets, in order. Returns when that run
@@ -161,6 +273,39 @@ public final class BroadcastRun {
         await run(failedIds)
     }
 
+    /// What a target gets, or nil when it needs the shared upload and the
+    /// run has none.
+    public func delivery(for target: BroadcastTarget) -> Delivery? {
+        switch message {
+        case let .text(text):
+            return .text(text)
+        case let .image(image):
+            guard sharedUploadTargetIds.contains(target.id) else { return .ownImage(image) }
+            return sharedUpload.map { .uploadedImage(image, $0) }
+        }
+    }
+
+    /// Runs the shared upload if the run needs it and has none yet.
+    ///
+    /// - Returns: true if the sends can start.
+    private func uploadIfNeeded() async -> Bool {
+        guard case let .image(image) = message, needsSharedUpload, sharedUpload == nil else { return true }
+        phase = .uploading
+        stopRequested = false
+        do {
+            guard let upload else { throw UploadError.unavailable }
+            let result = try await upload(image)
+            // A stop during the upload ended the run.
+            guard phase == .uploading else { return false }
+            sharedUpload = result
+            return true
+        } catch {
+            guard phase == .uploading else { return false }
+            phase = .uploadFailed(Self.reason(for: error))
+            return false
+        }
+    }
+
     private func run(_ ids: [String]) async {
         let wanted = Set(ids)
         phase = .running
@@ -177,7 +322,8 @@ public final class BroadcastRun {
             isFirst = false
             states[target.id] = .sending
             do {
-                try await send(target, text)
+                guard let delivery = delivery(for: target) else { throw UploadError.unavailable }
+                try await send(target, delivery)
                 states[target.id] = .sent
             } catch {
                 states[target.id] = .failed(Self.reason(for: error))

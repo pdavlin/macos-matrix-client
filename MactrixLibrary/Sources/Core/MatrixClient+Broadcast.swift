@@ -105,3 +105,154 @@ public extension MatrixClient {
         _ = try await timeline.send(msg: message)
     }
 }
+
+// MARK: - Image broadcast (MATRIX-177)
+
+/// The image of a broadcast (contract §11, 2026-12-01), through SDK calls
+/// only (hard rule 1):
+///
+/// - `broadcastEncryption(roomId:)` reads `Room.encryptionState()`.
+///   `BroadcastImageRoute` gives the shared upload only to a room that is
+///   known to be unencrypted.
+/// - `uploadBroadcastImage(_:)` uploads the image (and its thumbnail) one
+///   time with `Client.uploadMedia(mimeType:data:progressWatcher:)`: a
+///   plain upload that gives the `mxc://` URL.
+/// - An unencrypted room gets `.uploadedImage`: an `ImageMessageContent` on
+///   `MediaSource.fromUrl(url:)`, made into a message by
+///   `messageEventContentNew(msgtype:)` and queued with
+///   `Timeline.send(msg:)`. No second upload.
+/// - Any other room gets `.ownImage`: the composer's `Timeline.sendImage`
+///   (MATRIX-106), so the room's send queue uploads the image and encrypts
+///   it for that room. The call returns when the join handle returns.
+///
+/// `formattedCaption` is nil on both routes. On the shared route the
+/// caption is plain text: the SDK has no call that makes the HTML of a
+/// Markdown caption for a message the app builds. On the own-upload route
+/// the SDK treats the caption as it treats the composer's.
+public extension MatrixClient {
+    /// The encryption state of a broadcast target's room, or nil when the
+    /// client does not know the room.
+    func broadcastEncryption(roomId: String) -> Models.EncryptionState? {
+        sdkRoom(forBroadcast: roomId)?.encryptionState().asModel
+    }
+
+    /// Uploads a broadcast image one time, for every unencrypted target.
+    ///
+    /// A failed thumbnail upload only costs the thumbnail: the image goes
+    /// without one.
+    ///
+    /// - Parameter image: the image, measured.
+    /// - Returns: the `mxc://` URLs.
+    /// - Throws: `BroadcastSendError`, a file read error, or the SDK error.
+    func uploadBroadcastImage(_ image: BroadcastImage) async throws -> BroadcastUpload {
+        guard let sdkClient: ClientProtocol = client else { throw BroadcastSendError.clientUnavailable }
+        let attachment = image.attachment
+        let data = try await Self.bytes(of: attachment)
+        let url: String = try await sdkClient.uploadMedia(
+            mimeType: attachment.mimeType ?? "application/octet-stream",
+            data: data,
+            progressWatcher: nil
+        )
+        var thumbnailUrl: String?
+        if let thumbnail = MediaSendInfo(attachment: attachment).thumbnail {
+            do {
+                thumbnailUrl = try await sdkClient.uploadMedia(
+                    mimeType: thumbnail.mimeType,
+                    data: thumbnail.data,
+                    progressWatcher: nil
+                )
+            } catch {
+                Logger.matrixClient.error("broadcast: the thumbnail upload failed: \(error)")
+            }
+        }
+        Logger.matrixClient.info("broadcast: uploaded the image one time for the unencrypted chats")
+        return BroadcastUpload(url: url, thumbnailUrl: thumbnailUrl)
+    }
+
+    /// Puts one broadcast message into a room's send queue: the text, the
+    /// image from the shared upload, or the image with its own upload.
+    ///
+    /// - Parameters:
+    ///   - delivery: what the room gets.
+    ///   - roomId: The room the message goes to.
+    /// - Throws: `BroadcastSendError`, or the SDK error.
+    func sendBroadcast(_ delivery: BroadcastRun.Delivery, toRoom roomId: String) async throws {
+        switch delivery {
+        case let .text(text):
+            try await sendBroadcast(text: text, toRoom: roomId)
+            return
+        case let .uploadedImage(image, upload):
+            guard client != nil else { throw BroadcastSendError.clientUnavailable }
+            guard let room = sdkRoom(forBroadcast: roomId) else { throw BroadcastSendError.unknownRoom }
+            let timeline: Timeline = try await room.timelineWithConfiguration(configuration: Self.forwardTimelineConfiguration)
+            let message = try Self.imageMessage(image, upload: upload)
+            _ = try await timeline.send(msg: message)
+        case let .ownImage(image):
+            guard client != nil else { throw BroadcastSendError.clientUnavailable }
+            guard let room = sdkRoom(forBroadcast: roomId) else { throw BroadcastSendError.unknownRoom }
+            let timeline: Timeline = try await room.timelineWithConfiguration(configuration: Self.forwardTimelineConfiguration)
+            let params = UploadParameters(
+                source: image.attachment.uploadSource,
+                caption: image.caption,
+                formattedCaption: nil,
+                mentions: nil,
+                inReplyTo: nil
+            )
+            let handle = try LiveTimeline.startSingleSend(
+                timeline: timeline,
+                params: params,
+                info: MediaSendInfo(attachment: image.attachment)
+            )
+            try await handle.join()
+        }
+        Logger.matrixClient.info("broadcast: queued an image for \(roomId)")
+    }
+
+    /// The room for a broadcast send: from the sidebar's room list, else
+    /// from `Client.getRoom(roomId:)`.
+    private func sdkRoom(forBroadcast roomId: String) -> MatrixRustSDK.Room? {
+        if let sidebarRoom = rooms.first(where: { $0.id == roomId })?.room {
+            return sidebarRoom
+        }
+        guard let sdkClient: ClientProtocol = client else { return nil }
+        do {
+            return try sdkClient.getRoom(roomId: roomId)
+        } catch {
+            Logger.matrixClient.error("broadcast: no room \(roomId): \(error)")
+            return nil
+        }
+    }
+
+    /// The image message on the shared upload.
+    private static func imageMessage(
+        _ image: BroadcastImage,
+        upload: BroadcastUpload
+    ) throws -> RoomMessageEventContentWithoutRelation {
+        var info = LiveTimeline.imageInfo(MediaSendInfo(attachment: image.attachment))
+        if let thumbnailUrl = upload.thumbnailUrl {
+            info.thumbnailSource = try MediaSource.fromUrl(url: thumbnailUrl)
+        } else {
+            info.thumbnailInfo = nil
+        }
+        let content = try ImageMessageContent(
+            filename: image.attachment.filename,
+            caption: image.caption,
+            formattedCaption: nil,
+            source: MediaSource.fromUrl(url: upload.url),
+            info: info
+        )
+        return try messageEventContentNew(msgtype: MatrixRustSDK.MessageType.image(content: content))
+    }
+
+    /// The bytes of an attachment. A file is read off the main actor.
+    private static func bytes(of attachment: ComposerAttachment) async throws -> Data {
+        switch attachment.source {
+        case let .data(data):
+            return data
+        case let .file(url):
+            return try await Task.detached(priority: .userInitiated) {
+                try Data(contentsOf: url)
+            }.value
+        }
+    }
+}

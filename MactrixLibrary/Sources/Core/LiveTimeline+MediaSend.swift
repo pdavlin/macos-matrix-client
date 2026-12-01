@@ -122,7 +122,7 @@ public extension LiveTimeline {
 
     // MARK: - SDK mapping
 
-    private static func startSingleSend(
+    internal static func startSingleSend(
         timeline: Timeline,
         params: UploadParameters,
         info: MediaSendInfo
@@ -179,7 +179,7 @@ public extension LiveTimeline {
         }
     }
 
-    private static func imageInfo(_ info: MediaSendInfo) -> ImageInfo {
+    internal static func imageInfo(_ info: MediaSendInfo) -> ImageInfo {
         ImageInfo(
             height: info.height,
             width: info.width,
