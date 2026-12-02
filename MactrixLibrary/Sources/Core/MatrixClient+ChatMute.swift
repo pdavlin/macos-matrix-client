@@ -46,4 +46,20 @@ public extension MatrixClient {
             return dockBadge.unreadChats.latestState(of: roomId)?.isMuted ?? false
         }
     }
+
+    /// MATRIX-273: whether a chat is in Low Priority, so Unmute is off for
+    /// it. A merged chat is in Low Priority when every member is. Read the
+    /// same way as `isMuted(roomIds:)`.
+    ///
+    /// - Parameter roomIds: the chat's rooms.
+    /// - Returns: false for no rooms, or when a room's state is not known.
+    func isLowPriority(roomIds: [String]) -> Bool {
+        guard !roomIds.isEmpty else { return false }
+        return roomIds.allSatisfy { roomId in
+            if let roomInfo = rooms.first(where: { $0.id == roomId })?.roomInfo {
+                return roomInfo.isLowPriority
+            }
+            return dockBadge.unreadChats.latestState(of: roomId)?.isLowPriority ?? false
+        }
+    }
 }

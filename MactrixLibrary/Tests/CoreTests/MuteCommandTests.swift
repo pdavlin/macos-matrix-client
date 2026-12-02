@@ -11,6 +11,7 @@ struct MuteCommandTests {
     @MainActor
     final class Rooms {
         var muted: Set<String> = []
+        var lowPriority: Set<String> = []
         var merges: [String: [String]] = [:]
         var actions: [String] = []
 
@@ -22,7 +23,11 @@ struct MuteCommandTests {
             case let .merged(mergedChatId): merges[mergedChatId] ?? []
             }
             guard !roomIds.isEmpty else { return nil }
-            return MuteCommand.Target(roomIds: roomIds, isMuted: roomIds.allSatisfy { muted.contains($0) })
+            return MuteCommand.Target(
+                roomIds: roomIds,
+                isMuted: roomIds.allSatisfy { muted.contains($0) },
+                isLowPriority: roomIds.allSatisfy { lowPriority.contains($0) }
+            )
         }
 
         /// Mutes or unmutes every room of the chat, as
@@ -94,6 +99,53 @@ struct MuteCommandTests {
         command.toggle()
         #expect(rooms.muted == ["!slack", "!signal"])
         #expect(try #require(rooms.command(in: window)).isMuted)
+    }
+
+    /// MATRIX-273: a Low Priority chat is always muted. Unmute Chat is off
+    /// and does nothing; the title still reads "Unmute Chat".
+    @Test
+    func unmuteIsBlockedForAMutedLowPriorityChat() throws {
+        let rooms = Rooms()
+        rooms.muted = ["!a"]
+        rooms.lowPriority = ["!a"]
+        let window = WindowState()
+        window.chatSelection = .room("!a")
+        let command = try #require(rooms.command(in: window))
+        #expect(command.isMuted)
+        #expect(command.isUnmuteBlocked)
+
+        command.toggle()
+        #expect(rooms.actions.isEmpty)
+        #expect(rooms.muted == ["!a"])
+    }
+
+    /// A Low Priority chat that is not muted yet (the reconcile has not run)
+    /// keeps Mute.
+    @Test
+    func muteStaysOnForALowPriorityChat() throws {
+        let rooms = Rooms()
+        rooms.lowPriority = ["!a"]
+        let window = WindowState()
+        window.chatSelection = .room("!a")
+        let command = try #require(rooms.command(in: window))
+        #expect(!command.isUnmuteBlocked)
+
+        command.toggle()
+        #expect(rooms.actions == ["mute !a"])
+    }
+
+    /// The command changes when the chat enters Low Priority, so SwiftUI
+    /// does not keep the old, enabled one.
+    @Test
+    func theCommandChangesWithTheLowPriorityState() throws {
+        let rooms = Rooms()
+        rooms.muted = ["!a"]
+        let window = WindowState()
+        window.chatSelection = .room("!a")
+        let before = try #require(rooms.command(in: window))
+        rooms.lowPriority = ["!a"]
+        let after = try #require(rooms.command(in: window))
+        #expect(before != after)
     }
 
     @Test

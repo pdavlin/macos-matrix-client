@@ -38,12 +38,17 @@ struct MuteCommandPublisher: ViewModifier {
     }
 
     /// The selected chat of the window: one room, or every member of a
-    /// merged chat. A merged chat is muted when every member is.
+    /// merged chat. A merged chat is muted, and in Low Priority (MATRIX-273),
+    /// when every member is.
     @MainActor
     private static func target(client: MatrixClient?, windowState: WindowState) -> MuteCommand.Target? {
         guard let client, let selection = windowState.chatSelection else { return nil }
         let roomIds = SidebarInbox.roomIds(of: selection, client: client)
         guard !roomIds.isEmpty else { return nil }
-        return MuteCommand.Target(roomIds: roomIds, isMuted: client.isMuted(roomIds: roomIds))
+        return MuteCommand.Target(
+            roomIds: roomIds,
+            isMuted: client.isMuted(roomIds: roomIds),
+            isLowPriority: client.isLowPriority(roomIds: roomIds)
+        )
     }
 }

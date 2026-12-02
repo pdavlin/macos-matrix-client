@@ -187,6 +187,9 @@ public class MatrixClient {
     /// reactions. Created when sync starts, refreshed on the same triggers
     /// as `labels`. See `MatrixClient+QuickReactions.swift`.
     public var reactionUsage: ReactionUsageStore?
+    /// MATRIX-273: the server mute of Low Priority rooms. Created when sync
+    /// starts. Its reconcile runs on the Mac only.
+    public var lowPriorityMute: LowPriorityMuteController?
 
     /// MATRIX-147: the space names that tell merged-chat members apart.
     public let roomAccounts = RoomAccountNames()

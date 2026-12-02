@@ -203,6 +203,10 @@ extension MatrixClient {
         await bookmarks?.refresh()
         await scheduledMessages?.refresh()
         await reactionUsage?.refresh()
+        // MATRIX-273: check every room once the room list has caught up
+        // after launch. Does nothing on iOS, where the reconcile does not
+        // run.
+        lowPriorityMute?.reconcileAll()
         // MATRIX-207: snooze ends and reminders fire once sync has
         // caught up, so the first arm resolves what came due while
         // the app was closed against current state. macOS only: the

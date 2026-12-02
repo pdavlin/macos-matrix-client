@@ -82,6 +82,10 @@ struct MergedChatContextMenu: View {
             Label(favourite.title, systemImage: favourite.systemImage)
         }
 
+        // MATRIX-273: a merged chat in Low Priority (every member) is
+        // always muted, so Unmute is off. In a mixed merged chat, Unmute
+        // skips the Low Priority members (`MatrixClient.setMuted`).
+        let isUnmuteBlocked = isMuted && appState.matrixClient?.isLowPriority(roomIds: memberRoomIds) == true
         Button {
             Task { await appState.matrixClient?.setMuted(!isMuted, roomIds: memberRoomIds) }
         } label: {
@@ -91,6 +95,8 @@ struct MergedChatContextMenu: View {
                 Label("Mute", systemImage: "bell.slash")
             }
         }
+        .disabled(isUnmuteBlocked)
+        .help(isUnmuteBlocked ? "Low Priority chats are always muted" : "")
 
         // MATRIX-206, MATRIX-207: the merged chat archives, snoozes, and
         // reminds as one chat.

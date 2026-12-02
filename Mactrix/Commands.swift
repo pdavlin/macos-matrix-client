@@ -110,11 +110,13 @@ struct AppCommands: Commands {
             .keyboardShortcut("e", modifiers: [.command])
             .disabled(inboxCommand == nil)
 
-            // MATRIX-272: no shortcut yet.
+            // MATRIX-272: no shortcut yet. MATRIX-273: a Low Priority chat
+            // is always muted, so Unmute Chat is off for it.
             Button(muteCommand?.isMuted == true ? "Unmute Chat" : "Mute Chat") {
                 muteCommand?.toggle()
             }
-            .disabled(muteCommand == nil)
+            .disabled(muteCommand == nil || muteCommand?.isUnmuteBlocked == true)
+            .help(muteCommand?.isUnmuteBlocked == true ? "Low Priority chats are always muted" : "")
         }
     }
 

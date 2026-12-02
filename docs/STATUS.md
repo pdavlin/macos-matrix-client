@@ -176,6 +176,12 @@ Mac platform
 - Local notifications show while the app is active, and Settings shows a
   blocked row (MATRIX-215). A Dock badge counts chats. A message
   notification has Reply, Mark as Read, and Remind in 1 Hour (MATRIX-221).
+- Mute and Unmute for one chat, in the row menu and File > Mute Chat
+  (MATRIX-272). A Low Priority chat never notifies: the Mac gate drops it,
+  and the room also gets the server mute, which syncs to every device. It
+  gets its earlier mode back when it leaves Low Priority. Unmute is off for
+  a Low Priority chat. The Mac reconciles tag changes from other clients
+  (MATRIX-273).
 - Follow Thread and Unfollow Thread in the thread panel header and on the
   iOS thread screen, synced on the server (MSC4306). No banner for a reply
   in a thread the account does not follow, unless it mentions him. The

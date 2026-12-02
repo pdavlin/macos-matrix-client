@@ -64,7 +64,9 @@ struct RoomContextMenu: View {
             }
 
             // MATRIX-272: the room's notification mode on the server, the
-            // same call as the merged chat's Mute (MATRIX-141).
+            // same call as the merged chat's Mute (MATRIX-141). MATRIX-273:
+            // a Low Priority chat is always muted, so Unmute is off.
+            let isUnmuteBlocked = roomInfo.isMuted && roomInfo.isLowPriority
             Button {
                 Task { await appState.matrixClient?.setMuted(!roomInfo.isMuted, roomIds: [room.id]) }
             } label: {
@@ -74,16 +76,13 @@ struct RoomContextMenu: View {
                     Label("Mute", systemImage: "bell.slash")
                 }
             }
+            .disabled(isUnmuteBlocked)
+            .help(isUnmuteBlocked ? "Low Priority chats are always muted" : "")
 
+            // MATRIX-273: the tag and the server mute change together, see
+            // `LowPriorityMuteController`.
             Button {
-                Task {
-                    do {
-                        Logger.viewCycle.info("mark room low priority: \(!roomInfo.isLowPriority)")
-                        try await room.room.setIsLowPriority(isLowPriority: !roomInfo.isLowPriority, tagOrder: nil)
-                    } catch {
-                        Logger.viewCycle.error("failed to mark room low priority: \(error)")
-                    }
-                }
+                appState.matrixClient?.lowPriorityMute?.setLowPriority(!roomInfo.isLowPriority, roomIds: [room.id])
             } label: {
                 // Beeper's Archive maps here (MATRIX-67): the low-priority tag
                 // is the archive-like state the SDK exposes.

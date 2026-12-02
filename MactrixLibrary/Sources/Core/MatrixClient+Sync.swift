@@ -166,6 +166,17 @@ public extension MatrixClient {
         // (MATRIX-237), so this runs once for each service.
         await dockBadge.start(roomListService: _roomListService, labels: labels)
 
+        // MATRIX-273: a Low Priority room also gets the server mute. The
+        // reconcile writes the record, so it runs on the Mac only: one
+        // writer for the account data, as for the inbox rule above.
+        if lowPriorityMute == nil {
+            let controller = LowPriorityMuteController(client: client)
+            #if os(macOS)
+                controller.startReconciling(dockBadge.unreadChats)
+            #endif
+            lowPriorityMute = controller
+        }
+
         // MATRIX-224: read the saved drafts one time, off the main actor.
         // The composer keeps the cache current after that.
         composerDrafts.loadAll(rooms: client.rooms())
@@ -289,6 +300,7 @@ public extension MatrixClient {
         scheduledMessages?.stop()
         scheduledMessages = nil
         reactionUsage = nil
+        lowPriorityMute = nil
         // MATRIX-224.
         composerDrafts.reset()
         chatListTyping.reset()
