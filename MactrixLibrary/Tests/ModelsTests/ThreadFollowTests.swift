@@ -25,15 +25,15 @@ struct ThreadFollowTests {
         #expect(control.help == ThreadFollowControl.followHelp)
     }
 
-    /// The tooltip carries the #6735 limit in one sentence.
-    @Test func followedOffersUnfollowWithTheLimit() {
+    /// The tooltip is only the title.
+    @Test func followedOffersUnfollow() {
         let control = ThreadFollowControl(state: .followed)
         #expect(control.title == "Unfollow Thread")
         #expect(control.systemImage == "bell.fill")
         #expect(control.isEnabled)
         #expect(control.isFollowed)
         #expect(!control.follows)
-        #expect(control.help.contains("In All Messages rooms and DMs, the next reply follows it again."))
+        #expect(control.help == "Unfollow Thread")
     }
 
     /// A change on its way shows the target state, disabled.

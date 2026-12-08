@@ -187,10 +187,10 @@ public enum ThreadFollowState: Equatable, Sendable {
 public struct ThreadFollowControl: Equatable, Sendable {
     public static let followTitle = "Follow Thread"
     public static let unfollowTitle = "Unfollow Thread"
-    public static let followHelp = "Get notifications for new replies in this thread, on every device."
-    /// The second sentence is the limit of upstream SDK issue #6735.
-    public static let unfollowHelp = "Stop notifications for new replies in this thread, on every device. "
-        + "In All Messages rooms and DMs, the next reply follows it again."
+    /// The tooltip is the title (Patrick, 2026-12-08). The #6735 limit (in All Messages rooms
+    /// and DMs the next reply follows again) is no longer shown in the app.
+    public static let followHelp = followTitle
+    public static let unfollowHelp = unfollowTitle
 
     /// The action, for the label and VoiceOver.
     public let title: String
