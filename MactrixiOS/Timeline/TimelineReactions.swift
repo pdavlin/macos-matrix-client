@@ -51,6 +51,9 @@ enum TimelineReactionMenu {
 struct TimelineReactionPickerRequest: Identifiable {
     /// The message the picked emoji reacts to.
     let itemId: MatrixRustSDK.EventOrTransactionId
+    /// The member room of a merged chat that holds the message (MATRIX-280),
+    /// or nil for the container's room.
+    var roomId: String?
 
     var id: String { itemId.id }
 }

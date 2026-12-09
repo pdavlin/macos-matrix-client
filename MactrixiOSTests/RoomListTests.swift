@@ -84,17 +84,19 @@ final class RoomListTests: XCTestCase {
         XCTAssertFalse(chats.contains { $0.id == "!seth-wa" || $0.id == "!seth-signal" })
     }
 
-    func testMergedRowOpensItsNewestMemberRoom() throws {
+    // MATRIX-280: a merged row opens the merged chat, whichever member is
+    // newer.
+    func testMergedRowOpensTheMergedChat() throws {
         let merged = try XCTUnwrap(Item.chats(sethAndOthers).first { $0.id == "merged-seth" })
 
-        XCTAssertEqual(merged.roomToOpen, "!seth-wa")
+        XCTAssertEqual(merged.chatToOpen, "merged-seth")
     }
 
-    func testMergedRowOpensTheOtherMemberWhenItIsNewer() throws {
+    func testMergedRowOpensTheMergedChatWhenTheOtherMemberIsNewer() throws {
         let rooms = Array(Item.sethMembers.reversed()) + Item.all
         let merged = try XCTUnwrap(Item.chats(rooms).first { $0.id == "merged-seth" })
 
-        XCTAssertEqual(merged.roomToOpen, "!seth-signal")
+        XCTAssertEqual(merged.chatToOpen, "merged-seth")
     }
 
     func testMergedRowAddsUpItsMembersUnreadCounts() throws {
@@ -107,7 +109,7 @@ final class RoomListTests: XCTestCase {
     }
 
     func testPlainRowOpensItsOwnRoom() {
-        XCTAssertEqual(Item.chats(Item.all).map(\.roomToOpen), Item.chats(Item.all).map(\.id))
+        XCTAssertEqual(Item.chats(Item.all).map(\.chatToOpen), Item.chats(Item.all).map(\.id))
     }
 
     func testArchivedAndSnoozedChatsLeaveTheInbox() {

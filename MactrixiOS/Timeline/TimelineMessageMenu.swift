@@ -74,11 +74,27 @@ struct TimelineCopyButton: View {
 ///
 /// The request lives on the timeline, not in a row, because a cell is
 /// recycled or reconfigured at any update.
+///
+/// MATRIX-280: a merged chat passes every member timeline. The dialog shows
+/// the request of the member that holds one, and its Delete goes to that
+/// member room. The alert shows the failure of the member that has one.
 struct TimelineRedactionConfirmation: ViewModifier {
-    let timeline: LiveTimeline?
+    let timelines: [LiveTimeline]
+
+    /// The member timeline with a delete request, or nil.
+    private var timeline: LiveTimeline? {
+        timelines.first { $0.pendingRedaction != nil }
+    }
+
+    /// The member timeline with a failed delete, or nil.
+    private var failed: LiveTimeline? {
+        timelines.first { $0.redactionFailure != nil }
+    }
 
     func body(content: Content) -> some View {
-        content
+        let timeline = timeline
+        let failed = failed
+        return content
             .confirmationDialog(
                 UI.MessageRedactionSheet.title,
                 isPresented: Binding(
@@ -101,12 +117,12 @@ struct TimelineRedactionConfirmation: ViewModifier {
             .alert(
                 "Could not delete the message",
                 isPresented: Binding(
-                    get: { timeline?.redactionFailure != nil },
-                    set: { if !$0 { timeline?.redactionFailure = nil } }
+                    get: { failed?.redactionFailure != nil },
+                    set: { if !$0 { failed?.redactionFailure = nil } }
                 ),
-                presenting: timeline?.redactionFailure
+                presenting: failed?.redactionFailure
             ) { _ in
-                Button("OK") { timeline?.redactionFailure = nil }
+                Button("OK") { failed?.redactionFailure = nil }
             } message: { failure in
                 Text(failure)
             }
@@ -114,8 +130,9 @@ struct TimelineRedactionConfirmation: ViewModifier {
 }
 
 extension View {
-    /// Adds the delete confirmation of `timeline` (MATRIX-252).
-    func timelineRedactionConfirmation(timeline: LiveTimeline?) -> some View {
-        modifier(TimelineRedactionConfirmation(timeline: timeline))
+    /// Adds the delete confirmation of `timelines` (MATRIX-252): one room's
+    /// timeline, or a merged chat's member timelines (MATRIX-280).
+    func timelineRedactionConfirmation(timelines: [LiveTimeline]) -> some View {
+        modifier(TimelineRedactionConfirmation(timelines: timelines))
     }
 }

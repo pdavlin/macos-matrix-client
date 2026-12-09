@@ -177,10 +177,11 @@ public enum MatrixLinkPlan: Equatable, Sendable {
 
 /// What the iOS app does with a Matrix link (MATRIX-257).
 ///
-/// It reads the Mac's plan (`MatrixLinkPlan.make`) with no merged chats:
-/// iOS has no merged timeline, so a link to a member room opens that room
-/// (MATRIX-248), and a thread reply keeps its thread root. iOS has no New
-/// Chat screen, so a link that the Mac opens there goes outside the app.
+/// It reads the Mac's plan (`MatrixLinkPlan.make`) with no merged chats, so
+/// a link to a member room names that room, and a thread reply keeps its
+/// thread root. MATRIX-280: the iOS shell shows a member room as its merged
+/// chat, which scrolls to the event in that member. iOS has no New Chat
+/// screen, so a link that the Mac opens there goes outside the app.
 public enum MatrixLinkPhoneRoute: Equatable, Sendable {
     /// Open this joined room, and show the event if there is one.
     case open(roomId: String, focus: MatrixLinkEventFocus?)

@@ -51,13 +51,7 @@ final class LiveComposerTarget: ComposerTarget {
     }
 
     var reply: ComposerReply? {
-        timeline.sendReplyTo.map { item in
-            ComposerReply(
-                id: item.eventOrTransactionId.id,
-                senderName: item.fingerprintSenderName,
-                preview: item.content.description
-            )
-        }
+        timeline.sendReplyTo.map(ComposerReply.init(item:))
     }
 
     func cancelReply() {
@@ -112,5 +106,16 @@ final class LiveComposerTarget: ComposerTarget {
         guard let target = editTarget, target.id == request.id else { throw UnknownEditError() }
         let packs = client?.imagePacks.packs(forRoom: timeline.room.id) ?? []
         try await timeline.edit(target, with: content.resolvingEmoji(in: packs))
+    }
+}
+
+extension ComposerReply {
+    /// The preview of the SDK reply target `item`.
+    init(item: MatrixRustSDK.EventTimelineItem) {
+        self.init(
+            id: item.eventOrTransactionId.id,
+            senderName: item.fingerprintSenderName,
+            preview: item.content.description
+        )
     }
 }

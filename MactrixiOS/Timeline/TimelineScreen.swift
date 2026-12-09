@@ -222,6 +222,9 @@ struct TimelineContainer: View {
     var focusComposer: @MainActor () -> Void = {}
     /// Reactions (MATRIX-249): see `TimelineRowContext`.
     var client: MatrixClient?
+    /// A merged chat's member timelines (MATRIX-280): each row acts on its
+    /// own member room. Nil for one room, whose rows act on `timeline`.
+    var memberRouting: TimelineMemberRouting?
 
     /// The file the full-screen viewer shows. Presented from here, not from
     /// a cell: a cell is recycled or reconfigured at any update.
@@ -255,15 +258,10 @@ struct TimelineContainer: View {
             focusComposer: focusComposer,
             client: client,
             openReactionPicker: { reactionPicker = $0 },
-            ownServiceAvatarUrl: { [client, roomId = timeline?.room.id] in
-                guard let client, let roomId else { return nil }
-                return client.ownServiceAvatars.avatarUrl(forRoom: roomId)
-            },
-            isBookmarked: { [client, roomId = timeline?.room.id] item in
-                guard let roomId, let bookmarks = client?.bookmarks else { return false }
-                return bookmarks.isBookmarked(roomId: roomId, item: item)
-            },
-            openURL: openURL
+            ownServiceAvatarUrl: TimelineRowContext.ownServiceAvatarLookup(client: client, roomId: timeline?.room.id),
+            isBookmarked: TimelineRowContext.bookmarkLookup(client: client, roomId: timeline?.room.id),
+            openURL: openURL,
+            memberRouting: memberRouting
         )
     }
 
@@ -290,15 +288,16 @@ struct TimelineContainer: View {
             MediaViewerScreen(item: item)
         }
         .sheet(item: $reactionPicker) { request in
-            if let roomId = timeline?.room.id {
-                let rowContext = rowContext
+            // MATRIX-280: a merged chat's message reacts in its own room.
+            let rowContext = rowContext.forRoom(request.roomId)
+            if let roomId = rowContext.timeline?.room.id {
                 TimelineReactionPickerSheet(client: client, roomId: roomId, imageLoader: imageLoader) { emoji in
                     rowContext.toggleReaction(key: emoji, on: request.itemId)
                 }
             }
         }
         // MATRIX-252: Delete in a message's long-press menu.
-        .timelineRedactionConfirmation(timeline: timeline)
+        .timelineRedactionConfirmation(timelines: memberRouting?.timelines ?? timeline.map { [$0] } ?? [])
     }
 }
 

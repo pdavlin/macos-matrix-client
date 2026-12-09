@@ -1,3 +1,4 @@
+import Core
 import Models
 import SwiftUI
 import UI
@@ -8,11 +9,18 @@ import UI
 ///
 /// It sits on the standard bar material: it is navigation chrome, not
 /// timeline content, so the glass rule allows it.
+///
+/// MATRIX-280: a merged chat's composer shows the member room it sends to
+/// over the bars (`MergedComposerTargetRow`).
 struct ComposerBar: View {
     let target: ComposerTarget
     let placeholder: String
     /// Raised to put the keyboard focus in the field (`ComposerTextView`).
     var focusRequest = 0
+    /// The merged chat's composer session, or nil for a room's composer.
+    var mergedSession: MergedComposerSession?
+    /// Loads the account icons of the target picker's badges.
+    var badgeImageLoader: (any UI.ImageLoader)?
 
     @State private var model = ComposerModel()
     /// Raised when an edit starts, so the keyboard comes up on the original
@@ -21,6 +29,10 @@ struct ComposerBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let mergedSession {
+                MergedComposerTargetRow(session: mergedSession)
+                    .environment(\.chatBadgeImageLoader, badgeImageLoader)
+            }
             if let edit = model.edit {
                 ComposerEditPreview(previewText: edit.previewText) {
                     model.endEdit(target: target)
@@ -62,9 +74,9 @@ struct ComposerBar: View {
         .background(.bar)
         .task(id: model.text) {
             // As the Mac composer: a notice on every non-empty change. The
-            // SDK times it out, and sending clears it.
-            guard !model.text.isEmpty else { return }
-            await target.noteTyping()
+            // SDK times it out, and sending clears it. A merged chat's
+            // target also keeps its member while the field has text.
+            await target.textDidChange(isEmpty: model.text.isEmpty)
         }
         // MATRIX-252: Edit in a message's long-press menu.
         .onChange(of: target.pendingEditId, initial: true) {

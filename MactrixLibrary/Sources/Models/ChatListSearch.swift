@@ -61,8 +61,8 @@ public enum ChatListSearch {
     /// (`QuickSwitcherRanking.decide`, Return).
     ///
     /// MATRIX-248: a merged chat's result is its newest member room
-    /// (`mergedResult(merge:members:)`), so a tap opens that room with the
-    /// normal single-room timeline. iOS has no merged timeline.
+    /// (`mergedResult(merge:members:)`). MATRIX-280: the iOS shell shows a
+    /// member room as its merged chat, so a tap opens the merged timeline.
     public static func roomToOpen(_ room: QuickSwitcherRoom) -> String {
         guard case let .openRoom(roomId) = QuickSwitcherRanking.decide(.room(room), mode: .navigate, key: .primary) else {
             return room.id

@@ -25,6 +25,11 @@ enum RoomNavigationLayout {
 /// iPhone they are in a drawer at the root of the stack: a swipe from the
 /// leading edge or the toolbar button opens it. On iPad they are in a menu
 /// on the sidebar's toolbar.
+///
+/// MATRIX-280: the path and the selection hold chat IDs: a room ID or a
+/// merged chat's ID. With `mergedChats`, a merged chat's ID, and a member
+/// room's ID from a search result or a Matrix link, show the merged chat,
+/// as every path on the Mac does (`MergedChatSelection`).
 struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     /// The rooms an open room resolves in: every room of the client's list,
     /// the member rooms of merged chats too.
@@ -55,6 +60,8 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     private let rail: RoomListRail?
     /// Reports the drawer panel's frame, for tests.
     private let reportDrawerFrame: ((CGRect) -> Void)?
+    /// The merged chats (MATRIX-280). Nil: every chat ID is a room.
+    private let mergedChats: RoomListMergedChats?
     private let roomDetail: (Item) -> RoomDetail
 
     @State private var selection: String?
@@ -90,6 +97,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         rail: RoomListRail? = nil,
         drawer: ChatListRailDrawer = ChatListRailDrawer(),
         reportDrawerFrame: ((CGRect) -> Void)? = nil,
+        mergedChats: RoomListMergedChats? = nil,
         @ViewBuilder roomDetail: @escaping (Item) -> RoomDetail
     ) {
         self.rooms = rooms
@@ -106,6 +114,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         self.banner = banner
         self.rail = rail
         self.reportDrawerFrame = reportDrawerFrame
+        self.mergedChats = mergedChats
         self.roomDetail = roomDetail
         _drawer = State(initialValue: drawer)
         _path = State(initialValue: usesStack ? openedRoomID.map { [$0] } ?? [] : [])
@@ -171,15 +180,17 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         }
     }
 
-    /// Opens a room for a Matrix link (MATRIX-257). The search field closes,
-    /// so the room shows over the list.
+    /// Opens a room for a Matrix link (MATRIX-257): its merged chat when it
+    /// is a member (MATRIX-280). The search field closes, so the chat shows
+    /// over the list.
     private func open(_ roomID: String) {
         isSearchPresented = false
         drawer.close()
+        let chatID = mergedChats?.chatShowing(roomID) ?? roomID
         if usesStack {
-            path = RoomLinkOpening.path(path, opening: roomID)
+            path = RoomLinkOpening.path(path, opening: chatID)
         } else {
-            selection = roomID
+            selection = chatID
         }
     }
 
@@ -189,6 +200,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
             RoomListView(
                 chats: chats,
                 searchResults: search?.results(query),
+                chatShowing: { [mergedChats] roomID in mergedChats?.chatShowing(roomID) ?? roomID },
                 isLoading: isLoading,
                 imageLoader: imageLoader,
                 selection: selection,
@@ -257,9 +269,17 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         }
     }
 
-    private func detail(for roomID: String) -> some View {
-        RoomDetailHost(roomID: roomID, rooms: rooms, roomOutsideList: roomOutsideList, content: roomDetail)
-            .environment(\.closeRoom, closeAction(for: roomID))
+    /// The detail of a chat ID: the merged chat screen for a merged chat
+    /// (MATRIX-280), else the room's.
+    private func detail(for chatID: String) -> some View {
+        Group {
+            if let mergedChats, let mergeId = mergedChats.mergeId(chatID) {
+                mergedChats.detail(mergeId)
+            } else {
+                RoomDetailHost(roomID: chatID, rooms: rooms, roomOutsideList: roomOutsideList, content: roomDetail)
+            }
+        }
+        .environment(\.closeRoom, closeAction(for: chatID))
     }
 
     /// Closes `roomID` if it is still the open room: pops it off the iPhone
@@ -295,8 +315,7 @@ enum RoomDetailResolution {
 ///
 /// MATRIX-247: a search result can name a room that is not in the list (a
 /// later page, Low Priority while the list shows the Inbox, or (MATRIX-248)
-/// an archived or snoozed chat, or the newest member of a merged chat that
-/// the list's filter does not hold). The host
+/// an archived or snoozed chat). The host
 /// then asks `roomOutsideList` once, and keeps the item while the room is
 /// open.
 private struct RoomDetailHost<Item: RoomListItem, Content: View>: View {
@@ -337,5 +356,27 @@ struct RoomDetailPlaceholder: View {
         )
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("roomDetailPlaceholder")
+    }
+}
+
+/// The merged chats of the navigation shell (MATRIX-280).
+struct RoomListMergedChats {
+    /// The selection that shows a chat ID: `.merged` for a merged chat's ID
+    /// or a member room's ID, else `.room`
+    /// (`MergedChatSelection.selection(forItemId:document:)`).
+    let selection: @MainActor (String) -> ChatSelection
+    /// The merged chat screen for a merged chat's ID.
+    let detail: @MainActor (String) -> AnyView
+
+    /// The merged chat's ID that `chatID` shows, or nil for a room.
+    @MainActor
+    func mergeId(_ chatID: String) -> String? {
+        selection(chatID).mergedChatId
+    }
+
+    /// The chat ID that shows `chatID`: its merged chat's ID, else itself.
+    @MainActor
+    func chatShowing(_ chatID: String) -> String {
+        selection(chatID).itemId
     }
 }

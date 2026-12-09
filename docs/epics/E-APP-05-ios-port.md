@@ -127,8 +127,12 @@ The fence of 2026-10-27 is M1 parity plus push. The contract §11 row of
 - Search over all chats and a Low Priority view, as M1 chat list parity
   (MATRIX-247). This is a search for chats, not the M3 message search.
 - The inbox state: archived and snoozed chats leave the list, and a merged
-  chat is one row that opens its newest member room, with no merged timeline
-  (MATRIX-248).
+  chat is one row (MATRIX-248).
+- The merged timeline and its composer targeting (MATRIX-280, contract §11
+  row of 2026-12-09): a merged row opens one timeline of every member room,
+  and the composer sends to the member that the Mac's rule picks. This
+  replaces the MATRIX-248 rule that a merged row opens its newest member
+  room.
 - Reaction chips that work, with a quick-reaction row in the context menu
   (MATRIX-249, option A).
 - An app icon badge that counts chats, as the Mac Dock badge does

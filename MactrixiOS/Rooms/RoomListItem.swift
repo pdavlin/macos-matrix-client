@@ -66,8 +66,9 @@ enum RoomMuteState {
 ///
 /// The rows come from the shared chat list rule
 /// (`MatrixClient.visibleChatList`, `ChatListMerging.visible`), so the
-/// member rooms of a merged chat are one row, as on the Mac. iOS has no
-/// merged timeline: a merged row opens its newest member room.
+/// member rooms of a merged chat are one row, as on the Mac. MATRIX-280: a
+/// merged row opens the merged chat, with the merged timeline of every
+/// member room (`MergedChatScreen`).
 ///
 /// MATRIX-268: a room carries its row's inbox note ("Snoozed until …" on
 /// the Snoozed list, `VisibleChatList.withInboxNotes`), and a merged chat
@@ -118,14 +119,11 @@ enum RoomListChat<Item: RoomListItem>: Identifiable {
         }
     }
 
-    /// The room a tap opens: the room itself, or the merged chat's newest
-    /// member (`MergedChatListEntry.newestRoomId`: the present member with
-    /// the newest message, `ChatListMerging`).
-    var roomToOpen: String {
-        switch self {
-        case let .room(room, _): room.id
-        case let .merged(merged, _): merged.newestRoomId
-        }
+    /// The chat a tap opens (MATRIX-280): the room ID, or the merged
+    /// chat's ID. The navigation shell shows a merged chat's ID as the
+    /// merged chat (`RoomListMergedChats`).
+    var chatToOpen: String {
+        id
     }
 
     /// A merged chat is a favourite when any present member is one.

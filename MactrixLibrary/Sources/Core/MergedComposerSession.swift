@@ -1,4 +1,3 @@
-import Core
 import Foundation
 import MatrixRustSDK
 import Models
@@ -9,8 +8,10 @@ import UI
 
 /// The composer state of one shown merged chat (MATRIX-143 Phase B).
 ///
-/// The merged composer is the single-room `ChatInputView` with this session
-/// beside it. The session decides which member room each message goes to,
+/// The merged composer is the room composer with this session beside it:
+/// the Mac `ChatInputView`, and the iOS `ComposerBar` through
+/// `MergedComposerTarget` (MATRIX-280, shared in Core since then). The
+/// session decides which member room each message goes to,
 /// and the composer makes the call on that member's `LiveTimeline`:
 ///
 /// - A new message goes to the send target: Beeper's rule
@@ -26,31 +27,32 @@ import UI
 /// - The draft is one text per merged chat, in memory for the app session
 ///   (`MergedComposerDrafts`). No member room's SDK draft is read or written.
 ///
-/// **Life.** One session per `MergedLiveTimeline`, made by `MergedChatView`
-/// and dropped with it. So the manual pick lives per window and per merged
-/// chat, and clears when the user leaves the merged chat (orchestrator
-/// decision, MATRIX-143 Phase B). It is never persisted.
+/// **Life.** One session per `MergedLiveTimeline`, made by the merged chat
+/// screen (Mac `MergedChatView`, iOS `MergedChatScreen`) and dropped with
+/// it. So the manual pick lives per window and per merged chat, and clears
+/// when the user leaves the merged chat (orchestrator decision, MATRIX-143
+/// Phase B). It is never persisted.
 @MainActor @Observable
-final class MergedComposerSession {
+public final class MergedComposerSession {
     /// The merged timeline whose member timelines the composer sends through.
-    let timeline: MergedLiveTimeline
+    public let timeline: MergedLiveTimeline
 
     /// The merged chat, kept current by `update(merge:)`: its name and its
     /// default room can change while it is shown.
-    private(set) var merge: MergedChat
+    public private(set) var merge: MergedChat
 
     /// The room the user picked in the target picker, or nil for the
     /// automatic choice.
-    private(set) var manualPick: String?
+    public private(set) var manualPick: String?
 
     /// The new-message target and its memory.
-    private(set) var targeting = MergedComposerTargeting()
+    public private(set) var targeting = MergedComposerTargeting()
 
     /// The member room of the message the composer edits, or nil.
-    private(set) var editRoomId: String?
+    public private(set) var editRoomId: String?
 
     /// The member room of the reply the user chose last, or nil.
-    private(set) var replyRoomId: String?
+    public private(set) var replyRoomId: String?
 
     /// The drafts of every merged composer, for the app session.
     private static var drafts = MergedComposerDrafts()
@@ -70,7 +72,7 @@ final class MergedComposerSession {
     ///   - merge: The merged chat as the account data holds it now.
     ///   - client: The signed-in client, for the member rooms' names and
     ///     networks.
-    init(timeline: MergedLiveTimeline, merge: MergedChat, client: MatrixClient) {
+    public init(timeline: MergedLiveTimeline, merge: MergedChat, client: MatrixClient) {
         self.timeline = timeline
         self.merge = merge
         let memberRooms = Set(merge.rooms)
@@ -90,18 +92,18 @@ final class MergedComposerSession {
     // MARK: - Members
 
     /// The member timelines, in member order.
-    var members: [LiveTimeline] {
-        timeline.actionTimelines
+    public var members: [LiveTimeline] {
+        timeline.memberTimelines
     }
 
-    func member(_ roomId: String) -> LiveTimeline? {
+    public func member(_ roomId: String) -> LiveTimeline? {
         timeline.memberTimeline(for: roomId)
     }
 
     /// The merged chat without the member rooms that did not load
     /// (`MergedLiveTimeline.failedRoomIds`): a message can go only to a
     /// room whose timeline loaded.
-    var sendableMerge: MergedChat {
+    public var sendableMerge: MergedChat {
         let failed = timeline.failedRoomIds
         guard !failed.isEmpty else { return merge }
         var sendable = merge
@@ -112,7 +114,7 @@ final class MergedComposerSession {
     /// The target picker's options: each member room that loaded, in member
     /// order, with the room's display name and the chat list's network badge
     /// (`SidebarRoom.chatListPeople`).
-    var targetOptions: [ComposerTargetOption] {
+    public var targetOptions: [ComposerTargetOption] {
         sendableMerge.rooms.compactMap { roomId -> ComposerTargetOption? in
             guard let member = member(roomId) else { return nil }
             let sidebarRoom = labelRooms[roomId] ?? member.room.sidebarRoom
@@ -129,24 +131,24 @@ final class MergedComposerSession {
     // MARK: - Target
 
     /// What the composer writes now.
-    var mode: MergedChatRouting.ComposerMode {
+    public var mode: MergedChatRouting.ComposerMode {
         MergedComposerTargeting.mode(editRoomId: editRoomId, replyRoomId: replyTimeline?.room.id)
     }
 
     /// The target of the composer's next message, with its reason.
-    var composerTarget: MergedSendTarget? {
+    public var composerTarget: MergedSendTarget? {
         targeting.target(for: mode, rooms: sendableMerge.rooms)
     }
 
     /// The member timeline the composer sends through now.
-    var composerTimeline: LiveTimeline? {
+    public var composerTimeline: LiveTimeline? {
         composerTarget.flatMap { member($0.roomId) }
     }
 
     /// Re-applies the send-target rule. Called on every input change, and
-    /// once a minute by `MergedChatView`, because an old own message moves
-    /// the target to the default room after 30 minutes.
-    func refresh(now: Date = .now) {
+    /// once a minute by the merged chat screen, because an old own message
+    /// moves the target to the default room after 30 minutes.
+    public func refresh(now: Date = .now) {
         var next = targeting
         next.update(
             merge: sendableMerge,
@@ -165,7 +167,7 @@ final class MergedComposerSession {
     }
 
     /// Takes the newest version of the merged chat (name, default room).
-    func update(merge: MergedChat) {
+    public func update(merge: MergedChat) {
         guard merge != self.merge else { return }
         self.merge = merge
         refresh()
@@ -173,14 +175,14 @@ final class MergedComposerSession {
 
     /// The target picker's choice: a member room, or nil for "Choose
     /// Automatically".
-    func pick(_ roomId: String?) {
-        Logger.mergedChatView.info("merged composer: manual pick \(roomId ?? "automatic", privacy: .public)")
+    public func pick(_ roomId: String?) {
+        Logger.mergedChats.info("merged composer: manual pick \(roomId ?? "automatic", privacy: .public)")
         manualPick = roomId
         refresh()
     }
 
     /// Called by the composer when it gains or loses text or attachments.
-    func composerContentDidChange(hasContent: Bool) {
+    public func composerContentDidChange(hasContent: Bool) {
         guard hasContent != composerHasContent else { return }
         composerHasContent = hasContent
         refresh()
@@ -206,7 +208,7 @@ final class MergedComposerSession {
     /// The member timeline that holds the reply, or nil. The member the user
     /// chose last wins; until the watch has caught up, any member with a
     /// reply counts, so the reply bar shows at once.
-    var replyTimeline: LiveTimeline? {
+    public var replyTimeline: LiveTimeline? {
         if let replyRoomId, let chosen = member(replyRoomId), chosen.sendReplyTo != nil {
             return chosen
         }
@@ -216,7 +218,7 @@ final class MergedComposerSession {
     /// The composer's reply, on the member timeline that holds it. Setting
     /// nil clears it; setting an item puts it on the member that holds the
     /// current reply (the composer only ever sets back the reply it had).
-    var reply: Binding<MatrixRustSDK.EventTimelineItem?> {
+    public var reply: Binding<MatrixRustSDK.EventTimelineItem?> {
         Binding(
             get: { [weak self] in self?.replyTimeline?.sendReplyTo },
             set: { [weak self] newValue in
@@ -263,7 +265,7 @@ final class MergedComposerSession {
     // MARK: - Edit
 
     /// The member timeline of the message the composer edits.
-    var editTimeline: LiveTimeline? {
+    public var editTimeline: LiveTimeline? {
         editRoomId.flatMap(member)
     }
 
@@ -287,14 +289,14 @@ final class MergedComposerSession {
     }
 
     /// Called by the composer when it starts to edit a message of `member`.
-    func editDidBegin(in member: LiveTimeline) {
+    public func editDidBegin(in member: LiveTimeline) {
         editRoomId = member.room.id
         syncTyping()
     }
 
     /// Called by the composer when the edit ends: saved, cancelled, or left
     /// for a reply.
-    func editDidEnd() {
+    public func editDidEnd() {
         guard editRoomId != nil else { return }
         editRoomId = nil
         syncTyping()
@@ -302,7 +304,7 @@ final class MergedComposerSession {
 
     /// The newest own message the composer can edit across the member rooms,
     /// for the Up arrow in an empty composer, with its member timeline.
-    func lastEditTarget() -> (timeline: LiveTimeline, target: MessageEditTarget)? {
+    public func lastEditTarget() -> (timeline: LiveTimeline, target: MessageEditTarget)? {
         var dates: [String: Date] = [:]
         var targets: [String: (timeline: LiveTimeline, target: MessageEditTarget)] = [:]
         for member in members {
@@ -316,7 +318,7 @@ final class MergedComposerSession {
     // MARK: - Typing
 
     /// Called by the composer on every text change.
-    func composerTextDidChange(isTyping: Bool) {
+    public func composerTextDidChange(isTyping: Bool) {
         self.isTyping = isTyping
         sendTypingNotices(MergedChatRouting.composerTypingNotices(
             previousRoom: typingRoomId,
@@ -337,7 +339,7 @@ final class MergedComposerSession {
     }
 
     /// Stops the typing notice, for a merged chat that goes away.
-    func stopTyping() {
+    public func stopTyping() {
         isTyping = false
         syncTyping()
     }
@@ -362,7 +364,7 @@ final class MergedComposerSession {
     // MARK: - Draft and send
 
     /// The merged chat's draft text, "" when there is none.
-    var draftText: String {
+    public var draftText: String {
         Self.drafts.text(forMerge: merge.id)
     }
 
@@ -372,18 +374,18 @@ final class MergedComposerSession {
     ///   - composerText: The composer text.
     ///   - textBeforeEdit: While the composer edits, the text from before
     ///     the edit.
-    func saveDraft(composerText: String, textBeforeEdit: String?) {
+    public func saveDraft(composerText: String, textBeforeEdit: String?) {
         Self.drafts.save(composerText: composerText, textBeforeEdit: textBeforeEdit, forMerge: merge.id)
     }
 
     /// Scrolls the merged timeline to the newest row after a send. The
     /// member timeline's own request would go to no container.
-    func requestScrollToBottom() {
+    public func requestScrollToBottom() {
         timeline.requestScrollToBottom()
     }
 
     /// The composer's placeholder: "Message <merged chat name>".
-    var placeholder: String {
+    public var placeholder: String {
         String(localized: "Message \(merge.name)", comment: "The merged chat composer's placeholder, with the merged chat's name.")
     }
 }

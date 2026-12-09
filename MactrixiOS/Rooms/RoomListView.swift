@@ -11,12 +11,17 @@ import UI
 /// search results in place of the sections. A result is a link with the room
 /// id too, so a tap opens the room as a tap on a row does.
 ///
-/// MATRIX-248: a merged chat is one row. Its link holds the room id of its
-/// newest member, so a tap opens that room with the normal timeline.
+/// MATRIX-248: a merged chat is one row. MATRIX-280: its link holds the
+/// merged chat's ID, so a tap opens the merged chat. A search result of a
+/// merged chat names its newest member room; `chatShowing` turns that into
+/// the merged chat's ID.
 struct RoomListView<Item: RoomListItem>: View {
     let chats: [RoomListChat<Item>]
     /// The search results, best first, or nil to show the sections.
     var searchResults: [QuickSwitcherRoom]?
+    /// The chat ID that shows a room ID: the room's merged chat, else the
+    /// room (`MergedChatSelection.selection(showing:document:)`).
+    var chatShowing: @MainActor (String) -> String = { $0 }
     let isLoading: Bool
     let imageLoader: (any UI.ImageLoader)?
     let selection: Binding<String?>?
@@ -55,7 +60,7 @@ struct RoomListView<Item: RoomListItem>: View {
     private func content(_ sections: [RoomListSection<Item>]) -> some View {
         if let searchResults {
             ForEach(searchResults) { room in
-                NavigationLink(value: ChatListSearch.roomToOpen(room)) {
+                NavigationLink(value: chatShowing(ChatListSearch.roomToOpen(room))) {
                     RoomSearchRow(room: room, imageLoader: imageLoader)
                 }
             }
@@ -69,7 +74,7 @@ struct RoomListView<Item: RoomListItem>: View {
         return ForEach(sections) { section in
             Section(section.kind.title) {
                 ForEach(section.chats) { chat in
-                    NavigationLink(value: chat.roomToOpen) {
+                    NavigationLink(value: chat.chatToOpen) {
                         switch chat {
                         case let .room(room, _):
                             RoomListRow(room: room, imageLoader: imageLoader, note: chat.inboxNote, avatar: chat.avatarRow)

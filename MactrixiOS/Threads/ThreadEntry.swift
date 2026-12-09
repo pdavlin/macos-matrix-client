@@ -20,6 +20,9 @@ struct ThreadScreenRequest: Hashable, Identifiable {
     /// The thread message a Matrix link asks the thread screen to show
     /// (MATRIX-257), or nil.
     var focusedEventId: String?
+    /// The member room of a merged chat that holds the thread (MATRIX-280),
+    /// or nil for the room of the screen that pushes it.
+    var roomId: String?
 
     var id: String { rootEventId }
 
@@ -49,11 +52,13 @@ struct ThreadScreenRequest: Hashable, Identifiable {
             && lhs.focusesComposer == rhs.focusesComposer
             && lhs.quotedMessage?.eventOrTransactionId.id == rhs.quotedMessage?.eventOrTransactionId.id
             && lhs.focusedEventId == rhs.focusedEventId
+            && lhs.roomId == rhs.roomId
     }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(rootEventId)
         hasher.combine(focusesComposer)
+        hasher.combine(roomId)
     }
 }
 

@@ -75,6 +75,9 @@ protocol ComposerTarget: AnyObject {
     func send(body: String) async throws
     /// The user typed into a non-empty composer.
     func noteTyping() async
+    /// The composer's text changed (MATRIX-280). The default sends a typing
+    /// notice for a text that is not empty (`noteTyping()`).
+    func textDidChange(isEmpty: Bool) async
 
     // MARK: Edit (MATRIX-252)
 
@@ -95,6 +98,11 @@ protocol ComposerTarget: AnyObject {
 
 /// The defaults for a target with no edits: the DEBUG fixture.
 extension ComposerTarget {
+    func textDidChange(isEmpty: Bool) async {
+        guard !isEmpty else { return }
+        await noteTyping()
+    }
+
     var pendingEditId: String? { nil }
 
     func takePendingEdit() -> ComposerEditRequest? {

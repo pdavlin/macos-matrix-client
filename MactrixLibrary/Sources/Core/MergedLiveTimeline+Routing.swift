@@ -16,6 +16,12 @@ public extension MergedLiveTimeline {
         member(roomId)?.timeline
     }
 
+    /// The member timelines in member order, each once, the left-out ones
+    /// too: every timeline a row of this chat can act on.
+    var memberTimelines: [LiveTimeline] {
+        members.map(\.timeline)
+    }
+
     /// The member room of an item row or a source note row, or nil for the
     /// rows of the whole merged chat (date dividers, the read marker, the
     /// timeline start).

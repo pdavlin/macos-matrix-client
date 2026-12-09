@@ -39,10 +39,7 @@ extension MergedLiveTimeline: TimelineRowSource {
 
     /// The member timelines in member order, each once.
     var actionTimelines: [LiveTimeline] {
-        var seen = Set<ObjectIdentifier>()
-        return merge.rooms
-            .compactMap(memberTimeline(for:))
-            .filter { seen.insert(ObjectIdentifier($0)).inserted }
+        memberTimelines
     }
 
     var focusTarget: TimelineEventReference? {

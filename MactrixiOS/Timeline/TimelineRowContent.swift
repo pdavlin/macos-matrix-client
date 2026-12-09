@@ -13,8 +13,8 @@ import UIKit
 /// One value for the cell and the offscreen measurement alike, so a measured
 /// height is the height the row draws at.
 struct TimelineRowContext {
-    /// The live timeline behind SDK rows. Nil for the DEBUG fixture.
-    let timeline: LiveTimeline?
+    /// The row's live timeline (`forRow(_:)`). Nil for the DEBUG fixture.
+    var timeline: LiveTimeline?
     let imageLoader: (any UI.ImageLoader)?
     let ownUserId: String
     /// D-3: receipts render in direct rooms only.
@@ -60,6 +60,8 @@ struct TimelineRowContext {
     var isBookmarked: @MainActor (MatrixRustSDK.EventOrTransactionId) -> Bool = { _ in false }
     /// The container's `openURL` for body links (MATRIX-257, `rowOpenURL`).
     var openURL: OpenURLAction?
+    /// A merged chat's member timelines (MATRIX-280), or nil for one room.
+    var memberRouting: TimelineMemberRouting?
 }
 
 /// Reply and send-failure actions for non-SDK rows, keyed by row id.
@@ -87,6 +89,8 @@ struct TimelineRowContent: View {
             .environment(\.ownAccountAvatarUrl, context.ownAvatarUrl)
             .environment(\.ownServiceAvatarUrl, context.ownServiceAvatarUrl())
             .environment(\.reactionEmojiName, context.reactionEmojiName)
+            // MATRIX-280: the account icons of a merged chat's source notes.
+            .environment(\.chatBadgeImageLoader, context.imageLoader)
             .rowOpenURL(context.openURL)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -493,8 +497,4 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
         }
         .padding(.bottom, 10)
     }
-}
-
-extension Logger {
-    static let timelineIOS = Logger(subsystem: "io.davlin.matrixclient.ios", category: "timeline")
 }

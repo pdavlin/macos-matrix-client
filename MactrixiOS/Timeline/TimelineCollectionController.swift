@@ -166,7 +166,8 @@ final class TimelineCollectionController: NSObject {
         TimelineRowContent(
             row: row,
             showsSenderHeader: senderHeaders.contains(row.uniqueId),
-            context: rowContext
+            // MATRIX-280: a merged chat's row acts on its own member room.
+            context: rowContext.forRow(row.uniqueId)
         )
     }
 

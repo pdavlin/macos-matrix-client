@@ -18,8 +18,12 @@ import UIKit
 /// through the rules the Mac sidebar calls (`MatrixClient.visibleChatList`,
 /// `ChatListFilter.narrowingRoomIds(rail:client:)`). Archived and snoozed
 /// chats leave the Inbox and Low Priority and show under their own filters.
-/// A merged chat is one row that opens its newest member room. The phone
-/// has no Archive or Snooze action: it shows what the Mac writes.
+/// A merged chat is one row. The phone has no Archive or Snooze action: it
+/// shows what the Mac writes.
+///
+/// MATRIX-280: a merged chat opens as its merged timeline
+/// (`MergedChatScreen`). A search result or a Matrix link that names a
+/// member room opens the merged chat too, as on the Mac.
 ///
 /// MATRIX-242: the list shows the client's sync line, with Retry.
 ///
@@ -92,7 +96,8 @@ struct SignedInRoomNavigation: View {
             sync: RoomListSync(line: matrixClient.syncStatusLine, retry: retrySync),
             openRequest: linkNavigator.roomRequest,
             banner: banner,
-            rail: rail
+            rail: rail,
+            mergedChats: mergedChats(imageLoader: imageLoader)
         ) { sidebarRoom in
             LiveRoomScreen(sidebarRoom: sidebarRoom, imageLoader: imageLoader)
         }
@@ -144,6 +149,22 @@ struct SignedInRoomNavigation: View {
         Binding(
             get: { ChatListFilter.iosChoice(restoring: storedFilter) },
             set: { storedFilter = $0.rawValue }
+        )
+    }
+
+    /// The merged chats of the account data, read when the shell resolves
+    /// a chat ID (MATRIX-280).
+    private func mergedChats(imageLoader: RoomListImageLoader) -> RoomListMergedChats {
+        RoomListMergedChats(
+            selection: { [matrixClient] chatID in
+                MergedChatSelection.selection(
+                    forItemId: chatID,
+                    document: matrixClient.mergedChats?.document ?? MergedChatDocument()
+                )
+            },
+            detail: { mergeId in
+                AnyView(MergedChatScreen(mergeId: mergeId, imageLoader: imageLoader))
+            }
         )
     }
 
