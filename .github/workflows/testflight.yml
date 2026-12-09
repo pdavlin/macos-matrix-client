@@ -126,7 +126,7 @@ jobs:
       # this step fails, the upload has already happened; the step summary
       # says so and shows the API error.
       - name: Add the build to the internal TestFlight group
-        timeout-minutes: 45
+        timeout-minutes: 55
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}

@@ -12,7 +12,8 @@
 //
 // Environment: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH (the .p8 file),
 // ASC_APP_ID, BUILD_NUMBER, MARKETING_VERSION, BETA_GROUP_NAME. Optional:
-// POLL_TIMEOUT_SECONDS (default 1800), POLL_INTERVAL_SECONDS (default 30).
+// POLL_TIMEOUT_SECONDS (default 1800), POLL_INTERVAL_SECONDS (default 30),
+// ADD_TIMEOUT_SECONDS (default 900, how long a refused add is tried again).
 //
 // The script never prints the key, a token, or a request header.
 //
@@ -110,6 +111,7 @@ struct BetaGroupAttributes: Decodable {
 
 struct BuildBetaDetailAttributes: Decodable {
     let internalBuildState: String?
+    let autoNotifyEnabled: Bool?
 }
 
 enum ScriptError: Error, CustomStringConvertible {
@@ -232,6 +234,7 @@ struct Config {
     let groupName: String
     let timeout: TimeInterval
     let interval: TimeInterval
+    let addTimeout: TimeInterval
 
     static func fromEnvironment() throws -> Config {
         let env = ProcessInfo.processInfo.environment
@@ -248,7 +251,8 @@ struct Config {
             marketingVersion: value("MARKETING_VERSION"),
             groupName: value("BETA_GROUP_NAME"),
             timeout: env["POLL_TIMEOUT_SECONDS"].flatMap(TimeInterval.init) ?? 1800,
-            interval: env["POLL_INTERVAL_SECONDS"].flatMap(TimeInterval.init) ?? 30
+            interval: env["POLL_INTERVAL_SECONDS"].flatMap(TimeInterval.init) ?? 30,
+            addTimeout: env["ADD_TIMEOUT_SECONDS"].flatMap(TimeInterval.init) ?? 900
         )
     }
 }
@@ -333,49 +337,82 @@ func isBuildInGroup(_ client: ASCClient, _ config: Config, buildID: String, grou
     return list.data.contains { $0.id == buildID }
 }
 
-/// Adds the build to the group. A 409 or another refusal is a success only if
-/// the build is in the group when read back.
-func addBuild(_ client: ASCClient, _ config: Config, buildID: String, groupID: String) async throws {
+/// Posts the build to the group, from the build's side and then from the
+/// group's side. Returns the errors, or an empty list after an HTTP 204.
+func postBuildToGroup(_ client: ASCClient, buildID: String, groupID: String) async throws -> [String] {
     let groupBody = try JSONSerialization.data(withJSONObject: ["data": [["type": "betaGroups", "id": groupID]]])
     let path = "/v1/builds/\(buildID)/relationships/betaGroups"
     let (status, data) = try await client.send("POST", path, body: groupBody)
-    var errors: [String] = []
     if status == 204 {
         print("POST \(path): HTTP 204.")
-    } else {
-        errors.append("POST \(path) returned HTTP \(status): \(bodyText(data))")
-        print(errors[0])
-        // The same relationship from the group's side.
-        let buildBody = try JSONSerialization.data(withJSONObject: ["data": [["type": "builds", "id": buildID]]])
-        let groupPath = "/v1/betaGroups/\(groupID)/relationships/builds"
-        let (groupStatus, groupData) = try await client.send("POST", groupPath, body: buildBody)
-        if groupStatus == 204 {
-            print("POST \(groupPath): HTTP 204.")
-        } else {
-            errors.append("POST \(groupPath) returned HTTP \(groupStatus): \(bodyText(groupData))")
-            print(errors[1])
-        }
+        return []
     }
-    if try await isBuildInGroup(client, config, buildID: buildID, groupID: groupID) {
-        report("- Group: build is in \"\(config.groupName)\" (`\(groupID)`)" + (errors.isEmpty ? ", added now" : ", already there"))
-        return
+    var errors = ["POST \(path) returned HTTP \(status): \(bodyText(data))"]
+    print(errors[0])
+    let buildBody = try JSONSerialization.data(withJSONObject: ["data": [["type": "builds", "id": buildID]]])
+    let groupPath = "/v1/betaGroups/\(groupID)/relationships/builds"
+    let (groupStatus, groupData) = try await client.send("POST", groupPath, body: buildBody)
+    if groupStatus == 204 {
+        print("POST \(groupPath): HTTP 204.")
+        return []
     }
-    throw ScriptError.failed(
-        "The build is not in \"\(config.groupName)\" after the add. "
-            + (errors.isEmpty ? "The add returned HTTP 204." : errors.joined(separator: " | "))
-    )
+    errors.append("POST \(groupPath) returned HTTP \(groupStatus): \(bodyText(groupData))")
+    print(errors[1])
+    return errors
 }
 
-func logInternalBuildState(_ client: ASCClient, buildID: String) async {
+/// Gives the build to the group's testers. The step passes when the add
+/// returns HTTP 204, when a read back shows the build in the group, or when
+/// the build's internalBuildState is IN_BETA_TESTING. A refusal (for example
+/// a 404 just after processing) is tried again until the add timeout.
+func addBuild(_ client: ASCClient, _ config: Config, buildID: String, groupID: String) async throws {
+    let deadline = Date().addingTimeInterval(config.addTimeout)
+    var lastState = ""
+    while true {
+        let detail = await buildBetaDetail(client, buildID: buildID)
+        if detail != lastState {
+            print("buildBetaDetail: \(detail)")
+            lastState = detail
+        }
+        if try await isBuildInGroup(client, config, buildID: buildID, groupID: groupID) {
+            report("- Group: the build is in \"\(config.groupName)\" (`\(groupID)`)")
+            report("- buildBetaDetail: \(detail)")
+            return
+        }
+        if detail.contains("internalBuildState `IN_BETA_TESTING`") {
+            report("- Group: internalBuildState is `IN_BETA_TESTING`; the build is not linked to \"\(config.groupName)\" in the API")
+            report("- buildBetaDetail: \(detail)")
+            return
+        }
+        let errors = try await postBuildToGroup(client, buildID: buildID, groupID: groupID)
+        if errors.isEmpty {
+            report("- Group: added to \"\(config.groupName)\" (`\(groupID)`), HTTP 204")
+            await report("- buildBetaDetail: \(buildBetaDetail(client, buildID: buildID))")
+            return
+        }
+        if Date() > deadline {
+            report("- buildBetaDetail: \(detail)")
+            throw ScriptError.failed(
+                "The build is not in \"\(config.groupName)\" after \(Int(config.addTimeout)) s. " + errors.joined(separator: " | ")
+            )
+        }
+        try await Task.sleep(nanoseconds: UInt64(config.interval * 1_000_000_000))
+    }
+}
+
+/// The build's TestFlight state on one line, for the log.
+func buildBetaDetail(_ client: ASCClient, buildID: String) async -> String {
     do {
         let detail = try await client.get(
             ResourceOne<BuildBetaDetailAttributes>.self,
             "/v1/builds/\(buildID)/buildBetaDetail",
-            query: [("fields[buildBetaDetails]", "internalBuildState")]
+            query: [("fields[buildBetaDetails]", "internalBuildState,autoNotifyEnabled")]
         )
-        report("- internalBuildState: `\(detail.data.attributes?.internalBuildState ?? "unknown")`")
+        let state = detail.data.attributes?.internalBuildState ?? "unknown"
+        let notify = detail.data.attributes?.autoNotifyEnabled.map(String.init) ?? "unknown"
+        return "internalBuildState `\(state)`, autoNotifyEnabled `\(notify)`"
     } catch {
-        report("- internalBuildState: not read (\(error))")
+        return "not read (\(error))"
     }
 }
 
@@ -389,9 +426,8 @@ func run() async throws {
     try await applyExportCompliance(client, build)
     let group = try await findGroup(client, config)
     let access = group.attributes?.hasAccessToAllBuilds.map(String.init) ?? "unknown"
-    print("Group \"\(config.groupName)\" (\(group.id)): hasAccessToAllBuilds \(access).")
+    report("- Group \"\(config.groupName)\" (`\(group.id)`): hasAccessToAllBuilds `\(access)`")
     try await addBuild(client, config, buildID: build.id, groupID: group.id)
-    await logInternalBuildState(client, buildID: build.id)
 }
 
 // MARK: - Self-test

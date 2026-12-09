@@ -114,10 +114,18 @@ Stopgap until TestFlight builds arrive: Element X against davlin.io.
   unset, it sets the value to false (`PATCH /v1/builds/{id}`). It finds the
   internal group "Core Users" (`GET /v1/betaGroups`) and adds the build
   (`POST /v1/builds/{id}/relationships/betaGroups`, else the group-side
-  `POST /v1/betaGroups/{id}/relationships/builds`). The step passes only if
-  a read back shows the build in the group. The step summary shows the
-  build id, the states, and the group result or the API error. If this step
-  fails, the job fails, but the upload has already happened.
+  `POST /v1/betaGroups/{id}/relationships/builds`). The step passes when an
+  add returns HTTP 204, when a read back shows the build in the group, or
+  when `internalBuildState` (`GET /v1/builds/{id}/buildBetaDetail`) is
+  `IN_BETA_TESTING`. A refused add is tried again every 30 s for up to 15
+  minutes. The step summary shows the build id, the states, the group's
+  `hasAccessToAllBuilds`, and the group result or the API error. If this
+  step fails, the job fails, but the upload has already happened.
+- First run (build 109.2, 2026-12-09): the build was `VALID` about 2
+  minutes after the upload, with `usesNonExemptEncryption` false. "Core
+  Users" has `hasAccessToAllBuilds` true. Both add endpoints returned 404
+  ("There is no resource of type 'builds'") for the build that the GET had
+  just returned.
 - The raw xcodebuild logs (`ios-archive.log`, `ios-export.log`) are a run
   artifact named `testflight-logs`.
 
