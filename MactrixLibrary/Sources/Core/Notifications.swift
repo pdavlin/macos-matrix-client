@@ -50,6 +50,12 @@ import UserNotifications
     /// an action does nothing.
     @ObservationIgnored public var actionPerformer: (any NotificationActionPerformer)?
 
+    /// MATRIX-146: the account data of a Mac communication notification
+    /// (avatars, own user ID). `startSync()` sets it. While it is nil, a
+    /// message notification still donates its intent, without pictures.
+    /// The iOS app does not read it.
+    @ObservationIgnored public weak var communicationSource: (any CommunicationNotificationSource)?
+
     public typealias NotificationEvent = (item: MatrixRustSDK.NotificationItem, roomId: String)
 
     @ObservationIgnored private let notificationContinuation: AsyncStream<NotificationEvent>.Continuation
@@ -217,6 +223,21 @@ public extension MatrixNotifications {
         } else {
             content.userInfo = NotificationTarget(roomId: roomId).userInfo
         }
+        #if os(macOS)
+            // MATRIX-146: the sender's avatar, and the chat's name and image
+            // for a group or a merged chat. An invite has no remap.
+            if case let .timeline(event: event) = notification.event, let remap {
+                let communication = await communicationContent(
+                    for: content,
+                    notification: notification,
+                    senderId: event.senderId(),
+                    roomId: roomId,
+                    remap: remap
+                )
+                await post(communication, roomId: roomId)
+                return
+            }
+        #endif
         await post(content, roomId: roomId)
     }
 

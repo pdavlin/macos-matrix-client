@@ -42,6 +42,13 @@ jobs:
       # costs a dozen manual approvals. Runners have no certificate for that
       # team, so they must override back to ad-hoc, which is what CI signed
       # with before the team was introduced.
+      #
+      # MATRIX-146: CODE_SIGN_ENTITLEMENTS="" also drops
+      # Mactrix/Mactrix.entitlements (Communication Notifications). That
+      # entitlement is restricted: it needs a provisioning profile, and an
+      # ad-hoc signed app that carries it is killed at launch, which the
+      # Test step does with the app as its test host. The App Sandbox
+      # entitlements come from build settings and stay.
       - name: Build
         run: |
           set -o pipefail
@@ -49,7 +56,7 @@ jobs:
             -scheme "$scheme" \
             -project Mactrix.xcodeproj \
             -destination 'platform=macOS' \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" DEVELOPMENT_TEAM="" 2>&1 | tee build.log | xcbeautify --renderer github-actions || status=$?
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" DEVELOPMENT_TEAM="" CODE_SIGN_ENTITLEMENTS="" 2>&1 | tee build.log | xcbeautify --renderer github-actions || status=$?
           if [ "${status:-0}" -ne 0 ]; then
             echo "::group::Raw xcodebuild output (tail of build.log)"
             tail -n 200 build.log
@@ -63,7 +70,7 @@ jobs:
             -scheme "$scheme" \
             -project Mactrix.xcodeproj \
             -destination 'platform=macOS' \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" DEVELOPMENT_TEAM="" 2>&1 | tee test.log | xcbeautify --renderer github-actions || status=$?
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" DEVELOPMENT_TEAM="" CODE_SIGN_ENTITLEMENTS="" 2>&1 | tee test.log | xcbeautify --renderer github-actions || status=$?
           if [ "${status:-0}" -ne 0 ]; then
             echo "::group::Raw xcodebuild output (tail of test.log)"
             tail -n 200 test.log
@@ -81,7 +88,7 @@ jobs:
             -scheme MactrixIntegrationTests \
             -project Mactrix.xcodeproj \
             -destination 'platform=macOS' \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" DEVELOPMENT_TEAM="" 2>&1 | tee integration-build.log | xcbeautify --renderer github-actions || status=$?
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" DEVELOPMENT_TEAM="" CODE_SIGN_ENTITLEMENTS="" 2>&1 | tee integration-build.log | xcbeautify --renderer github-actions || status=$?
           if [ "${status:-0}" -ne 0 ]; then
             echo "::group::Raw xcodebuild output (tail of integration-build.log)"
             tail -n 200 integration-build.log
@@ -159,7 +166,7 @@ jobs:
             -configuration Release \
             -destination 'platform=macOS' \
             -archivePath ./Mactrix.xcarchive \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" DEVELOPMENT_TEAM="" 2>&1 | tee archive.log | xcbeautify --renderer github-actions || status=$?
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" DEVELOPMENT_TEAM="" CODE_SIGN_ENTITLEMENTS="" 2>&1 | tee archive.log | xcbeautify --renderer github-actions || status=$?
           if [ "${status:-0}" -ne 0 ]; then
             echo "::group::Raw xcodebuild output (tail of archive.log)"
             tail -n 200 archive.log

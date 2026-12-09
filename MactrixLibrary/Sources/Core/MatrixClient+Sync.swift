@@ -138,6 +138,8 @@ public extension MatrixClient {
         // MATRIX-221: Reply, Mark as Read, and Remind in 1 Hour on a
         // notification.
         notifications.actionPerformer = LiveNotificationActions(client: self)
+        // MATRIX-146: avatars of a Mac communication notification.
+        notifications.communicationSource = self
 
         // MATRIX-206: inbox states are read the same way. Archived chats do
         // not count in the Dock badge, and the tracker's unread changes
@@ -292,6 +294,7 @@ public extension MatrixClient {
         showRoomSyncIndicator = nil
         notificationClient = nil
         notifications.actionPerformer = nil
+        notifications.communicationSource = nil
         labels = nil
         mergedChats = nil
         inbox?.stopDueTimer()

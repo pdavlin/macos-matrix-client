@@ -33,6 +33,7 @@ struct MergedNotificationRemapTests {
         )
         #expect(remap == MergedNotificationRemap(
             title: "Seth Smith (Seth Smith)",
+            chatName: "Seth Smith",
             threadIdentifier: nil,
             avatarRoomCandidates: ["!slack1"],
             mergedChatId: nil

@@ -31,6 +31,10 @@ import Foundation
 public struct MergedNotificationRemap: Equatable, Sendable {
     /// The notification title.
     public var title: String
+    /// The chat's name: the merged chat's name, or the room's display name
+    /// for a room that is not merged. MATRIX-146 uses it as the group name
+    /// of a communication notification.
+    public var chatName: String
     /// `UNNotificationContent.threadIdentifier`: the merged chat's ID, or nil
     /// (leave the content's default) for a room that is not merged.
     public var threadIdentifier: String?
@@ -43,8 +47,9 @@ public struct MergedNotificationRemap: Equatable, Sendable {
     /// The merged chat that holds the room, or nil.
     public var mergedChatId: String?
 
-    public init(title: String, threadIdentifier: String?, avatarRoomCandidates: [String], mergedChatId: String?) {
+    public init(title: String, chatName: String, threadIdentifier: String?, avatarRoomCandidates: [String], mergedChatId: String?) {
         self.title = title
+        self.chatName = chatName
         self.threadIdentifier = threadIdentifier
         self.avatarRoomCandidates = avatarRoomCandidates
         self.mergedChatId = mergedChatId
@@ -86,6 +91,7 @@ public struct MergedNotificationRemap: Equatable, Sendable {
         guard let merge = document.merge(containing: roomId) else {
             return MergedNotificationRemap(
                 title: title(senderDisplayName: senderDisplayName, chatName: roomDisplayName),
+                chatName: roomDisplayName,
                 threadIdentifier: nil,
                 avatarRoomCandidates: [roomId],
                 mergedChatId: nil
@@ -95,6 +101,7 @@ public struct MergedNotificationRemap: Equatable, Sendable {
         let chatName = trimmedName.isEmpty ? roomDisplayName : trimmedName
         return MergedNotificationRemap(
             title: title(senderDisplayName: senderDisplayName, chatName: chatName),
+            chatName: chatName,
             threadIdentifier: merge.id,
             avatarRoomCandidates: avatarRoomCandidates(of: merge),
             mergedChatId: merge.id

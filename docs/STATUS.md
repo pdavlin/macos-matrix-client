@@ -199,6 +199,9 @@ Merged chats (M2.5, MATRIX-139)
   its own room.
 - The composer sends to the room with the newest message, with a target
   picker. Notifications and the Dock badge count a merged chat once.
+- Mac notifications are communication notifications (MATRIX-146): the
+  sender's avatar, and for a group or a merged chat the chat's name and
+  image. The app has the Communication Notifications entitlement.
 - Member labels show the network and the account, for example
   "Slack • DevObsessed". The account is the name of the room's parent space
   (MATRIX-147).
@@ -271,6 +274,7 @@ Tooling
 | Issue | What is needed |
 |---|---|
 | MATRIX-130 | One day of use with no SIGBUS in `SidebarRoom.updateRoom` |
+| MATRIX-146 | Smoke: a DM, a group, and a merged chat notification show the avatars; allow the Communication Notifications prompt if macOS shows it |
 | MATRIX-266 | Smoke on the running app: the main window columns stop at a maximum width and the window does not grow |
 | MATRIX-237 | Smoke on the running app: the sidebar sync line shows the state of the sync that runs |
 | MATRIX-171 | Smoke on the running app: space data survives an offline launch, and the own service image follows a new Slack login |
@@ -292,7 +296,6 @@ Tooling
 |---|---|
 | MATRIX-269, 265, 268, 72 | In progress with agents (2026-11-30): SDK parser for matrix: URIs, thread panel read receipts, the iOS Snoozed note, the Google Chat bridge |
 | MATRIX-73, 74 | GroupMe bridge, then the Beeper cutover. Both follow MATRIX-72 |
-| MATRIX-146 | Mac notifications with sender and chat avatars |
 | MATRIX-177 | Broadcast an image to the chats of the filter |
 | MATRIX-179 | Music links phase 2 |
 | MATRIX-181 | Timeline gate quiet-machine baseline |

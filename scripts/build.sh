@@ -44,6 +44,10 @@ cd "$repo_root"
 # outlived every removed agent worktree. Set DERIVED_DATA_PATH to override.
 derived_data="${DERIVED_DATA_PATH:-$repo_root/build/DerivedData}"
 
+# MATRIX-146: the Mac app carries the restricted Communication Notifications
+# entitlement, so it signs with a development provisioning profile. With
+# -allowProvisioningUpdates, xcodebuild uses the Apple ID signed in to Xcode to
+# create or refresh that profile (team 2BGS8RA3P5) when no cached one fits.
 xcodebuild_cmd=(
     xcodebuild build
     -project Mactrix.xcodeproj
@@ -51,6 +55,7 @@ xcodebuild_cmd=(
     -destination "platform=macOS,arch=arm64"
     -disableAutomaticPackageResolution
     -derivedDataPath "$derived_data"
+    -allowProvisioningUpdates
 )
 
 ios_xcodebuild_cmd=(
