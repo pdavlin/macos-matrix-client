@@ -81,6 +81,34 @@ Stopgap until TestFlight builds arrive: Element X against davlin.io.
 3. 86 and 87 after 85. 88 after 83. 89 after 88 and 90.
 4. 90 and 91 wait on Patrick's keys (92).
 
+## 6a. TestFlight lane (MATRIX-91)
+
+- The workflow is `.github/workflows/testflight.yml`. It runs on each push to
+  main and on a manual start (workflow_dispatch). A newer push cancels an
+  older run. It is separate from `xcode-build.yml`, so a signing or upload
+  failure does not make the build-and-test check fail.
+- The job decodes the repository secret `ASC_KEY_P8` (base64 of the .p8 file)
+  to a file in `$RUNNER_TEMP`, and removes the file at the end. `ASC_KEY_ID`
+  and `ASC_ISSUER_ID` are the other two secrets.
+- Step 1: `xcodebuild archive` of scheme `MactrixiOS`, Release, for
+  `generic/platform=iOS`, with automatic signing, `-allowProvisioningUpdates`,
+  and the API key flags.
+- Step 2: `xcodebuild -exportArchive` with `ci/ExportOptions-TestFlight.plist`
+  (method `app-store-connect`, destination `upload`, team `2BGS8RA3P5`,
+  `testFlightInternalTestingOnly`). The export signs for distribution with a
+  cloud-managed certificate and uploads the build to App Store Connect.
+- The build number (`CURRENT_PROJECT_VERSION`) is the run number plus 100,
+  then the run attempt: run 7, attempt 1 gives `107.1`. The marketing
+  version stays `1.0`. A rerun gets a new build number.
+- The iOS Info.plist sets `ITSAppUsesNonExemptEncryption` to NO, so a build
+  does not stop at "Missing Compliance". The app uses only standard
+  cryptography (HTTPS, and Olm/Megolm through matrix-rust-sdk), as Element X
+  declares.
+- The internal group "Core Users" gets a build only if automatic
+  distribution is on for that group in App Store Connect.
+- The raw xcodebuild logs (`ios-archive.log`, `ios-export.log`) are a run
+  artifact named `testflight-logs`.
+
 ## 7. Exit criteria (binary)
 
 - A TestFlight build on Patrick's phone logs in to davlin.io and decrypts.

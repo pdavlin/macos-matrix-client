@@ -1,0 +1,133 @@
+name: iOS - TestFlight
+
+# MATRIX-91: archive the iOS app and upload it to TestFlight (internal
+# testing only, no App Review) on every push to main. This is a separate
+# workflow from xcode-build.yml, so a signing or upload failure does not
+# turn the build-and-test check red.
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+# A newer push cancels an older TestFlight run that is still in progress.
+concurrency:
+  group: testflight-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    name: Archive and upload to TestFlight
+    runs-on: macos-26
+    timeout-minutes: 90
+    # Explicit `shell: bash` makes the runner enforce `-eo pipefail` on every
+    # run step (see xcode-build.yml).
+    defaults:
+      run:
+        shell: bash
+    env:
+      ARCHIVE_PATH: ${{ github.workspace }}/build/Round-iOS.xcarchive
+      EXPORT_PATH: ${{ github.workspace }}/build/export
+    steps:
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install xcbeautify
+        run: brew install xcbeautify
+      # The .p8 key goes to a file in RUNNER_TEMP only. The key is never
+      # echoed, and the last step removes the file.
+      - name: Install App Store Connect API key
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          key_path="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "$ASC_KEY_P8" | base64 --decode > "$key_path"
+          chmod 600 "$key_path"
+          echo "ASC_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+      # Build numbers must always increase. The run number of this workflow
+      # always increases; the offset of 100 keeps clear of any build uploaded
+      # by hand before the lane existed. A rerun of the same run gets a new
+      # attempt suffix, so it does not collide with an upload of the first
+      # attempt. Example: run 7, attempt 1 gives build 107.1.
+      - name: Compute build number
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          build_number="$((RUN_NUMBER + 100)).${RUN_ATTEMPT}"
+          echo "BUILD_NUMBER=$build_number" >> "$GITHUB_ENV"
+          echo "TestFlight build number: $build_number" >> "$GITHUB_STEP_SUMMARY"
+          xcodebuild -version
+      # Automatic signing with the API key: Xcode gets the certificates and
+      # profiles it needs (-allowProvisioningUpdates). CURRENT_PROJECT_VERSION
+      # applies to the app and its notification extension, so both bundles
+      # carry the same CFBundleVersion.
+      - name: Archive (MactrixiOS, Release)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project Mactrix.xcodeproj \
+            -scheme MactrixiOS \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" 2>&1 | tee ios-archive.log | xcbeautify --renderer github-actions || status=$?
+          if [ "${status:-0}" -ne 0 ]; then
+            echo "::group::Raw xcodebuild output (tail of ios-archive.log)"
+            tail -n 200 ios-archive.log
+            echo "::endgroup::"
+            exit "$status"
+          fi
+      # Export with method app-store-connect and destination upload: Xcode
+      # signs for distribution (cloud-managed certificate) and uploads the
+      # build to App Store Connect. testFlightInternalTestingOnly keeps the
+      # build out of external TestFlight and the App Store.
+      - name: Export and upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$EXPORT_PATH" \
+            -exportOptionsPlist ci/ExportOptions-TestFlight.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | tee ios-export.log | xcbeautify --renderer github-actions || status=$?
+          if [ "${status:-0}" -ne 0 ]; then
+            echo "::group::Raw xcodebuild output (tail of ios-export.log)"
+            tail -n 200 ios-export.log
+            echo "::endgroup::"
+            exit "$status"
+          fi
+          echo "Uploaded build $BUILD_NUMBER to App Store Connect." >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove App Store Connect API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8
+      - name: Upload xcodebuild logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testflight-logs
+          path: |
+            ios-archive.log
+            ios-export.log
+            ${{ env.EXPORT_PATH }}/*.plist
+            ${{ env.EXPORT_PATH }}/*.log
+          if-no-files-found: ignore
