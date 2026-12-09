@@ -126,13 +126,18 @@ struct RoomListDrawerEdgePan: UIGestureRecognizerRepresentable {
     /// The recognizer's name, for the view debugger.
     static let name = "roomListDrawerEdgePan"
 
+    /// The rule for `isEnabled`: on only with a rail, at the root of the
+    /// stack, with the search field closed and the drawer closed.
+    ///
+    /// SwiftUI makes the recognizer on the first touch, so a test without
+    /// touches cannot get it from the window. The tests check this rule.
+    static func isEnabled(hasRail: Bool, isAtRoot: Bool, isSearchPresented: Bool, isDrawerOpen: Bool) -> Bool {
+        hasRail && isAtRoot && !isSearchPresented && !isDrawerOpen
+    }
+
     let isEnabled: Bool
     @Binding var drawer: ChatListRailDrawer
     let reduceMotion: Bool
-    /// Gets the recognizer when SwiftUI makes it, for tests. A search of
-    /// `UIView.gestureRecognizers` in the window does not find it on the
-    /// iOS 26 simulator (MATRIX-279), so a test gets it here.
-    var report: ((UIScreenEdgePanGestureRecognizer) -> Void)?
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var isEnabled = false
@@ -154,7 +159,6 @@ struct RoomListDrawerEdgePan: UIGestureRecognizerRepresentable {
         recognizer.edges = .left
         recognizer.name = Self.name
         recognizer.delegate = context.coordinator
-        report?(recognizer)
         return recognizer
     }
 

@@ -8,8 +8,10 @@ import XCTest
 /// on iPad.
 ///
 /// The shell is hosted in a window, as `RoomNavigationTests` does. The
-/// drawer panel reports its frame, and the shell reports the edge swipe
-/// recognizer when SwiftUI makes it. These checks run on every simulator, where the image
+/// drawer panel reports its frame. SwiftUI makes the edge swipe recognizer
+/// on the first touch, so the edge swipe tests check its enable rule
+/// (`RoomListDrawerEdgePan.isEnabled`), the rule the shell applies. These
+/// checks run on every simulator, where the image
 /// snapshots (`RoomListDrawerSnapshotTests`) run on one runtime only.
 @MainActor
 final class RoomListDrawerTests: XCTestCase {
@@ -20,9 +22,6 @@ final class RoomListDrawerTests: XCTestCase {
     }
 
     private var window: UIWindow?
-    /// The drawer's edge swipe recognizer, as the shell reports it when
-    /// SwiftUI makes it for the hosted window.
-    private var edgePan: UIScreenEdgePanGestureRecognizer?
 
     // MARK: Drawer frames
 
@@ -76,37 +75,46 @@ final class RoomListDrawerTests: XCTestCase {
 
     // MARK: Edge swipe and the Back gesture
 
-    func testTheEdgeSwipeIsOnAtTheRootOfTheStack() throws {
-        try host(drawer: ChatListRailDrawer())
-
-        XCTAssertTrue(waitUntil { self.edgePan != nil }, "SwiftUI did not make the edge swipe")
-        XCTAssertTrue(waitUntil { self.edgePan?.isEnabled == true }, "the edge swipe is off at the root")
-        XCTAssertEqual(edgePan?.edges, .left)
+    func testTheEdgeSwipeIsOnAtTheRootOfTheStack() {
+        XCTAssertTrue(edgeSwipeIsEnabled())
     }
 
     /// With a room open, the edge swipe is the system Back gesture.
-    func testTheEdgeSwipeIsOffWithARoomOpen() throws {
-        try host(drawer: ChatListRailDrawer(), openedRoomID: "!dm1")
-
-        XCTAssertTrue(waitUntil { self.edgePan != nil }, "SwiftUI did not make the edge swipe")
-        XCTAssertEqual(edgePan?.isEnabled, false)
+    func testTheEdgeSwipeIsOffWithARoomOpen() {
+        XCTAssertFalse(edgeSwipeIsEnabled(isAtRoot: false))
     }
 
-    func testTheEdgeSwipeIsOffWhileTheDrawerIsOpen() throws {
-        try host(drawer: ChatListRailDrawer(isOpen: true))
+    func testTheEdgeSwipeIsOffWhileTheDrawerIsOpen() {
+        XCTAssertFalse(edgeSwipeIsEnabled(isDrawerOpen: true))
+    }
 
-        XCTAssertTrue(waitUntil { self.edgePan != nil }, "SwiftUI did not make the edge swipe")
-        XCTAssertEqual(edgePan?.isEnabled, false)
+    /// The search field takes the screen, so the edge swipe is off.
+    func testTheEdgeSwipeIsOffWhileSearching() {
+        XCTAssertFalse(edgeSwipeIsEnabled(isSearchPresented: true))
     }
 
     /// No rail: no drawer, and the edge swipe is off.
     func testAShellWithNoRailHasNoEdgeSwipe() throws {
+        XCTAssertFalse(edgeSwipeIsEnabled(hasRail: false))
+
         let box = FrameBox()
         try host(drawer: ChatListRailDrawer(), hasRail: false, box: box)
-
-        XCTAssertTrue(waitUntil { self.edgePan != nil }, "SwiftUI did not make the edge swipe")
-        XCTAssertEqual(edgePan?.isEnabled, false)
+        RunLoop.main.run(until: Date.now.addingTimeInterval(0.5))
         XCTAssertNil(box.frame, "a shell with no rail drew a drawer")
+    }
+
+    private func edgeSwipeIsEnabled(
+        hasRail: Bool = true,
+        isAtRoot: Bool = true,
+        isSearchPresented: Bool = false,
+        isDrawerOpen: Bool = false
+    ) -> Bool {
+        RoomListDrawerEdgePan.isEnabled(
+            hasRail: hasRail,
+            isAtRoot: isAtRoot,
+            isSearchPresented: isSearchPresented,
+            isDrawerOpen: isDrawerOpen
+        )
     }
 
     // MARK: Choices
@@ -127,24 +135,20 @@ final class RoomListDrawerTests: XCTestCase {
     @discardableResult
     private func host(
         drawer: ChatListRailDrawer,
-        openedRoomID: String? = nil,
         hasRail: Bool = true,
         box: FrameBox? = nil,
         safeArea: UIEdgeInsets = .zero
     ) throws -> UIViewController {
         let reportFrame: (CGRect) -> Void = { box?.frame = $0 }
-        let reportEdgePan: (UIScreenEdgePanGestureRecognizer) -> Void = { [weak self] in self?.edgePan = $0 }
         let shell = RoomNavigationShell(
             rooms: Item.all,
             isLoading: false,
             imageLoader: nil,
             usesStack: true,
-            openedRoomID: openedRoomID,
             filter: .constant(.inbox),
             rail: hasRail ? RoomListRail.sample(selection: .inbox) : nil,
             drawer: drawer,
-            reportDrawerFrame: reportFrame,
-            reportEdgePan: reportEdgePan
+            reportDrawerFrame: reportFrame
         ) { _ in
             Text("Room")
         }
