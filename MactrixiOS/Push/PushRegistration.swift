@@ -62,6 +62,7 @@ final class PushRegistration {
         do {
             try await client.registerPusher(
                 deviceToken: deviceToken,
+                appID: PushGateway.pusherAppID(for: Self.buildKind),
                 deviceDisplayName: UIDevice.current.name,
                 lang: Self.language
             )
@@ -71,6 +72,16 @@ final class PushRegistration {
             Self.logger.error("pusher registration failed: \(String(describing: error), privacy: .public)")
         }
     }
+
+    /// The build kind of this app, for the pusher app id (MATRIX-276). Decided
+    /// here in the app target, whose Debug configuration sets `DEBUG`.
+    static let buildKind: PushGateway.BuildKind = {
+        #if DEBUG
+            .debug
+        #else
+            .release
+        #endif
+    }()
 
     /// The pusher `lang`: the first preferred language, for example `en-US`.
     static var language: String {

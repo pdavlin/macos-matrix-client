@@ -38,9 +38,27 @@ public enum PushGateway {
     /// The Sygnal notify endpoint that the homeserver posts to.
     public static let url = "https://davlin-matrix.exe.xyz/_matrix/push/v1/notify"
 
-    /// The pusher `app_id`: the Sygnal app id. The APNs topic is the app's
-    /// bundle identifier, which has the same value.
-    public static let pusherAppID = "io.davlin.matrixclient.ios"
+    /// The build configuration of the iOS app, for the pusher app id.
+    public enum BuildKind: Sendable {
+        /// A Debug build that Xcode installs: its device token is for the APNs sandbox.
+        case debug
+        /// A Release build from TestFlight: its device token is for production APNs.
+        case release
+    }
+
+    /// The APNs topic: the iOS app's bundle identifier, for both build kinds.
+    /// Sygnal sets it for each app id (MATRIX-90).
+    public static let apnsTopic = "io.davlin.matrixclient.ios"
+
+    /// The pusher `app_id`: the Sygnal app id (MATRIX-276). Sygnal sends each
+    /// app id to one APNs environment, so a Debug build registers a second app
+    /// id that Sygnal sends to the APNs sandbox.
+    public static func pusherAppID(for buildKind: BuildKind) -> String {
+        switch buildKind {
+        case .debug: "io.davlin.matrixclient.ios.dev"
+        case .release: "io.davlin.matrixclient.ios"
+        }
+    }
 
     /// The pusher `default_payload`, a JSON string. See `PusherDefaultPayload`.
     public static let defaultPayload = PusherDefaultPayload.json

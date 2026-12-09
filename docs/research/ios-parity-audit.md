@@ -33,7 +33,7 @@ The three most important findings:
 | Story | State in the export | What it gives | Who |
 |---|---|---|---|
 | MATRIX-92 | In Progress. Enrollment submitted 2026-11-04. No Team ID comment in the export | Paid team and Team ID, identifiers, device registration, APNs key, App Store Connect record, ASC API key secrets, the Debug-push decision | Patrick |
-| MATRIX-90 | Todo | Sygnal on davlin-matrix for app id `io.davlin.matrixclient.ios` at `https://davlin-matrix.exe.xyz/_matrix/push/v1/notify` (`Core/AppGroup.swift`, `PushGateway`) | Agent, with Patrick for the APNs key and one SSH session (Touch ID) |
+| MATRIX-90 | Todo | Sygnal on davlin-matrix for app id `io.davlin.matrixclient.ios` (and `.ios.dev` for the sandbox since MATRIX-276) at `https://davlin-matrix.exe.xyz/_matrix/push/v1/notify` (`Core/AppGroup.swift`, `PushGateway`) | Agent, with Patrick for the APNs key and one SSH session (Touch ID) |
 | MATRIX-91 | Todo | TestFlight build from GitHub Actions, internal testing only | Agent, with Patrick for the ASC record and the three secrets |
 
 What blocks a device install:
@@ -46,7 +46,7 @@ What blocks a device install:
 What blocks push:
 
 - MATRIX-92 step 5 (the APNs key), then MATRIX-90 (Sygnal) in a session with Patrick present.
-- The APNs environment. A build that Xcode installs uses the APNs sandbox. A TestFlight build uses production. Sygnal sends one app id to one environment, and the app registers one app id. So only TestFlight builds get push, unless Patrick decides on a second Debug app id (`io.davlin.matrixclient.ios.dev`) and a sandbox entry in Sygnal (MATRIX-92 open decision). `MactrixiOS/MactrixiOS.entitlements` has `aps-environment = development`.
+- The APNs environment. A build that Xcode installs uses the APNs sandbox. A TestFlight build uses production. Sygnal sends one app id to one environment, and the app registers one app id. So only TestFlight builds get push, unless Patrick decides on a second Debug app id (`io.davlin.matrixclient.ios.dev`) and a sandbox entry in Sygnal (MATRIX-92 open decision). `MactrixiOS/MactrixiOS.entitlements` has `aps-environment = development`. **Decided 2026-12-09 (MATRIX-276):** Debug builds register `io.davlin.matrixclient.ios.dev`, and Sygnal sends that app id to the sandbox.
 - So push on the phone needs MATRIX-92 steps 5 to 7, MATRIX-90 and MATRIX-91, or MATRIX-92 step 5, MATRIX-90 and the Debug-push decision.
 - When push works, the tap and badge gaps (D5, D10) still apply.
 

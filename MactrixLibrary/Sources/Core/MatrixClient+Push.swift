@@ -64,14 +64,15 @@ public extension MatrixClient {
 
     /// Registers this device's HTTP pusher with the homeserver. The homeserver
     /// replaces an existing pusher with the same app id and push key, so a
-    /// call on each launch is safe.
-    func registerPusher(deviceToken: Data, deviceDisplayName: String, lang: String) async throws {
+    /// call on each launch is safe. `appID` is `PushGateway.pusherAppID(for:)`
+    /// of the app's build kind.
+    func registerPusher(deviceToken: Data, appID: String, deviceDisplayName: String, lang: String) async throws {
         // nil after `reset()`.
         guard let client else { return }
         try await client.setPusher(
             identifiers: PusherIdentifiers(
                 pushkey: DeviceTokenEncoding.hexString(deviceToken),
-                appId: PushGateway.pusherAppID
+                appId: appID
             ),
             kind: .http(data: HttpPusherData(
                 url: PushGateway.url,

@@ -27,7 +27,9 @@ Stopgap until TestFlight builds arrive: Element X against davlin.io.
   compensation, height fingerprints (MATRIX-63).
 - **Glass rule:** navigation layer only, iOS included. The timeline is opaque.
 - **Push:** own Sygnal on davlin-matrix with an APNs key for the iOS bundle id.
-  A Notification Service Extension decrypts with the SDK.
+  A Notification Service Extension decrypts with the SDK. Release builds
+  register the pusher app id `io.davlin.matrixclient.ios` (production APNs),
+  Debug builds `io.davlin.matrixclient.ios.dev` (APNs sandbox) (MATRIX-276).
 
 ## 3. Current state (measured 2026-10-27)
 

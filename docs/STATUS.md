@@ -248,7 +248,8 @@ Tooling
 - Room list, iPhone stack and iPad split navigation, settings, invites.
 - `UICollectionView` timeline, composer, text send, replies, media view.
 - App Group store, shared keychain group, Notification Service Extension,
-  pusher registration, cross-process lock.
+  pusher registration, cross-process lock. Debug builds register the
+  sandbox pusher app id `io.davlin.matrixclient.ios.dev` (MATRIX-276).
 - The app builds as Round.app (MATRIX-240). iOS stops sync in the
   background and shows the sync line (MATRIX-242).
 - The app icon badge counts unread chats. The inbox activity rule runs on

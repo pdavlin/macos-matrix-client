@@ -8,9 +8,16 @@ final class PushGatewayTests: XCTestCase {
         XCTAssertEqual(PushGateway.url, "https://davlin-matrix.exe.xyz/_matrix/push/v1/notify")
     }
 
-    func testPusherAppIDIsTheAppBundleIdentifier() {
-        XCTAssertEqual(PushGateway.pusherAppID, "io.davlin.matrixclient.ios")
-        XCTAssertEqual(PushGateway.pusherAppID, Bundle.main.bundleIdentifier)
+    func testAPNsTopicIsTheAppBundleIdentifier() {
+        XCTAssertEqual(PushGateway.apnsTopic, "io.davlin.matrixclient.ios")
+        XCTAssertEqual(PushGateway.apnsTopic, Bundle.main.bundleIdentifier)
+    }
+
+    /// MATRIX-276: the tests run in Debug, so the app registers the sandbox app id.
+    @MainActor
+    func testDebugBuildRegistersTheDevAppID() {
+        XCTAssertEqual(PushRegistration.buildKind, .debug)
+        XCTAssertEqual(PushGateway.pusherAppID(for: PushRegistration.buildKind), "io.davlin.matrixclient.ios.dev")
     }
 
     func testDefaultPayloadRunsTheExtension() {
