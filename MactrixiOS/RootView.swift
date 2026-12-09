@@ -10,9 +10,9 @@ struct RootView: View {
         // MATRIX-83: sign-in, restore, verification, and recovery wrap the
         // signed-in content. MATRIX-84: the signed-in content is the room
         // list navigation.
-        SessionGate(session: model.session) {
+        SessionGate(session: model.session) { banner in
             if let matrixClient = model.appState.matrixClient {
-                SignedInRoomNavigation(matrixClient: matrixClient, sentURL: sentURL) {
+                SignedInRoomNavigation(matrixClient: matrixClient, sentURL: sentURL, banner: banner) {
                     await model.session.retrySync()
                 }
             } else {

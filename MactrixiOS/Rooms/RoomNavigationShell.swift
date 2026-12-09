@@ -31,14 +31,22 @@ struct SignedInRoomNavigation: View {
     /// A `matrix:` URI that the system sent the app, or nil. The shell opens
     /// it and sets it to nil.
     @Binding var sentURL: URL?
+    /// The verification and recovery banner over the room list (MATRIX-274).
+    let banner: SessionSecurityBanner?
     /// Starts sync again, for the sync line's Retry.
     let retrySync: @MainActor () async -> Void
 
     @State private var linkNavigator: MatrixLinkNavigator
 
-    init(matrixClient: MatrixClient, sentURL: Binding<URL?>, retrySync: @escaping @MainActor () async -> Void) {
+    init(
+        matrixClient: MatrixClient,
+        sentURL: Binding<URL?>,
+        banner: SessionSecurityBanner?,
+        retrySync: @escaping @MainActor () async -> Void
+    ) {
         self.matrixClient = matrixClient
         _sentURL = sentURL
+        self.banner = banner
         self.retrySync = retrySync
         _linkNavigator = State(initialValue: MatrixLinkNavigator(client: matrixClient))
     }
@@ -74,7 +82,8 @@ struct SignedInRoomNavigation: View {
             loadMore: matrixClient.loadMoreRooms,
             roomOutsideList: roomOutsideList,
             sync: RoomListSync(line: matrixClient.syncStatusLine, retry: retrySync),
-            openRequest: linkNavigator.roomRequest
+            openRequest: linkNavigator.roomRequest,
+            banner: banner
         ) { sidebarRoom in
             LiveRoomScreen(sidebarRoom: sidebarRoom, imageLoader: imageLoader)
         }
@@ -232,6 +241,9 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     /// A room that a Matrix link opens (MATRIX-257). Each new request opens
     /// its room: pushed on iPhone (`RoomLinkOpening`), selected on iPad.
     private let openRequest: RoomOpenRequest?
+    /// The verification and recovery banner over the room list
+    /// (MATRIX-274). Nil: no banner.
+    private let banner: SessionSecurityBanner?
     private let roomDetail: (Item) -> RoomDetail
 
     @State private var selection: String?
@@ -258,6 +270,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         roomOutsideList: (@MainActor (String) -> Item?)? = nil,
         sync: RoomListSync? = nil,
         openRequest: RoomOpenRequest? = nil,
+        banner: SessionSecurityBanner? = nil,
         @ViewBuilder roomDetail: @escaping (Item) -> RoomDetail
     ) {
         self.rooms = rooms
@@ -271,6 +284,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         self.roomOutsideList = roomOutsideList
         self.sync = sync
         self.openRequest = openRequest
+        self.banner = banner
         self.roomDetail = roomDetail
         _path = State(initialValue: usesStack ? openedRoomID.map { [$0] } ?? [] : [])
         _selection = State(initialValue: usesStack ? nil : openedRoomID)
@@ -346,6 +360,15 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                     RoomListSyncLine(sync: sync)
                 }
             }
+            // MATRIX-274: the banner is a bar of the list's own screen,
+            // inside the navigation container, so it sits under the
+            // navigation bar and pushes the rows down. Rows that scroll
+            // under it get the bar's scroll edge effect.
+            .safeAreaBar(edge: .top, spacing: 0) {
+                if let banner {
+                    banner
+                }
+            }
             .navigationTitle(shownFilter.iosListTitle)
             .toolbar {
                 if let filter {
@@ -392,43 +415,6 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
             path.wrappedValue = RoomClosing.path(path.wrappedValue, closing: roomID)
             selection.wrappedValue = RoomClosing.selection(selection.wrappedValue, closing: roomID)
         }
-    }
-}
-
-/// Closes the open room. The shell puts one in each room detail's
-/// environment; outside the shell (previews, fixtures) it is nil.
-struct CloseRoomAction {
-    private let close: @MainActor () -> Void
-
-    init(_ close: @escaping @MainActor () -> Void) {
-        self.close = close
-    }
-
-    @MainActor
-    func callAsFunction() {
-        close()
-    }
-}
-
-extension EnvironmentValues {
-    /// The shell's action that closes the open room (MATRIX-104).
-    @Entry var closeRoom: CloseRoomAction?
-}
-
-/// The navigation state after a room closes. A room that is no longer the
-/// open one leaves the state as it is, so a late close (a call that returns
-/// after the user moved on) never closes another room.
-enum RoomClosing {
-    /// The iPhone stack path: the closed room and everything pushed above it
-    /// come off.
-    static func path(_ path: [String], closing roomID: String) -> [String] {
-        guard let index = path.firstIndex(of: roomID) else { return path }
-        return Array(path[..<index])
-    }
-
-    /// The iPad selection: nil when the closed room was selected.
-    static func selection(_ selection: String?, closing roomID: String) -> String? {
-        selection == roomID ? nil : selection
     }
 }
 

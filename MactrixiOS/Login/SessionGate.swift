@@ -3,15 +3,19 @@ import SwiftUI
 
 /// Shows the sign-in screen, the launch restore, or the signed-in content.
 ///
-/// The signed-in content gets the verification and recovery banner above it
-/// and the verification and recovery sheets.
+/// The signed-in content gets the verification and recovery sheets, and
+/// the verification and recovery banner to place.
+///
+/// MATRIX-274: the content places the banner inside its navigation
+/// container, on the root screen. As an inset around the container, the
+/// banner overlapped the navigation bar and the list on a new sign-in.
 struct SessionGate<SignedIn: View>: View {
     let session: SessionLifecycle
-    @ViewBuilder let signedIn: () -> SignedIn
+    @ViewBuilder let signedIn: (SessionSecurityBanner) -> SignedIn
 
     @State private var security: SessionSecurityModel
 
-    init(session: SessionLifecycle, @ViewBuilder signedIn: @escaping () -> SignedIn) {
+    init(session: SessionLifecycle, @ViewBuilder signedIn: @escaping (SessionSecurityBanner) -> SignedIn) {
         self.session = session
         self.signedIn = signedIn
         _security = State(initialValue: SessionSecurityModel(appState: session.appState))
@@ -28,10 +32,7 @@ struct SessionGate<SignedIn: View>: View {
                     await session.attach(client)
                 }))
             case .signedIn:
-                signedIn()
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        SessionSecurityBanner(model: security)
-                    }
+                signedIn(SessionSecurityBanner(model: security))
                     .sessionSecuritySheets(model: security)
             }
         }

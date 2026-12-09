@@ -1,19 +1,26 @@
 import Core
 import SwiftUI
 import UI
+import UIKit
 
 /// The verification and recovery prompts, as a stack of opaque cards.
 ///
-/// The cards are content, not navigation chrome, so they use solid tinted
-/// fills and no glass (hard rule 2). The view is empty when nothing needs
-/// action.
+/// The room list shows it as a top bar (MATRIX-274), so rows scroll under
+/// it. The cards use solid tinted fills and no glass (hard rule 2), on the
+/// system background so rows never show through. The view is empty when
+/// nothing needs action.
 struct SessionSecurityBanner: View {
     let model: SessionSecurityModel
+    /// The items to show in place of the model's. Tests and previews set
+    /// it, because the model's items need a signed-in client.
+    var items: [SessionSecurityItem]?
+    /// Called with the banner's frame in global space. Layout tests use it.
+    var onFrameChange: ((CGRect) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let items = model.items
+        let items = items ?? model.items
         if !items.isEmpty {
             VStack(spacing: 8) {
                 ForEach(items, id: \.self) { item in
@@ -22,6 +29,9 @@ struct SessionSecurityBanner: View {
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                onFrameChange?(frame)
+            }
         }
     }
 
@@ -35,6 +45,9 @@ struct SessionSecurityBanner: View {
                 onVerify: { Task { await model.requestVerification() } },
                 onSignOut: { Task { await model.signOut() } }
             )
+            // Its fill is translucent: rows that scroll under the bar must
+            // not show through.
+            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 8))
         case let .unverified(requested):
             unverifiedCard(requested: requested)
         case .recoverySetup:
@@ -127,6 +140,7 @@ struct SessionSecurityBanner: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(tint.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
         .foregroundStyle(tint.mix(with: colorScheme == .light ? .black : .white, by: 0.5))
     }
 }
