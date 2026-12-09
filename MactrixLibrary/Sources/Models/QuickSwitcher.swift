@@ -51,6 +51,21 @@ public struct QuickSwitcherRoom: Hashable, Identifiable, Sendable {
         self.detail = detail
         self.network = network
     }
+
+    /// The row model of the result's avatar, with the room's network and
+    /// account badge (MATRIX-148). ⌘K and the iOS chat search (MATRIX-278)
+    /// draw it with the chat-list avatar rule.
+    public var avatarModel: ChatListRowModel {
+        var model = ChatListRowModel(
+            id: id,
+            title: name,
+            avatarUrl: avatarUrl,
+            isDirect: isDirect,
+            network: network
+        )
+        model.account = account
+        return model
+    }
 }
 
 /// One row in the quick switcher.

@@ -75,22 +75,27 @@ public struct RoomRow: View {
     let imageLoader: ImageLoader?
     let joinRoom: (() async throws -> Void)?
     let note: String?
+    let avatar: ChatListRowModel?
 
     @State private var joining: Bool = false
     @State private var error: Error?
     @State private var isErrorVisible: Bool = false
     @ScaledMetric(relativeTo: .body) private var roomAvatarSize: CGFloat = 22.0
 
-    /// - Parameter note: a second line under the title, or nil for one
-    ///   line. The iOS Snoozed list shows "Snoozed until …" here
-    ///   (MATRIX-268).
+    /// - Parameters:
+    ///   - note: a second line under the title, or nil for one line. The
+    ///     iOS Snoozed list shows "Snoozed until …" here (MATRIX-268).
+    ///   - avatar: the chat-list row whose avatar the row draws, with the
+    ///     Mac's rule (`ChatListAvatar`, MATRIX-278), or nil for the room
+    ///     avatar with a glyph placeholder.
     public init(
         title: String,
         avatarUrl: String?,
         roomInfo: RoomInfo?,
         imageLoader: ImageLoader?,
         joinRoom: (() async throws -> Void)?,
-        note: String? = nil
+        note: String? = nil,
+        avatar: ChatListRowModel? = nil
     ) {
         self.title = title
         self.avatarUrl = avatarUrl
@@ -98,6 +103,7 @@ public struct RoomRow: View {
         self.imageLoader = imageLoader
         self.joinRoom = joinRoom
         self.note = note
+        self.avatar = avatar
     }
 
     var placeholderImageName: String {
@@ -116,15 +122,19 @@ public struct RoomRow: View {
                 RoomRowTitle(title: title, note: note)
             },
             icon: {
-                UI.AvatarImage(avatarUrl: avatarUrl, imageLoader: imageLoader) {
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(.clear)
-                        .overlay {
-                            Image(systemName: placeholderImageName)
-                        }
+                if let avatar {
+                    ChatListAvatar(model: avatar, size: roomAvatarSize, imageLoader: imageLoader)
+                } else {
+                    UI.AvatarImage(avatarUrl: avatarUrl, imageLoader: imageLoader) {
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(.clear)
+                            .overlay {
+                                Image(systemName: placeholderImageName)
+                            }
+                    }
+                    .frame(width: roomAvatarSize, height: roomAvatarSize)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
                 }
-                .frame(width: roomAvatarSize, height: roomAvatarSize)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
             }
         )
         .fontWeight(isUnread ? .bold : .regular)

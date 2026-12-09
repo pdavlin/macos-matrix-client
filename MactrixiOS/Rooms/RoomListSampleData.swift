@@ -6,7 +6,7 @@
     struct SampleRoomListItem: RoomListItem {
         let id: String
         let title: String
-        let avatarUrl: String? = nil
+        let avatarUrl: String?
         let isFavourite: Bool
         let isDirect: Bool
         let isSpace: Bool
@@ -14,20 +14,25 @@
         let unreadMessages: UInt64
         let unreadNotifications: UInt64
         let unreadMentions: UInt64
+        /// MATRIX-278: the visible heroes, for the DM avatar and the cluster.
+        let heroes: [ChatListHero]
 
         init(
             id: String,
             title: String,
+            avatarUrl: String? = nil,
             isFavourite: Bool = false,
             isDirect: Bool = false,
             isSpace: Bool = false,
             isMuted: Bool = false,
             unreadMessages: UInt64 = 0,
             unreadNotifications: UInt64 = 0,
-            unreadMentions: UInt64 = 0
+            unreadMentions: UInt64 = 0,
+            heroes: [ChatListHero] = []
         ) {
             self.id = id
             self.title = title
+            self.avatarUrl = avatarUrl
             self.isFavourite = isFavourite
             self.isDirect = isDirect
             self.isSpace = isSpace
@@ -35,11 +40,16 @@
             self.unreadMessages = unreadMessages
             self.unreadNotifications = unreadNotifications
             self.unreadMentions = unreadMentions
+            self.heroes = heroes
         }
 
         var info: (any Models.RoomInfo)? {
             SampleRoomInfo(item: self)
         }
+
+        func chatListRowDidAppear() {}
+
+        func chatListRowDidDisappear() {}
 
         /// The item as the shared chat list reads it (MATRIX-248), with the
         /// time of its latest message.
@@ -56,7 +66,9 @@
                         numUnreadMentions: unreadMentions,
                         isMarkedUnread: false,
                         isMuted: isMuted
-                    )
+                    ),
+                    heroes: heroes,
+                    otherMemberCount: heroes.count
                 ),
                 lastActivity: lastActivity,
                 isFavourite: isFavourite
@@ -136,7 +148,7 @@
         var displayName: String? { item.title }
         var rawName: String? { item.title }
         var topic: String? { nil }
-        var avatarUrl: String? { nil }
+        var avatarUrl: String? { item.avatarUrl }
         var isDirect: Bool { item.isDirect }
         var isPublic: Bool? { false }
         var isSpace: Bool { item.isSpace }

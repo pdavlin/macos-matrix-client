@@ -15,6 +15,13 @@ protocol RoomListItem: Identifiable where ID == String {
     var isDirect: Bool { get }
     var isSpace: Bool { get }
     var isMuted: Bool { get }
+
+    /// MATRIX-278: a row of this room shows. The first call in the session
+    /// loads the members of a group without a room avatar and with too few
+    /// heroes, for the avatar's bubble cluster (MATRIX-133), as on the Mac.
+    func chatListRowDidAppear()
+    /// MATRIX-278: a row of this room left the screen.
+    func chatListRowDidDisappear()
 }
 
 extension SidebarRoom: RoomListItem {
@@ -65,23 +72,49 @@ enum RoomMuteState {
 /// MATRIX-268: a room carries its row's inbox note ("Snoozed until …" on
 /// the Snoozed list, `VisibleChatList.withInboxNotes`), and a merged chat
 /// carries it in its row model.
+///
+/// MATRIX-278: a room carries the shared list's row model, so its avatar
+/// follows the Mac's rule (`ChatListAvatarChoice`: the room avatar, the
+/// DM's hero, the group's cluster, else initials). A merged chat carries
+/// its present member rooms, whose rows load the cluster members.
 enum RoomListChat<Item: RoomListItem>: Identifiable {
-    case room(Item, inboxNote: String? = nil)
-    case merged(MergedChatListEntry)
+    case room(Item, row: ChatListRowModel? = nil)
+    case merged(MergedChatListEntry, members: [Item] = [])
 
     /// The room ID, or the merged chat's ID.
     var id: String {
         switch self {
         case let .room(room, _): room.id
-        case let .merged(merged): merged.id
+        case let .merged(merged, _): merged.id
         }
     }
 
     /// The note the row shows under its name, or nil for none.
     var inboxNote: String? {
         switch self {
-        case let .room(_, note): note
-        case let .merged(merged): merged.row.inboxNote
+        case let .room(_, row): row?.inboxNote
+        case let .merged(merged, _): merged.row.inboxNote
+        }
+    }
+
+    /// The row model the avatar draws (MATRIX-278): the shared list's row,
+    /// or for a room without one, a row from the item's name, avatar, and
+    /// direct flag.
+    @MainActor var avatarRow: ChatListRowModel {
+        switch self {
+        case let .room(room, row):
+            row ?? ChatListRowModel(id: room.id, title: room.title, avatarUrl: room.avatarUrl, isDirect: room.isDirect)
+        case let .merged(merged, _):
+            merged.row
+        }
+    }
+
+    /// The rooms on screen while this row is (MATRIX-278): the room, or the
+    /// merged chat's present members, as the Mac sidebar counts them.
+    var rowRooms: [Item] {
+        switch self {
+        case let .room(room, _): [room]
+        case let .merged(_, members): members
         }
     }
 
@@ -91,7 +124,7 @@ enum RoomListChat<Item: RoomListItem>: Identifiable {
     var roomToOpen: String {
         switch self {
         case let .room(room, _): room.id
-        case let .merged(merged): merged.newestRoomId
+        case let .merged(merged, _): merged.newestRoomId
         }
     }
 
@@ -99,7 +132,7 @@ enum RoomListChat<Item: RoomListItem>: Identifiable {
     @MainActor var isFavourite: Bool {
         switch self {
         case let .room(room, _): room.isFavourite
-        case let .merged(merged): merged.isFavourite
+        case let .merged(merged, _): merged.isFavourite
         }
     }
 
@@ -107,7 +140,7 @@ enum RoomListChat<Item: RoomListItem>: Identifiable {
     @MainActor var isDirect: Bool {
         switch self {
         case let .room(room, _): room.isDirect
-        case let .merged(merged): merged.row.isDirect
+        case let .merged(merged, _): merged.row.isDirect
         }
     }
 
@@ -122,8 +155,9 @@ enum RoomListChat<Item: RoomListItem>: Identifiable {
 /// The iOS chat list's rows from the shared chat list (MATRIX-248).
 enum RoomListChats {
     /// Each item of the shared list as a row: a plain room as its list
-    /// item with its row's inbox note, a merged chat as itself, in the
-    /// items' order. A room that `rooms` does not hold is left out.
+    /// item with its row model (inbox note and avatar), a merged chat with
+    /// its present member items, in the items' order. A room that `rooms`
+    /// does not hold is left out.
     ///
     /// - Parameters:
     ///   - items: the shared list, favourites first
@@ -135,9 +169,9 @@ enum RoomListChats {
         return items.compactMap { item -> RoomListChat<Item>? in
             switch item {
             case let .room(entry):
-                return roomsByID[entry.id].map { RoomListChat<Item>.room($0, inboxNote: entry.row.inboxNote) }
+                return roomsByID[entry.id].map { RoomListChat<Item>.room($0, row: entry.row) }
             case let .merged(merged):
-                return RoomListChat<Item>.merged(merged)
+                return RoomListChat<Item>.merged(merged, members: merged.memberRoomIds.compactMap { roomsByID[$0] })
             }
         }
     }

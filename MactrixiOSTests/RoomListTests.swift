@@ -77,7 +77,7 @@ final class RoomListTests: XCTestCase {
         let directs = try XCTUnwrap(RoomListSections.make(chats: chats).first { $0.kind == .directs })
 
         XCTAssertEqual(directs.chats.map(\.id), ["merged-seth", "!dm1", "!dm2"])
-        guard case let .merged(merged) = directs.chats.first else {
+        guard case let .merged(merged, _) = directs.chats.first else {
             return XCTFail("the first direct chat is not the merged chat")
         }
         XCTAssertEqual(merged.row.title, "Seth")
@@ -98,7 +98,7 @@ final class RoomListTests: XCTestCase {
     }
 
     func testMergedRowAddsUpItsMembersUnreadCounts() throws {
-        guard case let .merged(merged) = try XCTUnwrap(Item.chats(sethAndOthers).first { $0.id == "merged-seth" }) else {
+        guard case let .merged(merged, _) = try XCTUnwrap(Item.chats(sethAndOthers).first { $0.id == "merged-seth" }) else {
             return XCTFail("no merged chat")
         }
 
@@ -143,6 +143,36 @@ final class RoomListTests: XCTestCase {
         let items = ChatListMerging.items(entries: [Item.all[1].chatListEntry()], document: MergedChatDocument())
 
         XCTAssertTrue(RoomListChats.make(from: items, rooms: [Item]()).isEmpty)
+    }
+
+    /// MATRIX-278: a DM row draws its hero's avatar, as on the Mac, from the
+    /// shared list's row model.
+    func testRoomRowDrawsTheSharedRowsAvatar() throws {
+        let hero = ChatListHero(userId: "@justin:example.org", displayName: "Justin", avatarUrl: "mxc://example.org/justin")
+        let items = [Item(id: "!dm", title: "Justin", isDirect: true, heroes: [hero])]
+        let chat = try XCTUnwrap(Item.chats(items, merges: MergedChatDocument()).first)
+
+        XCTAssertEqual(
+            chat.avatarRow.avatarChoice,
+            .image(url: "mxc://example.org/justin", placeholder: .person(displayName: "Justin", userId: hero.userId))
+        )
+        XCTAssertEqual(chat.rowRooms.map(\.id), ["!dm"])
+    }
+
+    /// MATRIX-278: a room without a shared row still draws the room avatar,
+    /// else the initials.
+    func testRoomRowWithoutASharedRowFallsBackToTheRoomAvatar() {
+        let chat = RoomListChat.room(Item(id: "!g", title: "Book club", avatarUrl: "mxc://example.org/g"))
+
+        XCTAssertEqual(chat.avatarRow.avatarChoice, .image(url: "mxc://example.org/g", placeholder: .room(title: "Book club", roomId: "!g")))
+    }
+
+    /// MATRIX-278: a merged row's appearance counts for each present
+    /// member, so the members load their cluster faces as on the Mac.
+    func testMergedRowCarriesItsPresentMembers() throws {
+        let merged = try XCTUnwrap(Item.chats(sethAndOthers).first { $0.id == "merged-seth" })
+
+        XCTAssertEqual(Set(merged.rowRooms.map(\.id)), ["!seth-wa", "!seth-signal"])
     }
 
     func testLastRowCanBeAMergedChat() {

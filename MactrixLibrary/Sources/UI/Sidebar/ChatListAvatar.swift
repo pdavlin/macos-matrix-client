@@ -12,10 +12,22 @@ import Tokens
 /// MATRIX-129: the view draws `ChatListRowModel.avatarChoice` and holds no
 /// rule of its own. An image or initials is clipped to a circle; a group's
 /// bubble cluster is not clipped, so no bubble is cut at the edge.
-struct ChatListAvatar: View {
+///
+/// MATRIX-278: public, so the iOS chat list draws the Mac's avatar rule.
+public struct ChatListAvatar: View {
     let model: ChatListRowModel
     let size: CGFloat
     let imageLoader: ImageLoader?
+
+    /// - Parameters:
+    ///   - model: the row whose avatar choice and badges the view draws.
+    ///   - size: the avatar's side in points.
+    ///   - imageLoader: loads the room, hero, and account images.
+    public init(model: ChatListRowModel, size: CGFloat, imageLoader: ImageLoader?) {
+        self.model = model
+        self.size = size
+        self.imageLoader = imageLoader
+    }
 
     @ViewBuilder
     private var content: some View {
@@ -64,7 +76,7 @@ struct ChatListAvatar: View {
         )
     }
 
-    var body: some View {
+    public var body: some View {
         let badges = Self.visibleBadges(of: model, showsNetworkBadges: showsNetworkBadges)
         let badgeSize = ChatListToken.networkBadgeSize(forAvatarSize: size)
         // MATRIX-194: the badges draw back to front, the first badge last,

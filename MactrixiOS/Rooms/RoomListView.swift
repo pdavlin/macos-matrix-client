@@ -71,30 +71,36 @@ struct RoomListView<Item: RoomListItem>: View {
                 ForEach(section.chats) { chat in
                     NavigationLink(value: chat.roomToOpen) {
                         switch chat {
-                        case let .room(room, note):
-                            RoomListRow(room: room, imageLoader: imageLoader, note: note)
-                        case let .merged(merged):
+                        case let .room(room, _):
+                            RoomListRow(room: room, imageLoader: imageLoader, note: chat.inboxNote, avatar: chat.avatarRow)
+                        case let .merged(merged, _):
                             MergedChatListRow(row: merged.row, imageLoader: imageLoader)
                         }
                     }
                     .onAppear {
+                        chat.rowRooms.forEach { $0.chatListRowDidAppear() }
                         if chat.id == lastRoomID { loadMore?() }
                     }
+                    .onDisappear { chat.rowRooms.forEach { $0.chatListRowDidDisappear() } }
                 }
             }
         }
     }
 }
 
-/// One room: the shared `UI.RoomRow` (avatar, DM or room placeholder icon,
-/// bold title and badge when unread) plus a muted indicator.
+/// One room: the shared `UI.RoomRow` (avatar, bold title and badge when
+/// unread) plus a muted indicator.
 ///
 /// MATRIX-268: on the Snoozed list, the row's inbox note ("Snoozed until
 /// …", the Mac row's text) shows under the name. Other rows have one line.
+///
+/// MATRIX-278: the avatar is the Mac row's (`UI.ChatListAvatar`): the room
+/// avatar, the DM's hero, the group's cluster, else initials.
 struct RoomListRow<Item: RoomListItem>: View {
     let room: Item
     let imageLoader: (any UI.ImageLoader)?
     var note: String?
+    var avatar: ChatListRowModel?
 
     var body: some View {
         UI.RoomRow(
@@ -103,7 +109,8 @@ struct RoomListRow<Item: RoomListItem>: View {
             roomInfo: room.info,
             imageLoader: imageLoader,
             joinRoom: nil,
-            note: note
+            note: note,
+            avatar: avatar
         )
         .modifier(RoomRowMuteMark(isMuted: room.isMuted))
         .accessibilityIdentifier("roomRow")
@@ -111,8 +118,9 @@ struct RoomListRow<Item: RoomListItem>: View {
 }
 
 /// One merged chat (MATRIX-248), drawn as `UI.RoomRow` draws a room: the
-/// merged chat's name and avatar (the avatar member's image, as the Mac
-/// row picks it), bold with a badge when unread, and the muted indicator.
+/// merged chat's name and avatar (MATRIX-278: the avatar member's, drawn
+/// with the Mac's rule), bold with a badge when unread, and the muted
+/// indicator.
 ///
 /// The unread state is the Mac merged row's (`ChatListMerging.unread`):
 /// the counts of the members that are not muted add up, and the row is
@@ -131,15 +139,7 @@ struct MergedChatListRow: View {
         Label {
             UI.RoomRowTitle(title: row.title, note: row.inboxNote)
         } icon: {
-            UI.AvatarImage(avatarUrl: row.avatarUrl, imageLoader: imageLoader) {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(.clear)
-                    .overlay {
-                        Image(systemName: row.isDirect ? "person.fill" : "number")
-                    }
-            }
-            .frame(width: avatarSize, height: avatarSize)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            UI.ChatListAvatar(model: row, size: avatarSize, imageLoader: imageLoader)
         }
         .fontWeight(row.unread.isUnread ? .bold : .regular)
         .badge(Int(clamping: row.unread.count))
@@ -198,15 +198,8 @@ struct RoomSearchRow: View {
                 }
             }
         } icon: {
-            UI.AvatarImage(avatarUrl: room.avatarUrl, imageLoader: imageLoader) {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(.clear)
-                    .overlay {
-                        Image(systemName: room.isDirect ? "person.fill" : "number")
-                    }
-            }
-            .frame(width: avatarSize, height: avatarSize)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            // MATRIX-278: the ⌘K result's avatar, image or initials.
+            UI.ChatListAvatar(model: room.avatarModel, size: avatarSize, imageLoader: imageLoader)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("roomSearchResult")
