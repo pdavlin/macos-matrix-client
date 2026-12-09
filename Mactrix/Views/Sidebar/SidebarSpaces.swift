@@ -5,105 +5,47 @@ import SwiftUI
 import UI
 
 // MATRIX-167: the app-side glue for spaces on the sidebar rail. The filter
-// rules are in `Models/ChatListRailFilter.swift`; these functions feed them
-// from the client.
+// rules are in `Models/ChatListRailFilter.swift`; Core's `MatrixClient+Rail`
+// feeds them from the client, for the Mac rail and the iOS rail drawer
+// (MATRIX-277). These functions bind them to the window's selection.
 
 /// What the rail and the chat list read from the client for the space filter.
 @MainActor
 enum SidebarRail {
-    /// The account's chat rooms: every non-space room the Dock badge's
-    /// unfiltered room list holds, plus the sidebar's rooms. The sidebar's
-    /// own rooms are not enough: the selected filter narrows them.
-    ///
-    /// MATRIX-170: plus the chats of the launch cache until the SDK's space
-    /// graph is ready, because the live lists are empty in the first frames.
+    /// The account's chat rooms (`MatrixClient.railChatIds`).
     static func chatIds(client: MatrixClient) -> Set<String> {
-        var ids = Set(client.dockBadge.unreadChats.chats.keys)
-        ids.formUnion(client.roomAccounts.launchChatIds)
-        for room in client.rooms where !room.room.isSpace() {
-            ids.insert(room.id)
-        }
-        return ids
+        client.railChatIds
     }
 
-    /// The top-level joined spaces, in the SDK's order. MATRIX-170: from
-    /// `RoomAccountNames.topLevelSpaces`, which holds the cached list until
-    /// the SDK gives its list.
-    private static func joinedSpaces(client: MatrixClient) -> [ChatListRailSpace] {
-        client.roomAccounts.topLevelSpaces.map { space in
-            ChatListRailSpace(id: space.id, name: space.name, avatarUrl: space.avatarUrl)
-        }
-    }
-
-    /// The rail's space items: the top-level joined spaces that hold a chat,
-    /// each with its unread mark.
-    ///
-    /// The unread mark follows the label items: a count of the unread chats
-    /// that are not muted (by the room's own mode or by its labels), else a
-    /// dot for other unread activity. A low priority chat adds nothing
-    /// (MATRIX-180).
-    ///
-    /// MATRIX-206: an archived or snoozed chat adds nothing either.
+    /// The rail's space items with their unread marks
+    /// (`MatrixClient.railSpaces`).
     static func spaces(client: MatrixClient?) -> [ChatListRailSpace] {
-        guard let client else { return [] }
-        let hidden = client.inbox?.hiddenRoomIds ?? []
-        let chats = client.dockBadge.unreadChats.chats
-        return ChatListRailSpace.items(
-            joined: joinedSpaces(client: client),
-            spaces: client.roomAccounts.spaceMap,
-            chatIds: chatIds(client: client),
-            chats: hidden.isEmpty ? chats : chats.filter { !hidden.contains($0.key) },
-            labelMutedRoomIds: client.labels?.document.labelMutedRoomIds ?? []
-        )
+        client?.railSpaces ?? []
     }
 
     /// The rail's space items with no unread marks: the same items, in the
     /// same order, as `spaces(client:)`. The Go menu's ⌘1…⌘9 and ⇧⌘] / ⇧⌘[
     /// read them (MATRIX-217).
     static func spaceItems(client: MatrixClient) -> [ChatListRailSpace] {
-        ChatListRailSpace.items(
-            joined: joinedSpaces(client: client),
-            spaces: client.roomAccounts.spaceMap,
-            chatIds: chatIds(client: client),
-            unread: [:]
-        )
+        client.railSpaceItems
     }
 
     /// The filter the window shows: its rail selection, or the Inbox when
     /// the selected label or space is not on the rail.
     static func filter(client: MatrixClient?, windowState: WindowState) -> ChatListRailFilter {
-        guard let client else { return .inbox }
-        let selection = windowState.railFilter
-        guard case .space = selection else {
-            return selection.resolved(labels: client.labels?.document ?? ChatLabelDocument(), spaceIds: [])
-        }
-        let withChats = client.roomAccounts.spaceMap.roomsBySpace(among: chatIds(client: client))
-        let railSpaceIds = Set(joinedSpaces(client: client).map(\.id).filter { withChats[$0] != nil })
-        return selection.resolved(labels: client.labels?.document ?? ChatLabelDocument(), spaceIds: railSpaceIds)
+        client?.resolvedRailFilter(windowState.railFilter) ?? .inbox
     }
 
     /// The room IDs the SDK room list is narrowed to for the window's
     /// filter, or nil for the Inbox.
     static func narrowingRoomIds(client: MatrixClient?, windowState: WindowState) -> [String]? {
-        guard let client else { return nil }
-        return filter(client: client, windowState: windowState).narrowingRoomIds(
-            labels: client.labels?.document ?? ChatLabelDocument(),
-            spaces: client.roomAccounts.spaceMap,
-            chatIds: chatIds(client: client)
-        )
+        client?.railNarrowingRoomIds(windowState.railFilter)
     }
 
     /// The chat list's title for the window's filter: the space's or the
     /// label's name, or nil for the Inbox.
     static func filterName(client: MatrixClient?, windowState: WindowState) -> String? {
-        switch filter(client: client, windowState: windowState) {
-        case .inbox:
-            nil
-        case let .space(id):
-            client?.roomAccounts.topLevelSpaces.first { $0.id == id }?.name
-        case let .label(id):
-            client?.labels?.document.label(id: id)?.name
-        }
+        client?.railFilterName(windowState.railFilter)
     }
 }
 

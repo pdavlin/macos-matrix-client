@@ -97,9 +97,13 @@ public struct SpaceRailIcon: View {
 
 /// The unread mark on a rail item: Beeper's AccountBadge (MATRIX-77). A
 /// count rolls to its new value (MATRIX-193) and pops when it goes up
-/// (MATRIX-225).
-struct LabelBadgeView: View {
+/// (MATRIX-225). The iOS rail drawer draws it too (MATRIX-277).
+public struct LabelBadgeView: View {
     let badge: ChatLabelBadge
+
+    public init(badge: ChatLabelBadge) {
+        self.badge = badge
+    }
 
     /// The value the count rolls on; zero for a dot or no mark.
     private var rollValue: Double {
@@ -109,7 +113,7 @@ struct LabelBadgeView: View {
         return 0
     }
 
-    var body: some View {
+    public var body: some View {
         mark
             .rollingCountAnimation(rollValue)
             .badgePop(count: BadgePopRule.count(of: badge))

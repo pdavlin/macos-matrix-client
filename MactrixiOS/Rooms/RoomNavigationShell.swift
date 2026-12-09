@@ -1,205 +1,7 @@
-import Core
-import MatrixRustSDK
 import Models
 import SwiftUI
 import UI
 import UIKit
-
-/// The signed-in navigation shell over Core's live room list. A room opens
-/// as its live timeline and composer (MATRIX-102).
-///
-/// MATRIX-247: the list reaches every chat. The search field searches every
-/// joined room through a `QuickSwitcherRoomDirectory`, as ⌘K does on the
-/// Mac; the directory lives while the search field is open. The toolbar menu
-/// switches the client's list between the Inbox and Low Priority. The last
-/// row of the list loads the next page of rooms.
-///
-/// MATRIX-248: the list follows the Mac's inbox state and merged chats,
-/// through the rules the Mac sidebar calls (`MatrixClient.visibleChatList`,
-/// `ChatListFilter.narrowingRoomIds(rail:client:)`). Archived and snoozed
-/// chats leave the Inbox and Low Priority and show under their own filters.
-/// A merged chat is one row that opens its newest member room. The phone
-/// has no Archive or Snooze action: it shows what the Mac writes.
-///
-/// MATRIX-242: the list shows the client's sync line, with Retry.
-///
-/// MATRIX-257: a tap on a Matrix link in a message body opens the room, or
-/// the room at the event (`MatrixLinkNavigator`). So does a `matrix:` URI
-/// that another app sends.
-struct SignedInRoomNavigation: View {
-    let matrixClient: MatrixClient
-    /// A `matrix:` URI that the system sent the app, or nil. The shell opens
-    /// it and sets it to nil.
-    @Binding var sentURL: URL?
-    /// The verification and recovery banner over the room list (MATRIX-274).
-    let banner: SessionSecurityBanner?
-    /// Starts sync again, for the sync line's Retry.
-    let retrySync: @MainActor () async -> Void
-
-    @State private var linkNavigator: MatrixLinkNavigator
-
-    init(
-        matrixClient: MatrixClient,
-        sentURL: Binding<URL?>,
-        banner: SessionSecurityBanner?,
-        retrySync: @escaping @MainActor () async -> Void
-    ) {
-        self.matrixClient = matrixClient
-        _sentURL = sentURL
-        self.banner = banner
-        self.retrySync = retrySync
-        _linkNavigator = State(initialValue: MatrixLinkNavigator(client: matrixClient))
-    }
-
-    @Environment(\.scenePhase) private var scenePhase
-
-    /// This scene's list filter, as the Mac keeps one per window. The
-    /// client has one list for every scene, so a scene applies its filter
-    /// when the filter changes and when the scene becomes active.
-    @SceneStorage("chatListFilter") private var storedFilter = ChatListFilter.inbox.rawValue
-
-    @State private var isSearching = false
-    @State private var directory: QuickSwitcherRoomDirectory?
-
-    var body: some View {
-        let imageLoader = RoomListImageLoader(matrixClient: matrixClient)
-        // Read here, so a new directory renders the shell again.
-        let directory = directory
-        let merges = matrixClient.mergedChats?.document ?? MergedChatDocument()
-        let inbox = matrixClient.inbox?.document ?? InboxStateDocument()
-        RoomNavigationShell(
-            rooms: matrixClient.rooms,
-            chats: chats,
-            isLoading: RoomListLoading.isLoading(matrixClient.roomListServiceState),
-            imageLoader: imageLoader,
-            filter: filter,
-            search: RoomListSearch(
-                results: { query in
-                    directory.flatMap { ChatListSearch.results(in: $0.rooms, query: query, merges: merges, inbox: inbox) }
-                },
-                setActive: { isSearching = $0 }
-            ),
-            loadMore: matrixClient.loadMoreRooms,
-            roomOutsideList: roomOutsideList,
-            sync: RoomListSync(line: matrixClient.syncStatusLine, retry: retrySync),
-            openRequest: linkNavigator.roomRequest,
-            banner: banner
-        ) { sidebarRoom in
-            LiveRoomScreen(sidebarRoom: sidebarRoom, imageLoader: imageLoader)
-        }
-        .environment(\.matrixLinkNavigator, linkNavigator)
-        .environment(\.openURL, linkNavigator.openURLAction)
-        .onChange(of: sentURL, initial: true) {
-            guard let sentURL else { return }
-            self.sentURL = nil
-            linkNavigator.openSentURL(sentURL)
-        }
-        .onChange(of: storedFilter, initial: true) {
-            applyFilter()
-        }
-        // MATRIX-248: an archive, a snooze, or a merge on the Mac changes
-        // the rooms that Archived and Snoozed narrow the SDK list to.
-        .onChange(of: narrowingRoomIds) {
-            applyFilter()
-        }
-        .onChange(of: scenePhase) {
-            guard scenePhase == .active else { return }
-            applyFilter()
-            // MATRIX-248: merged chats and inbox states have no change
-            // listener. The Mac reads them again when a window becomes
-            // active; the phone does when the scene becomes active. The
-            // bookmarks too, for the timeline's bookmark mark (MATRIX-254).
-            Task {
-                await matrixClient.mergedChats?.refresh()
-                await matrixClient.inbox?.refresh()
-                await matrixClient.bookmarks?.refresh()
-            }
-        }
-        .task(id: isSearching) {
-            await updateDirectory()
-        }
-        .onDisappear {
-            self.directory?.stop()
-        }
-    }
-
-    private var filter: Binding<ChatListFilter> {
-        Binding(
-            get: { ChatListFilter.iosChoice(restoring: storedFilter) },
-            set: { storedFilter = $0.rawValue }
-        )
-    }
-
-    /// The list's rows: the shared chat list (the Mac sidebar's rule) for
-    /// the scene's filter, with no rail.
-    ///
-    /// iOS has no label rail, so the Inbox keeps the chats of labels that
-    /// are hidden from the Mac's Inbox: the phone has no other list to
-    /// reach them from (MATRIX-248).
-    private var chats: [RoomListChat<SidebarRoom>] {
-        let visible = matrixClient.visibleChatList(
-            entries: matrixClient.chatListEntries(rooms: matrixClient.chatRooms),
-            rail: .inbox,
-            filter: ChatListFilter.iosChoice(restoring: storedFilter),
-            labels: ChatLabelDocument()
-        )
-        return RoomListChats.make(from: visible.ordered, rooms: matrixClient.rooms)
-    }
-
-    /// The rooms the SDK list is narrowed to for the scene's filter: the
-    /// archived or the snoozed rooms, or nil for the Inbox and Low
-    /// Priority. The Mac sidebar's rule, with no rail.
-    private var narrowingRoomIds: [String]? {
-        ChatListFilter.iosChoice(restoring: storedFilter).narrowingRoomIds(rail: nil, client: matrixClient)
-    }
-
-    private func applyFilter() {
-        matrixClient.setChatListFilter(ChatListFilter.iosChoice(restoring: storedFilter), labelRooms: narrowingRoomIds)
-    }
-
-    /// A search result outside the loaded list: the Mac's fallback for a
-    /// room that the room list has not delivered (`MainView`).
-    private func roomOutsideList(_ roomID: String) -> SidebarRoom? {
-        (try? matrixClient.client.getRoom(roomId: roomID)).map(SidebarRoom.init(room:))
-    }
-
-    /// Opens a new directory when the search field opens, and closes it when
-    /// the field closes, as the Mac makes one per ⌘K sheet.
-    private func updateDirectory() async {
-        directory?.stop()
-        directory = nil
-        guard isSearching else { return }
-        let directory = QuickSwitcherRoomDirectory()
-        self.directory = directory
-        directory.seed(sidebarRooms: matrixClient.rooms)
-        guard let roomListService = matrixClient.roomListService else { return }
-        await directory.start(roomListService: roomListService)
-        // The field closed while the list opened: the next task already
-        // ran, so close this directory here.
-        if Task.isCancelled { directory.stop() }
-    }
-}
-
-/// The chat search the shell offers (MATRIX-247). The app searches every
-/// joined room; tests and previews pass fixed results.
-struct RoomListSearch {
-    /// The results for a query, best first, or nil to show the list.
-    let results: @MainActor (String) -> [QuickSwitcherRoom]?
-    /// Called with true when the search field opens, false when it closes.
-    let setActive: @MainActor (Bool) -> Void
-}
-
-/// Whether an empty room list means "still loading" or "no rooms".
-enum RoomListLoading {
-    static func isLoading(_ state: RoomListServiceState?) -> Bool {
-        switch state {
-        case .running, .error, .terminated:
-            false
-        case .initial, .settingUp, .recovering, nil:
-            true
-        }
-    }
-}
 
 /// iPhone: a `NavigationStack`; every other idiom: a `NavigationSplitView`.
 enum RoomNavigationLayout {
@@ -218,6 +20,11 @@ enum RoomNavigationLayout {
 /// the app, a fixture conversation in tests and previews. The detail lives as
 /// long as the room stays open: popped off the iPhone stack, or replaced by a
 /// new iPad selection, its state (the room's timeline) is released.
+///
+/// MATRIX-277: the rail choices (the Inbox, the spaces, the labels). On
+/// iPhone they are in a drawer at the root of the stack: a swipe from the
+/// leading edge or the toolbar button opens it. On iPad they are in a menu
+/// on the sidebar's toolbar.
 struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     /// The rooms an open room resolves in: every room of the client's list,
     /// the member rooms of merged chats too.
@@ -244,6 +51,10 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     /// The verification and recovery banner over the room list
     /// (MATRIX-274). Nil: no banner.
     private let banner: SessionSecurityBanner?
+    /// The rail choices (MATRIX-277). Nil: no drawer and no menu.
+    private let rail: RoomListRail?
+    /// Reports the drawer panel's frame, for tests.
+    private let reportDrawerFrame: ((CGRect) -> Void)?
     private let roomDetail: (Item) -> RoomDetail
 
     @State private var selection: String?
@@ -251,11 +62,16 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     @State private var showsSettings = false
     @State private var query = ""
     @State private var isSearchPresented = false
+    @State private var drawer: ChatListRailDrawer
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// - Parameters:
     ///   - chats: The list's rows. Nil: one row per room of `rooms`.
     ///   - openedRoomID: A room to show at first appearance, as if the user
     ///     selected it. Tests use it; the app starts on the list.
+    ///   - drawer: The drawer's state at first appearance. Tests use it;
+    ///     the app starts with the drawer closed.
     ///   - roomDetail: The detail screen for one selected room.
     init(
         rooms: [Item],
@@ -271,6 +87,9 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         sync: RoomListSync? = nil,
         openRequest: RoomOpenRequest? = nil,
         banner: SessionSecurityBanner? = nil,
+        rail: RoomListRail? = nil,
+        drawer: ChatListRailDrawer = ChatListRailDrawer(),
+        reportDrawerFrame: ((CGRect) -> Void)? = nil,
         @ViewBuilder roomDetail: @escaping (Item) -> RoomDetail
     ) {
         self.rooms = rooms
@@ -285,7 +104,10 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         self.sync = sync
         self.openRequest = openRequest
         self.banner = banner
+        self.rail = rail
+        self.reportDrawerFrame = reportDrawerFrame
         self.roomDetail = roomDetail
+        _drawer = State(initialValue: drawer)
         _path = State(initialValue: usesStack ? openedRoomID.map { [$0] } ?? [] : [])
         _selection = State(initialValue: usesStack ? nil : openedRoomID)
     }
@@ -299,6 +121,25 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                             detail(for: roomID)
                         }
                 }
+                .overlay {
+                    if let rail {
+                        RoomListDrawerOverlay(
+                            rail: rail,
+                            drawer: $drawer,
+                            imageLoader: imageLoader,
+                            reportPanelFrame: reportDrawerFrame
+                        )
+                    }
+                }
+                // Only at the root of the stack: with a room open, the
+                // edge swipe is the system Back gesture.
+                .gesture(
+                    RoomListDrawerEdgePan(
+                        isEnabled: rail != nil && path.isEmpty && !isSearchPresented && !drawer.isOpen,
+                        drawer: $drawer,
+                        reduceMotion: reduceMotion
+                    )
+                )
             } else {
                 NavigationSplitView {
                     roomList(selection: $selection)
@@ -334,6 +175,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     /// so the room shows over the list.
     private func open(_ roomID: String) {
         isSearchPresented = false
+        drawer.close()
         if usesStack {
             path = RoomLinkOpening.path(path, opening: roomID)
         } else {
@@ -369,8 +211,22 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                     banner
                 }
             }
-            .navigationTitle(shownFilter.iosListTitle)
+            .navigationTitle(shownFilter.iosListTitle(railName: rail?.name))
             .toolbar {
+                if let rail {
+                    ToolbarItem(placement: .topBarLeading) {
+                        if usesStack {
+                            Button("Spaces and Labels", systemImage: "sidebar.leading") {
+                                withAnimation(RoomListDrawerMotion.settle(reduceMotion: reduceMotion)) {
+                                    drawer.open()
+                                }
+                            }
+                            .accessibilityIdentifier("railDrawerButton")
+                        } else {
+                            RoomListRailMenu(rail: rail)
+                        }
+                    }
+                }
                 if let filter {
                     ToolbarItem(placement: .topBarLeading) {
                         RoomListFilterMenu(filter: filter)

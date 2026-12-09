@@ -9,6 +9,9 @@ import Testing
 /// labels, and narrows the SDK list with
 /// `ChatListFilter.narrowingRoomIds(rail:placementRoomIds:draftRoomIds:)`
 /// with no rail.
+///
+/// MATRIX-277: iOS now has the rail drawer, and passes the rail selection
+/// and the labels as the Mac does. These tests keep the Inbox case.
 struct ChatListIOSInboxTests {
     private static let base = Date(timeIntervalSince1970: 1_800_000_000)
     private static let merges = MergedChatDocument(merges: [
@@ -102,7 +105,8 @@ struct ChatListIOSInboxTests {
 
     @Test
     func theInboxKeepsTheChatsOfLabelsHiddenFromIt() {
-        // iOS passes no labels: it has no label rail to reach these chats.
+        // With no labels the chat stays; with the labels (iOS since
+        // MATRIX-277, which reaches the chat under its label) it leaves.
         let labels = ChatLabelDocument(labels: [ChatLabel(id: "work", name: "Work", inboxVisibility: .hidden, rooms: ["!b"])])
 
         #expect(iosList(.inbox).map(\.id).contains("!b"))

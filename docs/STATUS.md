@@ -259,6 +259,9 @@ Tooling
 - Reactions work (MATRIX-249). Edit and delete own messages (MATRIX-252).
 - Jumbo emoji, Spotify titles, the own Slack image, and the bookmark mark
   (MATRIX-254). Matrix links open in the iOS navigation (MATRIX-257).
+- The space and label picker: on iPhone a swipe from the left edge or the
+  toolbar button opens a drawer with the Inbox, the spaces, and the labels;
+  on iPad a sidebar menu has the same choices (MATRIX-277).
 - No device test has run. Every device check waits on MATRIX-92.
 
 ## Incomplete work
@@ -273,7 +276,7 @@ Tooling
 | MATRIX-171 | Smoke on the running app: space data survives an offline launch, and the own service image follows a new Slack login |
 | MATRIX-173 | Smoke the thread reply notice in a scratch chat: turn the network off, reply to a thread root from the main composer with the thread panel closed, and see "Reply to thread not sent" above the composer; Open Thread shows the thread and the line goes away; close the panel, turn the network on, click Retry, and see the line go away and the reply in the thread; do it again and click Discard, and see no reply in the thread |
 | MATRIX-261, 262 | Smoke on the running app: thread Follow and Unfollow on the dev account (steps in the MATRIX-261 resolution comment), and quick reactions that follow the room, its spaces, and its labels |
-| MATRIX-240, 242, 244, 245, 246, 247, 248, 249, 252, 254, 257 | Smoke on the running app: the iOS stories in Review (product name, sync line, icon badge, thread screen, Slack reply rule, all chats, Mac inbox state, reactions, edit and delete, display parity, matrix links). The simulator is the only target until MATRIX-92 |
+| MATRIX-240, 242, 244, 245, 246, 247, 248, 249, 252, 254, 257, 277 | Smoke on the running app: the iOS stories in Review (product name, sync line, icon badge, thread screen, Slack reply rule, all chats, Mac inbox state, reactions, edit and delete, display parity, matrix links, space and label picker). The simulator is the only target until MATRIX-92 |
 | MATRIX-258 | Answer the iOS decisions from the MATRIX-238 audit |
 | MATRIX-160 | Decide: report the SwiftUI text-field line-height fault to Apple, and decide about the app |
 | MATRIX-124, 66 | Run `spike/run-gate.sh` on the 120 Hz display (now also covers #99, #103, #112, and the merged timeline #115) |

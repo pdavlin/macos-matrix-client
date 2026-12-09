@@ -135,6 +135,8 @@ The fence of 2026-10-27 is M1 parity plus push. The contract §11 row of
   (MATRIX-244).
 - Display parity (MATRIX-254), edit and delete of own messages (MATRIX-252),
   and matrix links that open in the app (MATRIX-257).
+- The space and label picker: the Mac rail's choices in a drawer on iPhone
+  and a menu on iPad (MATRIX-277, contract §11 row of 2026-12-09).
 
 Still out of scope:
 
