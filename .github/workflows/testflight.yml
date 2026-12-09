@@ -117,6 +117,28 @@ jobs:
             exit "$status"
           fi
           echo "Uploaded build $BUILD_NUMBER to App Store Connect." >> "$GITHUB_STEP_SUMMARY"
+      # MATRIX-281: the group's "Automatic for Xcode Builds" distribution does
+      # not pick up a build that xcodebuild uploads with an API key. This step
+      # waits until App Store Connect has processed the build (VALID), then
+      # adds it to the internal group through the App Store Connect API
+      # (ci/asc-add-build-to-group.swift, which makes its own ES256 token with
+      # CryptoKit). The self-test checks the token format offline first. If
+      # this step fails, the upload has already happened; the step summary
+      # says so and shows the API error.
+      - name: Add the build to the internal TestFlight group
+        timeout-minutes: 45
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_APP_ID: "6845120900"
+          BETA_GROUP_NAME: Core Users
+        run: |
+          MARKETING_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$ARCHIVE_PATH/Info.plist" 2>/dev/null || echo 1.0)"
+          export MARKETING_VERSION
+          tool="$RUNNER_TEMP/asc-add-build-to-group"
+          swiftc -O -o "$tool" ci/asc-add-build-to-group.swift
+          "$tool" --self-test
+          "$tool"
       - name: Remove App Store Connect API key
         if: always()
         run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8

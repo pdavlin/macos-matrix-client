@@ -104,8 +104,20 @@ Stopgap until TestFlight builds arrive: Element X against davlin.io.
   does not stop at "Missing Compliance". The app uses only standard
   cryptography (HTTPS, and Olm/Megolm through matrix-rust-sdk), as Element X
   declares.
-- The internal group "Core Users" gets a build only if automatic
-  distribution is on for that group in App Store Connect.
+- Step 3 (MATRIX-281): the group's "Automatic for Xcode Builds" setting
+  does not pick up a build that xcodebuild uploads with an API key. The job
+  compiles `ci/asc-add-build-to-group.swift` and runs it. The script makes
+  its own ES256 token with CryptoKit (`--self-test` checks the token format
+  offline). It polls `GET /v1/builds` (filters `app`, `version` = build
+  number, `preReleaseVersion.version`) every 30 s, for up to 30 minutes,
+  until the processing state is `VALID`. If `usesNonExemptEncryption` is
+  unset, it sets the value to false (`PATCH /v1/builds/{id}`). It finds the
+  internal group "Core Users" (`GET /v1/betaGroups`) and adds the build
+  (`POST /v1/builds/{id}/relationships/betaGroups`, else the group-side
+  `POST /v1/betaGroups/{id}/relationships/builds`). The step passes only if
+  a read back shows the build in the group. The step summary shows the
+  build id, the states, and the group result or the API error. If this step
+  fails, the job fails, but the upload has already happened.
 - The raw xcodebuild logs (`ios-archive.log`, `ios-export.log`) are a run
   artifact named `testflight-logs`.
 
