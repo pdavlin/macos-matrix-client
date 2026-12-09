@@ -60,6 +60,9 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     private let rail: RoomListRail?
     /// Reports the drawer panel's frame, for tests.
     private let reportDrawerFrame: ((CGRect) -> Void)?
+    /// Reports the drawer's edge swipe recognizer when SwiftUI makes it,
+    /// for tests.
+    private let reportEdgePan: ((UIScreenEdgePanGestureRecognizer) -> Void)?
     /// The merged chats (MATRIX-280). Nil: every chat ID is a room.
     private let mergedChats: RoomListMergedChats?
     private let roomDetail: (Item) -> RoomDetail
@@ -97,6 +100,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         rail: RoomListRail? = nil,
         drawer: ChatListRailDrawer = ChatListRailDrawer(),
         reportDrawerFrame: ((CGRect) -> Void)? = nil,
+        reportEdgePan: ((UIScreenEdgePanGestureRecognizer) -> Void)? = nil,
         mergedChats: RoomListMergedChats? = nil,
         @ViewBuilder roomDetail: @escaping (Item) -> RoomDetail
     ) {
@@ -114,6 +118,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         self.banner = banner
         self.rail = rail
         self.reportDrawerFrame = reportDrawerFrame
+        self.reportEdgePan = reportEdgePan
         self.mergedChats = mergedChats
         self.roomDetail = roomDetail
         _drawer = State(initialValue: drawer)
@@ -146,7 +151,8 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                     RoomListDrawerEdgePan(
                         isEnabled: rail != nil && path.isEmpty && !isSearchPresented && !drawer.isOpen,
                         drawer: $drawer,
-                        reduceMotion: reduceMotion
+                        reduceMotion: reduceMotion,
+                        report: reportEdgePan
                     )
                 )
             } else {

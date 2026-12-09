@@ -8,8 +8,8 @@ import XCTest
 /// on iPad.
 ///
 /// The shell is hosted in a window, as `RoomNavigationTests` does. The
-/// drawer panel reports its frame, and the edge swipe is found by its
-/// recognizer's name. These checks run on every simulator, where the image
+/// drawer panel reports its frame, and the shell reports the edge swipe
+/// recognizer when SwiftUI makes it. These checks run on every simulator, where the image
 /// snapshots (`RoomListDrawerSnapshotTests`) run on one runtime only.
 @MainActor
 final class RoomListDrawerTests: XCTestCase {
@@ -20,6 +20,9 @@ final class RoomListDrawerTests: XCTestCase {
     }
 
     private var window: UIWindow?
+    /// The drawer's edge swipe recognizer, as the shell reports it when
+    /// SwiftUI makes it for the hosted window.
+    private var edgePan: UIScreenEdgePanGestureRecognizer?
 
     // MARK: Drawer frames
 
@@ -47,13 +50,37 @@ final class RoomListDrawerTests: XCTestCase {
         XCTAssertLessThanOrEqual(panel.maxX, 0.5, "a part of the closed drawer shows: \(panel)")
     }
 
+    /// MATRIX-279: with a status bar and a home indicator, the rows stay in
+    /// the safe area. Only the glass goes under the status bar.
+    func testTheDrawerRowsStayInTheSafeArea() throws {
+        let box = FrameBox()
+        let controller = try host(
+            drawer: ChatListRailDrawer(isOpen: true),
+            box: box,
+            safeArea: UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+        )
+
+        XCTAssertTrue(waitUntil { self.firstDrawerRowFrame != nil }, "the drawer rows did not lay out")
+        RunLoop.main.run(until: Date.now.addingTimeInterval(0.3))
+        let insets = controller.view.safeAreaInsets
+        XCTAssertGreaterThanOrEqual(insets.top, 59, "the host has no top safe area")
+        let row = try XCTUnwrap(firstDrawerRowFrame)
+        let list = try XCTUnwrap(drawerList.map { $0.convert($0.bounds, to: nil) })
+        let panel = try XCTUnwrap(box.frame)
+
+        XCTAssertGreaterThanOrEqual(row.minY, insets.top, "the first row is under the status bar: \(row)")
+        XCTAssertGreaterThanOrEqual(list.minY, insets.top, "the drawer list is under the status bar: \(list)")
+        XCTAssertLessThanOrEqual(list.maxY, 844 - insets.bottom, "the drawer list is under the home indicator: \(list)")
+        XCTAssertEqual(panel.minY, RoomListDrawerOverlay.margin, accuracy: 0.5, "the glass does not reach the top")
+    }
+
     // MARK: Edge swipe and the Back gesture
 
     func testTheEdgeSwipeIsOnAtTheRootOfTheStack() throws {
         try host(drawer: ChatListRailDrawer())
 
-        XCTAssertTrue(waitUntil { self.edgePan != nil }, "the edge swipe is not in the window")
-        XCTAssertEqual(edgePan?.isEnabled, true)
+        XCTAssertTrue(waitUntil { self.edgePan != nil }, "SwiftUI did not make the edge swipe")
+        XCTAssertTrue(waitUntil { self.edgePan?.isEnabled == true }, "the edge swipe is off at the root")
         XCTAssertEqual(edgePan?.edges, .left)
     }
 
@@ -61,14 +88,14 @@ final class RoomListDrawerTests: XCTestCase {
     func testTheEdgeSwipeIsOffWithARoomOpen() throws {
         try host(drawer: ChatListRailDrawer(), openedRoomID: "!dm1")
 
-        XCTAssertTrue(waitUntil { self.edgePan != nil }, "the edge swipe is not in the window")
+        XCTAssertTrue(waitUntil { self.edgePan != nil }, "SwiftUI did not make the edge swipe")
         XCTAssertEqual(edgePan?.isEnabled, false)
     }
 
     func testTheEdgeSwipeIsOffWhileTheDrawerIsOpen() throws {
         try host(drawer: ChatListRailDrawer(isOpen: true))
 
-        XCTAssertTrue(waitUntil { self.edgePan != nil }, "the edge swipe is not in the window")
+        XCTAssertTrue(waitUntil { self.edgePan != nil }, "SwiftUI did not make the edge swipe")
         XCTAssertEqual(edgePan?.isEnabled, false)
     }
 
@@ -77,7 +104,7 @@ final class RoomListDrawerTests: XCTestCase {
         let box = FrameBox()
         try host(drawer: ChatListRailDrawer(), hasRail: false, box: box)
 
-        XCTAssertTrue(waitUntil { self.edgePan != nil }, "the edge swipe is not in the window")
+        XCTAssertTrue(waitUntil { self.edgePan != nil }, "SwiftUI did not make the edge swipe")
         XCTAssertEqual(edgePan?.isEnabled, false)
         XCTAssertNil(box.frame, "a shell with no rail drew a drawer")
     }
@@ -97,13 +124,16 @@ final class RoomListDrawerTests: XCTestCase {
 
     // MARK: - Hosting
 
+    @discardableResult
     private func host(
         drawer: ChatListRailDrawer,
         openedRoomID: String? = nil,
         hasRail: Bool = true,
-        box: FrameBox? = nil
-    ) throws {
+        box: FrameBox? = nil,
+        safeArea: UIEdgeInsets = .zero
+    ) throws -> UIViewController {
         let reportFrame: (CGRect) -> Void = { box?.frame = $0 }
+        let reportEdgePan: (UIScreenEdgePanGestureRecognizer) -> Void = { [weak self] in self?.edgePan = $0 }
         let shell = RoomNavigationShell(
             rooms: Item.all,
             isLoading: false,
@@ -113,36 +143,44 @@ final class RoomListDrawerTests: XCTestCase {
             filter: .constant(.inbox),
             rail: hasRail ? RoomListRail.sample(selection: .inbox) : nil,
             drawer: drawer,
-            reportDrawerFrame: reportFrame
+            reportDrawerFrame: reportFrame,
+            reportEdgePan: reportEdgePan
         ) { _ in
             Text("Room")
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        window.rootViewController = UIHostingController(rootView: shell)
+        let controller = UIHostingController(rootView: shell)
+        // The simulator's own insets, if any, add to these.
+        controller.additionalSafeAreaInsets = safeArea
+        window.rootViewController = controller
         window.makeKeyAndVisible()
         self.window = window
         addTeardownBlock { @MainActor in
             window.isHidden = true
         }
+        return controller
     }
 
-    /// The drawer's edge swipe recognizer in the window, by its name.
-    private var edgePan: UIScreenEdgePanGestureRecognizer? {
-        window.flatMap { Self.recognizer(named: RoomListDrawerEdgePan.name, in: $0) }
+    /// The drawer's list in the window: the list narrower than the screen,
+    /// where the room list behind it is as wide as the screen.
+    private var drawerList: UICollectionView? {
+        window.flatMap { Self.collectionViews(in: $0) }?.first { view in
+            let frame = view.convert(view.bounds, to: nil)
+            return frame.width > 0 && frame.width < 389
+        }
     }
 
-    private static func recognizer(named name: String, in view: UIView) -> UIScreenEdgePanGestureRecognizer? {
-        if let found = view.gestureRecognizers?.first(where: { $0.name == name }) as? UIScreenEdgePanGestureRecognizer {
-            return found
-        }
-        for subview in view.subviews {
-            if let found = recognizer(named: name, in: subview) {
-                return found
-            }
-        }
-        return nil
+    /// The first drawer row (the Inbox) in window coordinates.
+    private var firstDrawerRowFrame: CGRect? {
+        guard let list = drawerList, let cell = list.cellForItem(at: IndexPath(item: 0, section: 0)) else { return nil }
+        return cell.convert(cell.bounds, to: nil)
+    }
+
+    private static func collectionViews(in view: UIView) -> [UICollectionView] {
+        let own = (view as? UICollectionView).map { [$0] } ?? []
+        return own + view.subviews.flatMap { collectionViews(in: $0) }
     }
 
     private func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {

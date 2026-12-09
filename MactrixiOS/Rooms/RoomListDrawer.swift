@@ -40,8 +40,9 @@ struct RoomListDrawerOverlay: View {
                     .onTapGesture { settle { drawer.close() } }
                     .accessibilityHidden(true)
                 panel(width: width)
-                    // Closed, the panel and its margin are past the edge.
-                    .offset(x: (progress - 1) * (width + Self.margin))
+                    // Closed, the panel, its margin, and the leading safe
+                    // area (the landscape notch side) are past the edge.
+                    .offset(x: (progress - 1) * (width + Self.margin + proxy.safeAreaInsets.leading))
             }
             .simultaneousGesture(closingDrag(width: width))
         }
@@ -57,13 +58,21 @@ struct RoomListDrawerOverlay: View {
         }
         .frame(width: width - Self.margin)
         .frame(maxHeight: .infinity)
-        .glassEffect(.regular, in: .rect(cornerRadius: Self.cornerRadius))
-        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }, action: { frame in
-            reportPanelFrame?(frame)
-        })
-        .padding(.leading, Self.margin)
+        // MATRIX-279: the rows stay in the safe area, clear of the status
+        // bar and the home indicator. Only the glass goes past it, to the
+        // margin from the screen edges, so the panel is full height.
         .padding(.vertical, Self.margin)
-        .ignoresSafeArea(edges: .vertical)
+        .background {
+            Color.clear
+                .contentShape(.rect(cornerRadius: Self.cornerRadius))
+                .glassEffect(.regular, in: .rect(cornerRadius: Self.cornerRadius))
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }, action: { frame in
+                    reportPanelFrame?(frame)
+                })
+                .padding(.vertical, Self.margin)
+                .ignoresSafeArea(edges: .vertical)
+        }
+        .padding(.leading, Self.margin)
     }
 
     /// A move to the leading side closes the drawer with the finger.
@@ -114,12 +123,16 @@ enum RoomListDrawerMotion {
 /// edge moves the drawer and not the list; a touch away from the edge fails
 /// it at once.
 struct RoomListDrawerEdgePan: UIGestureRecognizerRepresentable {
-    /// The recognizer's name, for tests.
+    /// The recognizer's name, for the view debugger.
     static let name = "roomListDrawerEdgePan"
 
     let isEnabled: Bool
     @Binding var drawer: ChatListRailDrawer
     let reduceMotion: Bool
+    /// Gets the recognizer when SwiftUI makes it, for tests. A search of
+    /// `UIView.gestureRecognizers` in the window does not find it on the
+    /// iOS 26 simulator (MATRIX-279), so a test gets it here.
+    var report: ((UIScreenEdgePanGestureRecognizer) -> Void)?
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var isEnabled = false
@@ -141,6 +154,7 @@ struct RoomListDrawerEdgePan: UIGestureRecognizerRepresentable {
         recognizer.edges = .left
         recognizer.name = Self.name
         recognizer.delegate = context.coordinator
+        report?(recognizer)
         return recognizer
     }
 
