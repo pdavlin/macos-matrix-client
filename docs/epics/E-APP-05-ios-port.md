@@ -69,7 +69,7 @@ Stopgap until TestFlight builds arrive: Element X against davlin.io.
 | P3 | Timeline regression gate on iOS | MATRIX-87 | 85 |
 | P4 | App Group store, shared keychain group | MATRIX-88 | 83 |
 | P4 | Notification Service Extension, pusher | MATRIX-89 | 88, 90 |
-| P4 | Sygnal on davlin-matrix (Patrick: APNs key) | MATRIX-90 | 92 |
+| P4 | Sygnal on davlin-matrix (Patrick: APNs key). Done 2026-12-10, see 6b | MATRIX-90 | 92 |
 | P5 | TestFlight lane (Patrick: ASC key) | MATRIX-91 | 82, 92 |
 
 ## 6. Sequencing
@@ -128,6 +128,52 @@ Stopgap until TestFlight builds arrive: Element X against davlin.io.
   just returned.
 - The raw xcodebuild logs (`ios-archive.log`, `ios-export.log`) are a run
   artifact named `testflight-logs`.
+
+## 6b. Push gateway operations (MATRIX-90)
+
+Sygnal runs on davlin-matrix. The facts below were checked on 2026-12-10.
+
+- **Software:** Sygnal 0.17.0, installed with pip from the git tag
+  `element-hq/sygnal@v0.17.0` (not on PyPI) into `/opt/venvs/sygnal`. The
+  system user is `sygnal`. The unit is `/etc/systemd/system/sygnal.service`.
+  The config is `/etc/sygnal/sygnal.yaml` (`SYGNAL_CONF`). It listens on
+  `127.0.0.1:5000`.
+- **Key:** the APNs key file is `/etc/sygnal/apns.p8` (`sygnal:sygnal`, mode
+  600). The key ID is `3444Z7J53L` (Sandbox and Production, team scoped). The
+  first key `3VV642235F` was Sandbox only and is retired. Never put key
+  material in the repo.
+- **Apps:** `io.davlin.matrixclient.ios` (platform production, TestFlight and
+  App Store) and `io.davlin.matrixclient.ios.dev` (platform sandbox, Debug
+  builds, MATRIX-276). Both have type `apns`, team `2BGS8RA3P5`, and topic
+  `io.davlin.matrixclient.ios`.
+- **Token format:** `convert_device_token_to_hex` is false. The app registers
+  the token as hex (`DeviceTokenEncoding.hexString`). The Sygnal default
+  base64-decodes it, and APNs answers BadDeviceToken.
+- **Badges:** `send_badge_counts` is false. The app sets the badge itself
+  (MATRIX-244). A badge-only push then has no payload, and Sygnal drops it.
+- **Routing:** exe.dev's HTTPS proxy has one public port. It targets nginx on
+  `:8080` (`ssh exe.dev share port davlin-matrix 8080`). The nginx site
+  `/etc/nginx/sites-available/matrix-front` sends `/_matrix/push/` to Sygnal
+  and everything else to Synapse on `127.0.0.1:8008`. It sets
+  `client_max_body_size 50M`, 180 s timeouts, and passes `X-Forwarded-For`,
+  `X-Forwarded-Proto`, and `Host`. The default nginx site is removed from
+  `sites-enabled`, because it opened `:80`, which exe.dev prefers when it
+  picks a port.
+- **Hairpin:** `/etc/hosts` ("managed by exe.dev") mapped
+  `davlin-matrix.exe.xyz` to the private VM address, so Synapse could not
+  reach its own public push URL. The FQDN is removed from that line. Reboot
+  durability and backups are MATRIX-282.
+- **Smoke 2026-12-10:** with TestFlight Round closed and the phone locked,
+  Slack DMs showed Round banners. APNs accepted every push.
+
+Health checks:
+
+- `systemctl status sygnal` and `journalctl -u sygnal` on the VM.
+- From the VM, `curl -X POST https://davlin-matrix.exe.xyz/_matrix/push/v1/notify -d '{"notification":{"devices":[]}}'`
+  answers 400 "No devices". This proves the public port, nginx, and Sygnal.
+
+Rollback: run `ssh exe.dev share port davlin-matrix 8008`. The proxy then
+reaches Synapse directly, and push stops.
 
 ## 7. Exit criteria (binary)
 

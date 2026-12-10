@@ -253,6 +253,10 @@ Tooling
 - App Group store, shared keychain group, Notification Service Extension,
   pusher registration, cross-process lock. Debug builds register the
   sandbox pusher app id `io.davlin.matrixclient.ios.dev` (MATRIX-276).
+- Push works end to end: Sygnal 0.17.0 on davlin-matrix behind an nginx
+  front (MATRIX-90, 2026-12-10). With the app closed, DMs show banners.
+  Operations: `docs/epics/E-APP-05-ios-port.md` section 6b. Reboot
+  durability and backups: MATRIX-282.
 - The app builds as Round.app (MATRIX-240). iOS stops sync in the
   background and shows the sync line (MATRIX-242).
 - The app icon badge counts unread chats. The inbox activity rule runs on
