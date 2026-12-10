@@ -102,15 +102,17 @@ struct DeviceTokenEncodingTests {
 
 struct NotificationDisplayTests {
     private func summary(
+        roomDisplayName: String = "Ops",
         isDirect: Bool = false,
+        senderDisplayName: String = "Alice",
         body: NotificationSummary.Body = .text("hello"),
         isNoisy: Bool? = true
     ) -> NotificationSummary {
         NotificationSummary(
             roomID: "!room:davlin.io",
-            roomDisplayName: "Ops",
+            roomDisplayName: roomDisplayName,
             isDirect: isDirect,
-            senderDisplayName: "Alice",
+            senderDisplayName: senderDisplayName,
             body: body,
             isNoisy: isNoisy
         )
@@ -134,6 +136,25 @@ struct NotificationDisplayTests {
         #expect(display.title == "Alice")
         #expect(display.subtitle.isEmpty)
         #expect(display.body == "hello")
+    }
+
+    /// MATRIX-283: a room named after the sender (a bridged DM that is not
+    /// marked direct) shows the sender once, not as title and subtitle.
+    @Test(arguments: ["carter", "Carter", " carter ", ""])
+    func roomNamedAfterTheSenderShowsTheSenderOnce(roomName: String) {
+        let display = NotificationDisplay(summary: summary(roomDisplayName: roomName, senderDisplayName: "carter"))
+
+        #expect(display.title == "carter")
+        #expect(display.subtitle.isEmpty)
+    }
+
+    /// MATRIX-283: the SDK's sender name stays as it is, also when it carries
+    /// a disambiguation that the room name does not have.
+    @Test func groupRoomKeepsTheSendersFullName() {
+        let display = NotificationDisplay(summary: summary(roomDisplayName: "carter", senderDisplayName: "carter (Slack)"))
+
+        #expect(display.title == "carter")
+        #expect(display.subtitle == "carter (Slack)")
     }
 
     @Test func threadIdentifierIsTheRoom() {

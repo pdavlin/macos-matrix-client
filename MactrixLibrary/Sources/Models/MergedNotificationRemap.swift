@@ -9,7 +9,8 @@ import Foundation
 ///
 /// Format. The notification today has a title `"<sender> (<room name>)"` and
 /// the message text in the subtitle; DMs use the same format, with the other
-/// person's name as the room name. A member of a merged chat keeps that format
+/// person's name as the room name. When the chat name is the sender's name,
+/// the title is the sender alone (MATRIX-283). A member of a merged chat keeps that format
 /// and puts the merged chat's name in place of the room name. The subtitle
 /// does not change. The source room's network or account is not shown: the
 /// format has no field for it, and the parentheses already hold the chat name.
@@ -58,12 +59,23 @@ public struct MergedNotificationRemap: Equatable, Sendable {
     /// The title of a message notification, `"<sender> (<chat name>)"`. The
     /// same format `MatrixNotifications` used before MATRIX-144.
     ///
+    /// MATRIX-283: the chat name shows only when it adds information. The
+    /// SDK names a DM after the other person, so a DM from carter was
+    /// `"carter (carter)"`. When the chat name is blank or is the sender's
+    /// name (case and outer white space ignored), the title is the sender
+    /// alone. The sender name is the SDK's, unchanged.
+    ///
     /// - Parameters:
     ///   - senderDisplayName: the sender's display name, or the sender's user
     ///     ID when it has none.
     ///   - chatName: the room's display name, or the merged chat's name.
     public static func title(senderDisplayName: String, chatName: String) -> String {
-        "\(senderDisplayName) (\(chatName))"
+        let chat = chatName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sender = senderDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !chat.isEmpty, chat.compare(sender, options: .caseInsensitive) != .orderedSame else {
+            return senderDisplayName
+        }
+        return "\(senderDisplayName) (\(chatName))"
     }
 
     /// Decides how a message notification from `roomId` shows.
@@ -72,7 +84,8 @@ public struct MergedNotificationRemap: Equatable, Sendable {
     /// before MATRIX-144: the room's own name, no thread identifier.
     ///
     /// Example: Seth writes in `!slack1`, which is a member of the merged chat
-    /// "Seth" with ID `m1`. The title is `"Seth (Seth)"`, the thread identifier
+    /// "Seth" with ID `m1`. The title is `"Seth"` (MATRIX-283: the same name
+    /// does not show twice), the thread identifier
     /// is `m1`, and a message from `!slack2` (the other member) stacks with it.
     ///
     /// - Parameters:

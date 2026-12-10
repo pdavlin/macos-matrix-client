@@ -114,9 +114,15 @@ public struct NotificationDisplay: Equatable, Sendable {
     }
 
     /// A direct chat shows the sender as the title. A group room shows the room
-    /// name as the title and the sender as the subtitle.
+    /// name as the title and the sender as the subtitle. MATRIX-283: a room
+    /// whose name is blank or is the sender's name (case ignored), such as a
+    /// bridged DM that the account data does not mark as direct, also shows
+    /// the sender alone, because the subtitle would repeat the title.
     public init(summary: NotificationSummary) {
-        if summary.isDirect {
+        let room = summary.roomDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sender = summary.senderDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let roomIsSender = room.isEmpty || room.compare(sender, options: .caseInsensitive) == .orderedSame
+        if summary.isDirect || roomIsSender {
             title = summary.senderDisplayName
             subtitle = ""
         } else {

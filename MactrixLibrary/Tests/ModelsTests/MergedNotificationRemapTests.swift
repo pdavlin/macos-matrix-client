@@ -23,7 +23,9 @@ struct MergedNotificationRemapTests {
         #expect(remap.mergedChatId == nil)
     }
 
-    /// The default lookup is an empty document: no notification changes.
+    /// The default lookup is an empty document: no notification changes. A DM
+    /// takes the other person's name as its room name, so the title is the
+    /// sender alone (MATRIX-283).
     @Test func emptyDocumentChangesNothing() {
         let remap = MergedNotificationRemap.remap(
             roomId: "!slack1",
@@ -32,7 +34,7 @@ struct MergedNotificationRemapTests {
             document: MergedChatDocument()
         )
         #expect(remap == MergedNotificationRemap(
-            title: "Seth Smith (Seth Smith)",
+            title: "Seth Smith",
             chatName: "Seth Smith",
             threadIdentifier: nil,
             avatarRoomCandidates: ["!slack1"],
@@ -42,6 +44,26 @@ struct MergedNotificationRemapTests {
 
     @Test func titleFormat() {
         #expect(MergedNotificationRemap.title(senderDisplayName: "@seth:davlin.io", chatName: "DM") == "@seth:davlin.io (DM)")
+    }
+
+    /// MATRIX-283: a Slack DM from carter showed `"carter (carter)"`. The
+    /// same name twice shows once.
+    @Test(arguments: ["carter", "Carter", " carter\n", "", "   "])
+    func chatNamedAfterTheSenderShowsTheSenderOnce(chatName: String) {
+        #expect(MergedNotificationRemap.title(senderDisplayName: "carter", chatName: chatName) == "carter")
+    }
+
+    /// MATRIX-283: a group chat keeps `"<sender> (<chat name>)"`.
+    @Test func groupChatKeepsTheChatName() {
+        #expect(MergedNotificationRemap.title(senderDisplayName: "carter", chatName: "eng-oncall") == "carter (eng-oncall)")
+    }
+
+    /// MATRIX-283: the sender name from the SDK stays as it is. When it is
+    /// not the chat name (a full name, or the user ID of a sender with no
+    /// display name), the chat name still shows.
+    @Test func senderNameThatDiffersKeepsTheChatName() {
+        #expect(MergedNotificationRemap.title(senderDisplayName: "Carter Smith", chatName: "carter") == "Carter Smith (carter)")
+        #expect(MergedNotificationRemap.title(senderDisplayName: "@carter:davlin.io", chatName: "carter") == "@carter:davlin.io (carter)")
     }
 
     // MARK: Member rooms
@@ -83,7 +105,8 @@ struct MergedNotificationRemapTests {
 
     @Test func mergedNameIsTrimmed() {
         let merge = MergedChat(id: "m1", name: " Seth ", rooms: ["!a", "!b"])
-        #expect(remap(roomId: "!a", sender: "Seth", merge: merge).title == "Seth (Seth)")
+        #expect(remap(roomId: "!a", sender: "Seth", merge: merge).chatName == "Seth")
+        #expect(remap(roomId: "!a", sender: "Ana", merge: merge).title == "Ana (Seth)")
     }
 
     /// Only the merged chat that holds the room applies.
@@ -95,7 +118,7 @@ struct MergedNotificationRemapTests {
             senderDisplayName: "Ana",
             document: MergedChatDocument(merges: [seth, other])
         )
-        #expect(remap.title == "Ana (Ana)")
+        #expect(remap.chatName == "Ana")
         #expect(remap.threadIdentifier == "m-ana")
     }
 
