@@ -67,6 +67,20 @@ final class LiveComposerTarget: ComposerTarget {
         timeline.requestScrollToBottom()
     }
 
+    /// MATRIX-285: the same route as a text message, through the shared
+    /// `LiveTimeline.sendMedia(_:draftText:replyingTo:openThreadRoot:)`.
+    func sendMedia(_ attachments: [ComposerAttachment], draftText: String) async throws {
+        guard try await timeline.sendMedia(
+            attachments,
+            draftText: draftText,
+            replyingTo: timeline.sendReplyTo,
+            openThreadRoot: Self.openThreadRoot
+        ) else {
+            throw TimelineNotReadyError()
+        }
+        timeline.requestScrollToBottom()
+    }
+
     func noteTyping() async {
         do {
             try await timeline.room.room.typingNotice(isTyping: true)

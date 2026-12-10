@@ -54,6 +54,9 @@ final class TimelineCollectionController: NSObject {
 
     /// Content-only updates owed to the collection view (MATRIX-57).
     var pendingRowUpdates = TimelineRowUpdateQueue<TimelineRow>()
+    /// MATRIX-285: drops upload progress ticks that would not change what a
+    /// row draws, as the Mac table does (MATRIX-107).
+    var uploadProgressThrottle = MediaUploadThrottle()
     /// True once a reset, or a fallback resync, ran in the current batch.
     /// The batch loop stops there: the rebuild already holds every later
     /// change (MATRIX-130, MATRIX-132).

@@ -79,6 +79,7 @@ extension TimelineCollectionController {
         // Every row is rebuilt from the source of truth, which already holds
         // the content the queue was holding.
         pendingRowUpdates.removeAll()
+        uploadProgressThrottle.removeAll()
         leadingDecorationCount = 0
         trailingDecorationCount = 0
         refreshDecorationRows(applying: false)
@@ -138,6 +139,8 @@ extension TimelineCollectionController {
             rowRevisions[id] = nil
             senderHeaders.remove(id)
             widthPlaceholders[id] = nil
+            // A cancelled upload leaves while its indicator still shows.
+            uploadProgressThrottle.forget(rowId: id)
         }
         // A re-inserted identity must not inherit a payload queued against
         // the copy that left.
@@ -153,6 +156,14 @@ extension TimelineCollectionController {
               row.uniqueId == rows[index + leadingDecorationCount].uniqueId
         else {
             applyReset()
+            return
+        }
+        // MATRIX-285: an upload reports progress on the local echo, so each
+        // tick arrives here as a content update. A tick that would not change
+        // what the row draws is dropped before it costs a cell reload, as on
+        // the Mac (MATRIX-107). The next admitted tick carries the newest
+        // item whole.
+        guard uploadProgressThrottle.admit(rowId: row.uniqueId, state: row.mediaUploadState, at: CACurrentMediaTime()) else {
             return
         }
         pendingRowUpdates.enqueue(uniqueId: row.uniqueId, payload: row)

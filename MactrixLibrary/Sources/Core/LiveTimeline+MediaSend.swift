@@ -84,6 +84,38 @@ public extension LiveTimeline {
         }
     }
 
+    /// Sends the composer's attachments on the route of a text message
+    /// (MATRIX-169), for the Mac and the iOS composer (MATRIX-285).
+    ///
+    /// The composer text becomes the caption (`MediaCaption`), and a reply
+    /// goes to the SDK timeline of its route (`sdkTimeline(for:)`), as
+    /// `send(_:replyingTo:openThreadRoot:)` does for text.
+    ///
+    /// - Parameters:
+    ///   - attachments: the measured attachments, in composer order.
+    ///   - draftText: the composer text.
+    ///   - target: the reply target, or nil for media that is no reply.
+    ///   - openThreadRoot: the root of the thread that the window's thread
+    ///     panel shows in this room, or nil.
+    /// - Returns: false if there is no attachment or this timeline is not
+    ///   loaded yet, so nothing was sent. True if the send started.
+    /// - Throws: the SDK error if the send could not start.
+    @discardableResult
+    func sendMedia(
+        _ attachments: [ComposerAttachment],
+        draftText: String,
+        replyingTo target: MatrixRustSDK.EventTimelineItem?,
+        openThreadRoot: String?
+    ) async throws -> Bool {
+        let route = target.map { replyRoute(to: $0, openThreadRoot: openThreadRoot) }
+        guard
+            let request = MediaSendRequest.make(attachments: attachments, draftText: draftText, inReplyTo: route?.inReplyTo),
+            let sendTimeline = try await sdkTimeline(for: route)
+        else { return false }
+        try sendMedia(request, on: sendTimeline)
+        return true
+    }
+
     /// Cancels the media send that made a local echo: the hook for the
     /// MATRIX-107 cancel button.
     ///

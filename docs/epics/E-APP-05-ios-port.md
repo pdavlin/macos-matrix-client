@@ -207,12 +207,17 @@ The fence of 2026-10-27 is M1 parity plus push. The contract §11 row of
   and matrix links that open in the app (MATRIX-257).
 - The space and label picker: the Mac rail's choices in a drawer on iPhone
   and a menu on iPad (MATRIX-277, contract §11 row of 2026-12-09).
+- Media send (MATRIX-285, contract §11 row of 2026-12-10): paste, an attach
+  menu (Photo Library and Files), and drag and drop on iPad, with the Mac's
+  chips, caption, gallery, and upload badge. Photos in HEIC go as JPEG.
+  Camera capture stays out.
 
 Still out of scope:
 
 - The rest of M2/M3: forwarding, markdown, mentions, the M3 message search,
   the media browser.
-- Deferred: photos and files (MATRIX-251), composer drafts (MATRIX-253).
+- Deferred: composer drafts (MATRIX-253). Photos and files (MATRIX-251)
+  came in with MATRIX-285.
 - Snooze ends and reminders: only the Mac posts them for now (MATRIX-256).
 - Share extension, widgets, Android.
 

@@ -113,6 +113,27 @@ public enum MediaProbe {
         return encode(image, as: .png, properties: properties.map(orientationOnly) ?? [:])
     }
 
+    /// Converts an image file (for example a HEIC photo) to JPEG
+    /// (MATRIX-285).
+    ///
+    /// The JPEG keeps the orientation tag, like `pngData(fromImageData:)`, and
+    /// no other metadata.
+    ///
+    /// - Parameters:
+    ///   - url: the image file.
+    ///   - quality: the JPEG quality, from 0 to 1.
+    /// - Returns: the first frame as JPEG, or nil if ImageIO cannot convert it.
+    public static func jpegData(fromImageAt url: URL, quality: Double) -> Data? {
+        guard
+            let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        var output = properties.map(orientationOnly) ?? [:]
+        output[kCGImageDestinationLossyCompressionQuality] = quality
+        return encode(image, as: .jpeg, properties: output)
+    }
+
     // MARK: - Video and audio
 
     /// Reads the duration, the display size, and a poster frame of a video.

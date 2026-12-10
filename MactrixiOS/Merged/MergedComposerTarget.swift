@@ -42,17 +42,51 @@ final class MergedComposerTarget: ComposerTarget {
     /// with its message only when that member holds it, which the session's
     /// reply mode makes so.
     func send(body: String) async throws {
-        guard let target = session.composerTimeline else {
-            Logger.composerIOS.error("merged send: no member room to send to")
-            throw LiveComposerTarget.TimelineNotReadyError()
-        }
-        let replyTo = session.replyTimeline === target ? target.sendReplyTo : nil
+        let (target, replyTo) = try destination()
         let msg = messageEventContentFromMarkdown(md: body)
         guard try await target.send(msg, replyingTo: replyTo, openThreadRoot: LiveComposerTarget.openThreadRoot) else {
             throw LiveComposerTarget.TimelineNotReadyError()
         }
         // The member timeline has no container: the merged one scrolls.
         session.requestScrollToBottom()
+    }
+
+    /// MATRIX-285: media goes to the same member as text, the one the "To:"
+    /// chip shows, through the shared `LiveTimeline.sendMedia`.
+    func sendMedia(_ attachments: [ComposerAttachment], draftText: String) async throws {
+        let (target, replyTo) = try destination()
+        guard try await target.sendMedia(
+            attachments,
+            draftText: draftText,
+            replyingTo: replyTo,
+            openThreadRoot: LiveComposerTarget.openThreadRoot
+        ) else {
+            throw LiveComposerTarget.TimelineNotReadyError()
+        }
+        session.requestScrollToBottom()
+    }
+
+    /// The member timeline that the session picks now, and the reply that
+    /// goes with the message.
+    private func destination() throws -> (LiveTimeline, MatrixRustSDK.EventTimelineItem?) {
+        guard let target = session.composerTimeline else {
+            Logger.composerIOS.error("merged send: no member room to send to")
+            throw LiveComposerTarget.TimelineNotReadyError()
+        }
+        let replyMember = session.replyTimeline
+        return (target, Self.reply(replyMember?.sendReplyTo, heldBy: replyMember, sendingThrough: target))
+    }
+
+    /// The reply that goes with a message, text or media: the member's reply
+    /// only when the message goes through that member, because a Matrix
+    /// reply must be in the room of its event. The session's reply mode
+    /// makes the target that member, so this is a guard.
+    nonisolated static func reply<Member: AnyObject, Item>(
+        _ item: Item?,
+        heldBy replyMember: Member?,
+        sendingThrough target: Member
+    ) -> Item? {
+        replyMember === target ? item : nil
     }
 
     func noteTyping() async {
@@ -63,8 +97,15 @@ final class MergedComposerTarget: ComposerTarget {
     /// while the field has text, and the typing notice goes to the target
     /// only (`MergedChatRouting.composerTypingNotices`).
     func textDidChange(isEmpty: Bool) async {
-        session.composerContentDidChange(hasContent: !isEmpty)
-        session.composerTextDidChange(isTyping: !isEmpty)
+        await contentDidChange(isTextEmpty: isEmpty, hasAttachments: false)
+    }
+
+    /// MATRIX-285: attachments keep the target still too, as on the Mac
+    /// (`composerContentDidChange(hasContent:)` counts text or attachments).
+    /// Only text is typing.
+    func contentDidChange(isTextEmpty: Bool, hasAttachments: Bool) async {
+        session.composerContentDidChange(hasContent: !isTextEmpty || hasAttachments)
+        session.composerTextDidChange(isTyping: !isTextEmpty)
     }
 
     // MARK: - Edit (MATRIX-252)

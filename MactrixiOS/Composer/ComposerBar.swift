@@ -1,5 +1,7 @@
 import Core
 import Models
+import OSLog
+import PhotosUI
 import SwiftUI
 import UI
 
@@ -12,6 +14,11 @@ import UI
 ///
 /// MATRIX-280: a merged chat's composer shows the member room it sends to
 /// over the bars (`MergedComposerTargetRow`).
+///
+/// MATRIX-285: media send. The attach button's menu opens the photo picker
+/// or the file picker, a paste into the field and a drop on the bar (iPad)
+/// attach images and files, and the chips over the field show what goes.
+/// The text becomes the caption.
 struct ComposerBar: View {
     let target: ComposerTarget
     let placeholder: String
@@ -26,6 +33,10 @@ struct ComposerBar: View {
     /// Raised when an edit starts, so the keyboard comes up on the original
     /// text (MATRIX-252), as the Mac composer takes the focus.
     @State private var editFocusRequests = 0
+    /// MATRIX-285: the attach menu's pickers.
+    @State private var isPhotoPickerShown = false
+    @State private var isFileImporterShown = false
+    @State private var photoSelection: [PhotosPickerItem] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -44,18 +55,34 @@ struct ComposerBar: View {
                 }
                 Divider()
             }
+            if model.canAttach, !model.attachments.isEmpty {
+                // MATRIX-285: the Mac chips, with a remove button each.
+                UI.ComposerAttachmentStrip(attachments: model.attachments.attachments) {
+                    model.attachments.remove($0)
+                }
+                .accessibilityIdentifier("composerAttachments")
+            }
             HStack(alignment: .bottom, spacing: 8) {
-                ComposerTextView(text: $model.text, placeholder: placeholder, focusRequest: focusRequest + editFocusRequests)
-                    .overlay(alignment: .topLeading) {
-                        if model.text.isEmpty {
-                            Text(placeholder)
-                                .foregroundStyle(.tertiary)
-                                .padding(.vertical, 8)
-                                .allowsHitTesting(false)
-                        }
+                if model.canAttach {
+                    attachButton
+                }
+                ComposerTextView(
+                    text: $model.text,
+                    placeholder: placeholder,
+                    focusRequest: focusRequest + editFocusRequests,
+                    // Edit mode pastes text only, as on the Mac.
+                    onPasteItems: model.canAttach ? { providers, plan in importItems(providers, plan: plan) } : nil
+                )
+                .overlay(alignment: .topLeading) {
+                    if model.text.isEmpty {
+                        Text(placeholder)
+                            .foregroundStyle(.tertiary)
+                            .padding(.vertical, 8)
+                            .allowsHitTesting(false)
                     }
-                    .padding(.horizontal, 12)
-                    .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 18))
+                }
+                .padding(.horizontal, 12)
+                .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 18))
                 Button {
                     Task { await model.send(to: target) }
                 } label: {
@@ -72,11 +99,43 @@ struct ComposerBar: View {
             .padding(.vertical, 8)
         }
         .background(.bar)
-        .task(id: model.text) {
+        .task(id: ComposerContentKey(text: model.text, attachmentCount: model.attachments.attachments.count)) {
             // As the Mac composer: a notice on every non-empty change. The
             // SDK times it out, and sending clears it. A merged chat's
-            // target also keeps its member while the field has text.
-            await target.textDidChange(isEmpty: model.text.isEmpty)
+            // target also keeps its member while the field has text or
+            // attachments.
+            await target.contentDidChange(isTextEmpty: model.text.isEmpty, hasAttachments: !model.attachments.isEmpty)
+        }
+        // MATRIX-285: the attach menu's two pickers.
+        .photosPicker(
+            isPresented: $isPhotoPickerShown,
+            selection: $photoSelection,
+            selectionBehavior: .ordered,
+            matching: .any(of: [.images, .videos]),
+            preferredItemEncoding: .current
+        )
+        .onChange(of: photoSelection) {
+            let items = photoSelection
+            guard !items.isEmpty else { return }
+            photoSelection = []
+            Task { await model.importAttachments { await ComposerAttachmentImport.stage(items) } }
+        }
+        .fileImporter(isPresented: $isFileImporterShown, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            switch result {
+            case let .success(urls):
+                Task { await model.importAttachments { ComposerAttachmentImport.stage(pickedFiles: urls) } }
+            case let .failure(error):
+                Logger.composerIOS.error("file picker failed: \(error)")
+            }
+        }
+        // MATRIX-285: iPad drag and drop of images and files. A text drag
+        // onto the field drops as text there.
+        .onDrop(of: [.item], isTargeted: nil) { providers in
+            guard model.canAttach else { return false }
+            let plan = ComposerItemPlan(typeIdentifiers: providers.map(\.registeredTypeIdentifiers))
+            guard plan.decision != .text else { return false }
+            importItems(providers, plan: plan)
+            return true
         }
         // MATRIX-252: Edit in a message's long-press menu.
         .onChange(of: target.pendingEditId, initial: true) {
@@ -108,9 +167,41 @@ struct ComposerBar: View {
 }
 
 extension ComposerBar {
+    /// The attach button (MATRIX-285): a menu with the photo library and
+    /// the files. Camera capture is out of scope.
+    private var attachButton: some View {
+        Menu {
+            Button("Photo Library", systemImage: "photo.on.rectangle") {
+                isPhotoPickerShown = true
+            }
+            Button("Files", systemImage: "folder") {
+                isFileImporterShown = true
+            }
+        } label: {
+            Image(systemName: "plus.circle.fill")
+                .font(.system(size: 32))
+                .symbolRenderingMode(.hierarchical)
+        }
+        .accessibilityLabel("Attach")
+        .accessibilityIdentifier("composerAttach")
+        .padding(.bottom, 2)
+    }
+
+    /// Attaches the items of a paste or a drop that the paste rule takes.
+    private func importItems(_ providers: [NSItemProvider], plan: ComposerItemPlan) {
+        Task { await model.importAttachments { await ComposerAttachmentImport.stage(providers, plan: plan) } }
+    }
+
     private func choose(_ choice: MusicLinkSendChoice, for offer: OutboundMusicLinks) {
         Task { await model.chooseMusicLinkSend(choice, for: offer, to: target) }
     }
+}
+
+/// What the content hook of the composer watches: the text and the number
+/// of attachments (MATRIX-285).
+private struct ComposerContentKey: Hashable {
+    let text: String
+    let attachmentCount: Int
 }
 
 /// The reply target above the composer field, with a cancel button.

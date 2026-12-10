@@ -118,18 +118,18 @@ struct ChatInputView: View {
         isSendingMedia = true
         defer { isSendingMedia = false }
 
-        // MATRIX-169: the same route as a text reply.
-        let route = replyTo.map { timeline.replyRoute(to: $0, openThreadRoot: openThreadRoot) }
         let measured = await attachments.measuredAttachments()
-        guard let request = MediaSendRequest.make(
-            attachments: measured,
-            draftText: chatInput,
-            inReplyTo: route?.inReplyTo
-        ) else { return }
-
         do {
-            let sendTimeline = try await timeline.sdkTimeline(for: route)
-            try timeline.sendMedia(request, on: sendTimeline)
+            // MATRIX-169: the same route as a text reply.
+            guard try await timeline.sendMedia(
+                measured,
+                draftText: chatInput,
+                replyingTo: replyTo,
+                openThreadRoot: openThreadRoot
+            ) else {
+                Logger.viewCycle.error("media send did not start: the timeline is not loaded")
+                return
+            }
         } catch {
             // The send never started, so keep the attachments and the text.
             Logger.viewCycle.error("failed to start media send: \(error)")

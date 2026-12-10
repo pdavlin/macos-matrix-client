@@ -425,7 +425,7 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
                     if let replyTo = msgLike.inReplyTo {
                         replyPreview(replyTo)
                     }
-                    TimelineMessageBody(kind: msgLike.kind, bodyGeometry: bodyGeometry, context: context)
+                    TimelineMessageBody(kind: msgLike.kind, bodyGeometry: bodyGeometry, context: context, event: event)
                     if case let .sendingFailed(message, isRecoverable) = event.sendState {
                         UI.MessageSendFailureView(
                             message: message,

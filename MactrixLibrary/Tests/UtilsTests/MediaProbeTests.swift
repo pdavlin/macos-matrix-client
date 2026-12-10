@@ -64,7 +64,7 @@ struct MediaProbeImageTests {
     }
 
     @Test func probeReadsAFile() throws {
-        let url = FileManager.default.temporaryDirectory.appending(path: "probe-\(UUID().uuidString).png")
+        let url = FileManager.default.temporaryDirectory.appending(path: "probe-\(UUID().uuidString).tiff")
         try encodedImage(width: 30, height: 20, type: .png).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         #expect(MediaProbe.probeImage(at: url) == ImageProbe(width: 30, height: 20, frameCount: 1))
@@ -96,6 +96,25 @@ struct MediaProbeImageTests {
         let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
         #expect(CGImageSourceGetType(source) as String? == UTType.png.identifier)
         #expect(MediaProbe.probeImage(data: png) == ImageProbe(width: 50, height: 40, frameCount: 1))
+    }
+
+    /// MATRIX-285: a photo converts to JPEG with its size and orientation.
+    /// The fixture is a TIFF, because a HEIC encoder is not on every runner.
+    @Test func imageFileConvertsToJpeg() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "probe-\(UUID().uuidString).tiff")
+        try encodedImage(width: 60, height: 30, type: .tiff, orientation: 6).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let jpeg = try #require(MediaProbe.jpegData(fromImageAt: url, quality: 0.9))
+        let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
+        #expect(CGImageSourceGetType(source) as String? == UTType.jpeg.identifier)
+        // Orientation 6 turns the 60 x 30 pixels upright to 30 x 60.
+        #expect(MediaProbe.probeImage(data: jpeg) == ImageProbe(width: 30, height: 60, frameCount: 1))
+    }
+
+    @Test func unreadableFileGivesNoJpeg() {
+        let url = FileManager.default.temporaryDirectory.appending(path: "missing-\(UUID().uuidString).heic")
+        #expect(MediaProbe.jpegData(fromImageAt: url, quality: 0.9) == nil)
     }
 }
 

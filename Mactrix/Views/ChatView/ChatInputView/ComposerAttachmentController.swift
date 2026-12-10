@@ -1,74 +1,47 @@
 import AppKit
 import Core
 import Models
-import Observation
-import OSLog
 import UniformTypeIdentifiers
-import Utils
 
-/// Holds the pending attachments of one composer (MATRIX-106).
+/// The Mac side of the pending attachments of one composer (MATRIX-106):
+/// the pasteboard and the open panel.
 ///
-/// This type is glue only. The rules live in `Models` (`MediaSendKind`,
-/// `ComposerPasteDecision`, `PastedImage`, `MediaSendPlan`), the measurement
-/// in `Core.MediaAttachmentMeasurer`, and the SDK send in
-/// `Core.LiveTimeline.sendMedia(_:)`.
+/// This type is glue only. The list and the measurements live in the shared
+/// `Core.ComposerAttachmentList` (MATRIX-285: the iOS composer uses it too),
+/// the rules in `Models` (`MediaSendKind`, `ComposerPasteDecision`,
+/// `PastedImage`, `MediaSendPlan`), and the SDK send in
+/// `Core.LiveTimeline.sendMedia(_:on:)`.
 ///
 /// Attachments come in three ways: the paperclip button
 /// (`presentOpenPanel()`), paste, and drop (`takeContent(of:)`, which the
 /// text view calls).
-@MainActor @Observable
+@MainActor
 final class ComposerAttachmentController {
+    /// The shared list. It is observable, so the views that read
+    /// `attachments` redraw when it changes.
+    let list = ComposerAttachmentList()
+
     /// The pending attachments, in send order. `ChatInputView` draws the
     /// chips from this.
-    private(set) var attachments: [ComposerAttachment] = []
-
-    /// The measurement task for each attachment that is not measured yet.
-    @ObservationIgnored private var measureTasks: [ComposerAttachment.ID: Task<Void, Never>] = [:]
+    var attachments: [ComposerAttachment] {
+        list.attachments
+    }
 
     var isEmpty: Bool {
-        attachments.isEmpty
+        list.isEmpty
     }
 
     // MARK: - Add
 
-    /// Adds files on disk. Folders and files that cannot be read are
-    /// skipped and logged.
-    ///
-    /// - Parameter urls: file URLs from the open panel, a paste, or a drop.
+    /// Adds files on disk (`ComposerAttachmentList.add(fileURLs:)`).
     func add(fileURLs urls: [URL]) {
-        for url in urls where url.isFileURL {
-            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
-            guard values?.isDirectory != true else {
-                Logger.viewCycle.info("attachment skipped, it is a folder: \(url.lastPathComponent)")
-                continue
-            }
-            guard FileManager.default.isReadableFile(atPath: url.path(percentEncoded: false)) else {
-                Logger.viewCycle.error("attachment skipped, the file cannot be read: \(url.lastPathComponent)")
-                continue
-            }
-            append(.file(at: url, byteCount: values?.fileSize.map { UInt64($0) }))
-        }
+        list.add(fileURLs: urls)
     }
 
-    /// Adds pasted or dropped image bytes. A TIFF becomes PNG first, because
-    /// clients cannot show TIFF.
-    ///
-    /// - Parameters:
-    ///   - data: the encoded image.
-    ///   - contentType: the type of `data`.
+    /// Adds pasted or dropped image bytes
+    /// (`ComposerAttachmentList.add(imageData:contentType:)`).
     func add(imageData data: Data, contentType: UTType) {
-        var bytes = data
-        var type = contentType
-        if PastedImage.convertsToPNG(contentType) {
-            guard let png = MediaProbe.pngData(fromImageData: data) else {
-                Logger.viewCycle.error("pasted image skipped, the conversion to PNG failed")
-                return
-            }
-            bytes = png
-            type = .png
-        }
-        let filename = PastedImage.filename(date: .now, contentType: type)
-        append(.imageData(bytes, contentType: type, filename: filename))
+        list.add(imageData: data, contentType: contentType)
     }
 
     /// Adds the files or the image on a pasteboard, if the paste rule says
@@ -121,61 +94,26 @@ final class ComposerAttachmentController {
         }
     }
 
-    // MARK: - Remove
+    // MARK: - Remove and send
 
-    /// Removes one attachment and stops its measurement.
-    ///
-    /// - Parameter id: the attachment id.
     func remove(_ id: ComposerAttachment.ID) {
-        measureTasks.removeValue(forKey: id)?.cancel()
-        attachments.removeAll { $0.id == id }
+        list.remove(id)
     }
 
     /// Removes the newest attachment (Esc in the text field).
-    ///
-    /// - Returns: true if there was one to remove.
     func removeLast() -> Bool {
-        guard let last = attachments.last else { return false }
-        remove(last.id)
-        return true
+        list.removeLast()
     }
 
-    /// Removes all attachments, after a send.
     func clear() {
-        measureTasks.values.forEach { $0.cancel() }
-        measureTasks = [:]
-        attachments = []
+        list.clear()
     }
 
-    // MARK: - Send
-
-    /// Waits for every measurement to finish.
-    ///
-    /// - Returns: the attachments, in send order, all measured.
     func measuredAttachments() async -> [ComposerAttachment] {
-        for task in Array(measureTasks.values) {
-            await task.value
-        }
-        return attachments
+        await list.measuredAttachments()
     }
 
     // MARK: - Private
-
-    private func append(_ attachment: ComposerAttachment) {
-        attachments.append(attachment)
-        // Detached: ImageIO and AVFoundation work stays off the main actor.
-        let measuring = Task.detached(priority: .userInitiated) {
-            await MediaAttachmentMeasurer.measure(attachment)
-        }
-        measureTasks[attachment.id] = Task { [weak self] in
-            let measurement = await measuring.value
-            guard let self, !Task.isCancelled else { return }
-            if let index = attachments.firstIndex(where: { $0.id == attachment.id }) {
-                attachments[index].measurement = measurement
-            }
-            measureTasks[attachment.id] = nil
-        }
-    }
 
     /// What a pasteboard holds, and the paste rule for it.
     private struct PasteboardContent {

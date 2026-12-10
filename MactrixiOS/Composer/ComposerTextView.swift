@@ -1,3 +1,4 @@
+import Models
 import SwiftUI
 import UIKit
 
@@ -14,6 +15,9 @@ struct ComposerTextView: UIViewRepresentable {
     /// A value other than 0 at creation takes the focus when the field
     /// reaches the window.
     var focusRequest = 0
+    /// MATRIX-285: called with a paste of images or files, which the
+    /// composer attaches. Nil pastes text only.
+    var onPasteItems: (([NSItemProvider], ComposerItemPlan) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text)
@@ -37,6 +41,7 @@ struct ComposerTextView: UIViewRepresentable {
 
     func updateUIView(_ textView: ComposerFocusableTextView, context: Context) {
         context.coordinator.text = $text
+        textView.onPasteItems = onPasteItems
         if textView.text != text {
             textView.text = text
         }
@@ -79,8 +84,36 @@ struct ComposerTextView: UIViewRepresentable {
 /// The composer's text view. It keeps a focus request made before it is in
 /// a window, and takes the focus when it reaches one: the composer of a
 /// pushed screen is not in a window at its first update (MATRIX-245).
+///
+/// MATRIX-285: a paste of images or files goes to `onPasteItems`, with the
+/// Mac paste rule (`ComposerItemPlan`). Text pastes as usual.
 final class ComposerFocusableTextView: UITextView {
     private var wantsFocus = false
+    /// Takes a paste that the composer attaches. Nil pastes text only.
+    var onPasteItems: (([NSItemProvider], ComposerItemPlan) -> Void)?
+
+    /// The paste rule for what the pasteboard holds. It reads the type
+    /// identifiers only, which shows no paste prompt.
+    static func pastePlan(of pasteboard: UIPasteboard) -> ComposerItemPlan {
+        ComposerItemPlan(typeIdentifiers: pasteboard.types(forItemSet: nil) ?? [])
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)), onPasteItems != nil, Self.pastePlan(of: .general).decision != .text {
+            return true
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        let pasteboard = UIPasteboard.general
+        let plan = Self.pastePlan(of: pasteboard)
+        guard plan.decision != .text, let onPasteItems else {
+            super.paste(sender)
+            return
+        }
+        onPasteItems(pasteboard.itemProviders, plan)
+    }
 
     /// Takes the keyboard focus now, or when the view reaches a window.
     func requestFocus() {

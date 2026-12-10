@@ -1,3 +1,4 @@
+import Core
 import Foundation
 import Models
 import Observation
@@ -16,6 +17,12 @@ enum ComposerRules {
     /// flight.
     static func canSend(text: String, isSending: Bool) -> Bool {
         !isSending && outgoingBody(text) != nil
+    }
+
+    /// MATRIX-285: with attachments the button sends them, with the text as
+    /// the caption or with no caption.
+    static func canSend(text: String, hasAttachments: Bool, isSending: Bool) -> Bool {
+        hasAttachments ? !isSending : canSend(text: text, isSending: isSending)
     }
 
     /// The send button in edit mode (MATRIX-252). An edit cannot empty a
@@ -78,6 +85,18 @@ protocol ComposerTarget: AnyObject {
     /// The composer's text changed (MATRIX-280). The default sends a typing
     /// notice for a text that is not empty (`noteTyping()`).
     func textDidChange(isEmpty: Bool) async
+    /// The composer's text or attachments changed (MATRIX-285). The default
+    /// is `textDidChange(isEmpty:)`: attachments alone send no typing notice.
+    func contentDidChange(isTextEmpty: Bool, hasAttachments: Bool) async
+
+    // MARK: Media (MATRIX-285)
+
+    /// Starts a media send of `attachments` with `draftText` as the caption,
+    /// as a reply when `reply` is set, through the shared
+    /// `LiveTimeline.sendMedia(_:draftText:replyingTo:openThreadRoot:)`.
+    /// Throws when the send never started. A later failure shows on the
+    /// local echo instead.
+    func sendMedia(_ attachments: [ComposerAttachment], draftText: String) async throws
 
     // MARK: Edit (MATRIX-252)
 
@@ -96,11 +115,22 @@ protocol ComposerTarget: AnyObject {
     func saveEdit(_ request: ComposerEditRequest, content: ComposerEditContent) async throws
 }
 
-/// The defaults for a target with no edits: the DEBUG fixture.
+/// A target with no media send: the DEBUG fixture.
+struct ComposerMediaUnsupportedError: Error {}
+
+/// The defaults for a target with no edits and no media: the DEBUG fixture.
 extension ComposerTarget {
     func textDidChange(isEmpty: Bool) async {
         guard !isEmpty else { return }
         await noteTyping()
+    }
+
+    func contentDidChange(isTextEmpty: Bool, hasAttachments _: Bool) async {
+        await textDidChange(isEmpty: isTextEmpty)
+    }
+
+    func sendMedia(_: [ComposerAttachment], draftText _: String) async throws {
+        throw ComposerMediaUnsupportedError()
     }
 
     var pendingEditId: String? { nil }
@@ -127,12 +157,28 @@ final class ComposerModel {
     /// MATRIX-179: the Apple Music links of the message that waits for the
     /// Songlink prompt, or nil when no prompt is open.
     private(set) var musicLinkOffer: OutboundMusicLinks?
+    /// MATRIX-285: the pending attachments, the list the Mac composer uses.
+    /// Edit mode keeps them for later, out of sight, as on the Mac.
+    let attachments = ComposerAttachmentList()
+    /// The imports that run now: a photo, a file, or a pasted item that is
+    /// still copied. Send waits for them, so no picked item is left out.
+    private(set) var pendingImports = 0
 
     var canSend: Bool {
         if let edit {
             return ComposerRules.canSaveEdit(kind: edit.request.kind, text: text, isSending: isSending)
         }
-        return ComposerRules.canSend(text: text, isSending: isSending)
+        return ComposerRules.canSend(
+            text: text,
+            hasAttachments: !attachments.isEmpty,
+            isSending: isSending || pendingImports > 0
+        )
+    }
+
+    /// Whether the attach button and the attachment chips show: not in edit
+    /// mode, as on the Mac.
+    var canAttach: Bool {
+        edit == nil
     }
 
     /// Sends the text through `target`, or saves the edit in edit mode.
@@ -144,6 +190,10 @@ final class ComposerModel {
     func send(to target: ComposerTarget) async {
         if let edit {
             await saveEdit(edit, to: target)
+            return
+        }
+        if !attachments.isEmpty {
+            await sendMedia(to: target)
             return
         }
         guard !isSending, let body = ComposerRules.outgoingBody(text) else { return }
@@ -189,6 +239,46 @@ final class ComposerModel {
                 text = draft
             }
         }
+    }
+
+    // MARK: - Media (MATRIX-285)
+
+    /// Adds the files that `load` copies (`ComposerAttachmentImport`). The
+    /// send button stays off until the copy ends.
+    func importAttachments(_ load: () async -> [URL]) async {
+        pendingImports += 1
+        defer { pendingImports -= 1 }
+        let urls = await load()
+        attachments.add(fileURLs: urls)
+    }
+
+    /// Sends the attachments with the text as the caption, as the Mac
+    /// composer does: one attachment by its type, two or more as a gallery.
+    ///
+    /// The send waits for the measurements, so the chips and the text stay
+    /// until the send starts. When it never starts, they stay, so nothing is
+    /// lost. Once it starts, the send queue owns it: the local echo shows the
+    /// upload, and a failure shows on the echo with retry and discard.
+    private func sendMedia(to target: ComposerTarget) async {
+        guard !isSending else { return }
+        isSending = true
+        defer { isSending = false }
+        let measured = await attachments.measuredAttachments()
+        let draft = text
+        do {
+            try await target.sendMedia(measured, draftText: draft)
+        } catch {
+            Logger.composerIOS.error("failed to start media send: \(error)")
+            return
+        }
+        // Only what went out: a chip added during the measurement stays.
+        for attachment in measured {
+            attachments.remove(attachment.id)
+        }
+        if text == draft {
+            text = ""
+        }
+        target.cancelReply()
     }
 
     // MARK: - Edit mode (MATRIX-252)
