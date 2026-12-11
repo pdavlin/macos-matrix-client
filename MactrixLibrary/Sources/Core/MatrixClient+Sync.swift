@@ -81,7 +81,7 @@ public extension MatrixClient {
         }
 
         notificationClient = try await client.notificationClient(processSetup: .singleProcess(syncService: _syncService))
-        await client.registerNotificationHandler(listener: notifications)
+        await registerSyncBanners()
         // MATRIX-215: ask for notification permission once per launch, after
         // a sign-in or a session restore. Not awaited: macOS can show a
         // prompt, and sync must not wait for the user.
@@ -195,6 +195,14 @@ public extension MatrixClient {
 
     /// MATRIX-237: the sync service and room list states. Each listener
     /// feeds one ordered stream, see `AsyncSDKListener.deliver(to:)`.
+    /// MATRIX-284: on iOS, APNs and the Notification Service Extension post
+    /// every message banner, so the sync listener would show a second one.
+    /// The Mac has no push: its listener posts the banners.
+    private func registerSyncBanners() async {
+        guard MessageBannerSource.current == .syncListener else { return }
+        await client.registerNotificationHandler(listener: notifications)
+    }
+
     private func subscribeToSyncStates(of syncService: SyncService, roomListService: RoomListService) {
         let syncStateListener = AsyncSDKListener<SyncServiceState>()
         listenerTasks.append(syncStateListener.deliver { [weak self] in self?.applySyncState($0) })

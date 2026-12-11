@@ -117,4 +117,67 @@ struct CommunicationNotificationPlanTests {
         #expect(plan.groupName == "Seth")
         #expect(plan.groupAvatarUrl == nil)
     }
+
+    // MARK: MATRIX-284: the iOS push (no merged chats)
+
+    /// A DM push: the sender's picture, no group.
+    @Test func pushDirectMessageHasSenderImageAndNoGroup() {
+        let plan = CommunicationNotificationPlan.plan(
+            room: .init(id: "!dm", avatarUrl: nil, isDirect: true),
+            sender: .init(id: "@carter:x", displayName: "carter", avatarUrl: "mxc://x/carter"),
+            remap: MergedNotificationRemap.remap(
+                roomId: "!dm",
+                roomDisplayName: "carter",
+                senderDisplayName: "carter",
+                document: MergedChatDocument()
+            ),
+            avatarUrl: { _ in nil }
+        )
+        #expect(plan.senderAvatarUrl == "mxc://x/carter")
+        #expect(plan.senderDisplayName == "carter")
+        #expect(plan.groupName == nil)
+        #expect(plan.groupAvatarUrl == nil)
+        #expect(plan.conversationIdentifier == "!dm")
+    }
+
+    /// A group push: the group's name and picture, and the sender with
+    /// the sender's picture.
+    @Test func pushGroupHasGroupNameImageAndSender() {
+        let plan = CommunicationNotificationPlan.plan(
+            room: .init(id: "!group", avatarUrl: "mxc://x/group", isDirect: false),
+            sender: .init(id: "@carter:x", displayName: "carter", avatarUrl: "mxc://x/carter"),
+            remap: MergedNotificationRemap.remap(
+                roomId: "!group",
+                roomDisplayName: "Pizza Box Audit Committee",
+                senderDisplayName: "carter",
+                document: MergedChatDocument()
+            ),
+            avatarUrl: { _ in nil }
+        )
+        #expect(plan.groupName == "Pizza Box Audit Committee")
+        #expect(plan.groupAvatarUrl == "mxc://x/group")
+        #expect(plan.senderDisplayName == "carter")
+        #expect(plan.senderAvatarUrl == "mxc://x/carter")
+        #expect(plan.isGroup)
+    }
+
+    /// A bridged DM that the account data does not mark as direct: the room
+    /// has the sender's name (case ignored), so it is a DM, as the
+    /// MATRIX-283 title reads it. The room's picture is the sender's.
+    @Test func roomNamedAfterTheSenderIsADirectMessage() {
+        let plan = CommunicationNotificationPlan.plan(
+            room: .init(id: "!bridged", avatarUrl: "mxc://x/room", isDirect: false),
+            sender: .init(id: "@carter:x", displayName: "carter", avatarUrl: nil),
+            remap: MergedNotificationRemap.remap(
+                roomId: "!bridged",
+                roomDisplayName: " Carter ",
+                senderDisplayName: "carter",
+                document: MergedChatDocument()
+            ),
+            avatarUrl: { _ in nil }
+        )
+        #expect(!plan.isGroup)
+        #expect(plan.groupAvatarUrl == nil)
+        #expect(plan.senderAvatarUrl == "mxc://x/room")
+    }
 }

@@ -24,6 +24,12 @@ import UserNotifications
     /// as a notification (`NotificationPresentation`).
     @ObservationIgnored public weak var keyWindow: WindowState?
 
+    /// MATRIX-284: the chats that the iOS app's scenes show. A push for one
+    /// of them does not show while the app is in the foreground
+    /// (`NotificationPresentation.shows(roomId:isReminder:openChats:document:)`).
+    /// The Mac does not read it.
+    @ObservationIgnored public private(set) var openChats = OpenChats()
+
     /// MATRIX-77: rooms whose every label is muted. Mactrix shows no
     /// notification for them; push rules and other clients are untouched.
     @ObservationIgnored var labelMutedRoomIds: Set<String> = []
@@ -129,7 +135,37 @@ extension MatrixNotifications: @MainActor UNUserNotificationCenterDelegate {
             )
             return shows ? [.banner, .list, .sound] : []
         }
+    #else
+        /// MATRIX-284: what iOS shows for a push that arrives while the app
+        /// is in the foreground. Without this method iOS shows nothing. A
+        /// message for a chat on screen does not show; every other push
+        /// shows.
+        public func userNotificationCenter(
+            _: UNUserNotificationCenter,
+            willPresent notification: UNNotification
+        ) async -> UNNotificationPresentationOptions {
+            let userInfo = notification.request.content.userInfo
+            let shows = NotificationPresentation.shows(
+                roomId: userInfo[Self.roomIDUserInfoKey] as? String,
+                isReminder: userInfo[Self.reminderUserInfoKey] as? Bool ?? false,
+                openChats: openChats.chats,
+                document: mergedChats()
+            )
+            return shows ? [.banner, .list, .sound] : []
+        }
     #endif
+}
+
+public extension MatrixNotifications {
+    /// MATRIX-284: a chat screen of the iOS app appeared.
+    func chatDidAppear(_ chat: ChatSelection) {
+        openChats.opened(chat)
+    }
+
+    /// MATRIX-284: a chat screen of the iOS app disappeared.
+    func chatDidDisappear(_ chat: ChatSelection) {
+        openChats.closed(chat)
+    }
 }
 
 #if os(macOS)

@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a Mac message notification tells macOS about its conversation, so
+/// What a message notification tells the system about its conversation, so
 /// that it shows as a communication notification (MATRIX-146): the sender's
 /// avatar, and for a group chat or a merged chat the chat's name and image.
 ///
@@ -11,7 +11,11 @@ import Foundation
 /// Rules.
 /// - A DM that is not merged has no group: the sender is the conversation.
 ///   A sender with no avatar then uses the room's avatar, which for a
-///   bridged DM is often the only picture of the person.
+///   bridged DM is often the only picture of the person. MATRIX-284: a room
+///   that is not marked as direct but whose name is blank or is the sender's
+///   name is a DM too (the MATRIX-283 title rule).
+/// - The iOS Notification Service Extension (MATRIX-284) uses the same
+///   plan, with no merged chats.
 /// - A group chat has the room's name and avatar.
 /// - A merged chat (MATRIX-144) is a group, also when its members are DMs:
 ///   it has the merged chat's name and the avatar of the first room in
@@ -102,7 +106,7 @@ public struct CommunicationNotificationPlan: Equatable, Sendable {
     ) -> CommunicationNotificationPlan {
         let senderName = nonEmpty(sender.displayName) ?? sender.id
         let senderAvatar = nonEmpty(sender.avatarUrl)
-        guard remap.mergedChatId != nil || !room.isDirect else {
+        guard remap.mergedChatId != nil || !(room.isDirect || chatIsSender(remap.chatName, senderName: senderName)) else {
             return CommunicationNotificationPlan(
                 conversationIdentifier: room.id,
                 senderId: sender.id,
@@ -125,6 +129,15 @@ public struct CommunicationNotificationPlan: Equatable, Sendable {
             groupName: remap.chatName,
             groupAvatarUrl: groupAvatar
         )
+    }
+
+    /// MATRIX-284: a chat whose name is blank or is the sender's name (case
+    /// and outer white space ignored) is a DM, as the MATRIX-283 title rule
+    /// reads it: a bridged DM that the account data does not mark as direct.
+    private static func chatIsSender(_ chatName: String, senderName: String) -> Bool {
+        let chat = chatName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sender = senderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return chat.isEmpty || chat.compare(sender, options: .caseInsensitive) == .orderedSame
     }
 
     private static func nonEmpty(_ value: String?) -> String? {

@@ -100,6 +100,7 @@ struct SignedInRoomNavigation: View {
             mergedChats: mergedChats(imageLoader: imageLoader)
         ) { sidebarRoom in
             LiveRoomScreen(sidebarRoom: sidebarRoom, imageLoader: imageLoader)
+                .reportsOpenChat(.room(sidebarRoom.id), to: matrixClient.notifications)
         }
         .environment(\.matrixLinkNavigator, linkNavigator)
         .environment(\.openURL, linkNavigator.openURLAction)
@@ -162,8 +163,11 @@ struct SignedInRoomNavigation: View {
                     document: matrixClient.mergedChats?.document ?? MergedChatDocument()
                 )
             },
-            detail: { mergeId in
-                AnyView(MergedChatScreen(mergeId: mergeId, imageLoader: imageLoader))
+            detail: { [matrixClient] mergeId in
+                AnyView(
+                    MergedChatScreen(mergeId: mergeId, imageLoader: imageLoader)
+                        .reportsOpenChat(.merged(mergeId), to: matrixClient.notifications)
+                )
             }
         )
     }
@@ -260,5 +264,15 @@ enum RoomListLoading {
         case .initial, .settingUp, .recovering, nil:
             true
         }
+    }
+}
+
+private extension View {
+    /// MATRIX-284: tells the notification delegate that this chat is on
+    /// screen, so a push for it shows no banner while the app is in the
+    /// foreground.
+    func reportsOpenChat(_ chat: ChatSelection, to notifications: MatrixNotifications) -> some View {
+        onAppear { notifications.chatDidAppear(chat) }
+            .onDisappear { notifications.chatDidDisappear(chat) }
     }
 }

@@ -36,11 +36,32 @@ public enum NotificationPresentation {
         keyWindowSelection: ChatSelection?,
         document: MergedChatDocument
     ) -> Bool {
-        guard !isReminder, appIsActive, let roomId, let keyWindowSelection else { return true }
-        if keyWindowSelection == .room(roomId) {
+        guard appIsActive, let keyWindowSelection else { return true }
+        return shows(roomId: roomId, isReminder: isReminder, openChats: [keyWindowSelection], document: document)
+    }
+
+    /// MATRIX-284: the iOS rule. iOS asks the delegate only while the app
+    /// is in the foreground, so the open chats decide alone: a message
+    /// notification does not show when a scene shows its room, or the
+    /// merged chat that holds the room. Every other notification shows.
+    ///
+    /// - Parameters:
+    ///   - roomId: the notification's room, or nil when it has none.
+    ///   - isReminder: the notification is a snooze end or a reminder.
+    ///   - openChats: the chats on screen (`OpenChats.chats`).
+    ///   - document: the account's merged chats.
+    /// - Returns: true to show the notification, false to drop it.
+    public static func shows(
+        roomId: String?,
+        isReminder: Bool,
+        openChats: Set<ChatSelection>,
+        document: MergedChatDocument
+    ) -> Bool {
+        guard !isReminder, let roomId else { return true }
+        if openChats.contains(.room(roomId)) {
             return false
         }
-        if let merge = document.merge(containing: roomId), keyWindowSelection == .merged(merge.id) {
+        if let merge = document.merge(containing: roomId), openChats.contains(.merged(merge.id)) {
             return false
         }
         return true

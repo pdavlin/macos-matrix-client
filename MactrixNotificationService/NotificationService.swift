@@ -10,12 +10,20 @@ import Utils
 /// and the room and event identifiers. This extension resolves the event with
 /// the SDK from the App Group store and replaces the generic text. Every path
 /// delivers some content: the resolved text, or the generic text of the push.
-/// No media downloads: the extension memory limit is about 24 MB.
+/// The extension memory limit is about 24 MB: the only downloads are the
+/// small avatar thumbnails of MATRIX-284.
 ///
 /// MATRIX-244: the push also sets the app icon badge to the unread chat
 /// count (`AppIconBadgeStore.badgeForPush(roomID:)`). The `event_id_only`
 /// payload carries Synapse's `unread_count`, which this extension does not
 /// use: it is not the Dock badge rule.
+///
+/// MATRIX-284: a message push is a communication notification: the sender's
+/// picture, and for a group chat the group's name and picture. The pictures
+/// are small thumbnails that load within `PushAvatarBudget`; without them
+/// the banner shows as before. The Mac's client gate applies: a Low Priority
+/// or label-muted chat's push goes to the Notification Center list only,
+/// with no banner and no sound (`PushPresentation`).
 final class NotificationService: UNNotificationServiceExtension {
     private let delivery = NotificationDelivery()
 
@@ -28,6 +36,7 @@ final class NotificationService: UNNotificationServiceExtension {
         _ request: UNNotificationRequest,
         withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
     ) {
+        let arrival = ContinuousClock.now
         let fallback = (request.content.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
         // A push arrives only for an event that the push rules say to notify.
         fallback.sound = .default
@@ -52,8 +61,23 @@ final class NotificationService: UNNotificationServiceExtension {
 
         let delivery = delivery
         delivery.setLookup(Task { @MainActor in
-            let display = await PushNotificationContent.display(for: payload)
-            delivery.finish(with: display)
+            guard let resolution = await PushNotificationContent.resolve(payload) else {
+                delivery.finish(with: nil)
+                return
+            }
+            // The text first: if the time ends while the pictures load, the
+            // banner still shows the resolved text.
+            guard let attempt = delivery.apply(resolution) else { return }
+            guard resolution.showsBanner, !Task.isCancelled else {
+                delivery.finish(with: nil)
+                return
+            }
+            let content = await PushNotificationContent.communicationContent(
+                for: attempt,
+                resolution: resolution,
+                elapsed: ContinuousClock.now - arrival
+            )
+            delivery.finish(with: content)
         })
     }
 
@@ -88,22 +112,25 @@ private final class NotificationDelivery: @unchecked Sendable {
         lock.withLock { lookup }?.cancel()
     }
 
-    /// Applies `display` to the best attempt, if non-nil, and delivers it.
-    /// Calls after the first do nothing.
-    func finish(with display: NotificationDisplay?) {
+    /// Applies the resolved text and presentation to the best attempt, and
+    /// returns a copy of it, or nil when the content was delivered already.
+    func apply(_ resolution: PushNotificationContent.Resolution) -> UNNotificationContent? {
+        lock.withLock {
+            guard let content = bestAttempt else { return nil }
+            resolution.apply(to: content)
+            return content.copy() as? UNNotificationContent
+        }
+    }
+
+    /// Delivers `content`, or the best attempt when it is nil. Calls after
+    /// the first do nothing.
+    func finish(with content: UNNotificationContent?) {
         let delivery: (handler: (UNNotificationContent) -> Void, content: UNNotificationContent)? = lock.withLock {
-            guard let handler = contentHandler, let content = bestAttempt else { return nil }
-            if let display {
-                content.title = display.title
-                content.subtitle = display.subtitle
-                content.body = display.body
-                content.threadIdentifier = display.threadIdentifier
-                content.sound = display.playsSound ? .default : nil
-            }
+            guard let handler = contentHandler, let best = bestAttempt else { return nil }
             contentHandler = nil
             bestAttempt = nil
             lookup = nil
-            return (handler, content)
+            return (handler, content ?? best)
         }
         guard let delivery else { return }
         delivery.handler(delivery.content)

@@ -1,12 +1,10 @@
 import Foundation
+import Intents
 import MatrixRustSDK
 import Models
 import OSLog
 import Synchronization
-#if os(macOS)
-    import Intents
-    import UserNotifications
-#endif
+import UserNotifications
 
 /// MATRIX-146: what a communication notification reads from the account.
 /// `MatrixClient` is the live source; `startSync()` sets it.
@@ -65,12 +63,121 @@ extension MatrixClient: CommunicationNotificationSource {
     /// the homeserver.
     public func notificationAvatarData(mxcUrl: String) async -> Data? {
         guard let client else { return nil }
+        return await NotificationAvatar.thumbnail(client: client, mxcUrl: mxcUrl)
+    }
+}
+
+/// The avatar pictures of a communication notification: the Mac's sync
+/// listener (MATRIX-146) and the iOS Notification Service Extension
+/// (MATRIX-284) load them the same way.
+enum NotificationAvatar {
+    /// The thumbnail's width and height in pixels: 96 points at 2x.
+    static let pixelSize: UInt64 = 192
+
+    /// A small square thumbnail of `mxcUrl`, from the SDK's media store or
+    /// the homeserver. Nil on a failure, or when the server sends more than
+    /// `PushAvatarBudget.maximumBytes` (the extension's memory limit).
+    static func thumbnail(client: any ClientProtocol, mxcUrl: String) async -> Data? {
         do {
             let source = try MediaSource.fromUrl(url: mxcUrl)
-            return try await client.getMediaThumbnail(mediaSource: source, width: 192, height: 192)
+            let data = try await client.getMediaThumbnail(mediaSource: source, width: pixelSize, height: pixelSize)
+            guard data.count <= PushAvatarBudget.maximumBytes else {
+                Logger.notification.error("notification avatar too large: \(data.count) bytes")
+                return nil
+            }
+            return data
         } catch {
             Logger.notification.error("failed to load notification avatar: \(error)")
             return nil
+        }
+    }
+
+    /// The bytes of `mxcUrl` from `load`, or nil when there is no URL, a
+    /// failure, or no result within `timeout`.
+    static func data(
+        _ mxcUrl: String?,
+        within timeout: Duration,
+        load: @escaping @MainActor @Sendable (String) async -> Data?
+    ) async -> Data? {
+        guard let mxcUrl else { return nil }
+        let data = await TimeLimit.value(within: timeout) { await load(mxcUrl) }
+        if data == nil {
+            Logger.notification.debug("notification avatar not loaded in time: \(mxcUrl)")
+        }
+        return data
+    }
+}
+
+extension MatrixNotifications {
+    /// The intent parameter that carries the group image.
+    static let groupImageParameter = "speakableGroupName"
+
+    /// The intent of `plan`. A group has two recipients, the account and
+    /// the sender, because the system shows a group conversation only for
+    /// more than one recipient. A DM has the account only. The Mac
+    /// (MATRIX-146) and the iOS Notification Service Extension (MATRIX-284)
+    /// use it.
+    static func intent(
+        for plan: CommunicationNotificationPlan,
+        body: String,
+        ownUserId: String?,
+        senderImage: INImage?,
+        groupImage: INImage?
+    ) -> INSendMessageIntent {
+        let sender = INPerson(
+            personHandle: INPersonHandle(value: plan.senderId, type: .unknown),
+            nameComponents: nil,
+            displayName: plan.senderDisplayName,
+            image: senderImage,
+            contactIdentifier: nil,
+            customIdentifier: plan.senderId
+        )
+        let meId = ownUserId ?? "me"
+        let me = INPerson(
+            personHandle: INPersonHandle(value: meId, type: .unknown),
+            nameComponents: nil,
+            displayName: nil,
+            image: nil,
+            contactIdentifier: nil,
+            customIdentifier: meId,
+            isMe: true
+        )
+        let intent = INSendMessageIntent(
+            recipients: plan.isGroup ? [me, sender] : [me],
+            outgoingMessageType: .outgoingMessageText,
+            content: body,
+            speakableGroupName: plan.groupName.map { INSpeakableString(spokenPhrase: $0) },
+            conversationIdentifier: plan.conversationIdentifier,
+            serviceName: nil,
+            sender: sender,
+            attachments: nil
+        )
+        if plan.isGroup, let groupImage {
+            // The Swift overlay's key path form is unavailable on macOS;
+            // the Objective-C method it wraps has the class's macOS 11
+            // availability.
+            intent.__setImage(groupImage, forParameterNamed: groupImageParameter)
+        }
+        return intent
+    }
+
+    /// Donates `intent` as an incoming message and returns `content`
+    /// updated from it: a communication notification. If the system
+    /// refuses the intent (for example, a build without the Communication
+    /// Notifications entitlement), returns `content`.
+    static func applying(_ intent: INSendMessageIntent, to content: UNNotificationContent) async -> UNNotificationContent {
+        let interaction = INInteraction(intent: intent, response: nil)
+        interaction.direction = .incoming
+        do {
+            try await interaction.donate()
+        } catch {
+            Logger.notification.error("failed to donate the message intent: \(error)")
+        }
+        do {
+            return try content.updating(from: intent)
+        } catch {
+            Logger.notification.error("communication notification not applied: \(error)")
+            return content
         }
     }
 }
@@ -118,71 +225,8 @@ extension MatrixClient: CommunicationNotificationSource {
                 senderImage: senderData.map { INImage(imageData: $0) },
                 groupImage: groupData.map { INImage(imageData: $0) }
             )
-
-            let interaction = INInteraction(intent: intent, response: nil)
-            interaction.direction = .incoming
-            do {
-                try await interaction.donate()
-            } catch {
-                Logger.notification.error("failed to donate the message intent: \(error)")
-            }
-            do {
-                let updated = try content.updating(from: intent)
-                return (updated.mutableCopy() as? UNMutableNotificationContent) ?? content
-            } catch {
-                Logger.notification.error("communication notification not applied: \(error)")
-                return content
-            }
-        }
-
-        /// The intent parameter that carries the group image.
-        static let groupImageParameter = "speakableGroupName"
-
-        /// The intent of `plan`. A group has two recipients, the account and
-        /// the sender, because macOS shows a group conversation only for
-        /// more than one recipient. A DM has the account only.
-        static func intent(
-            for plan: CommunicationNotificationPlan,
-            body: String,
-            ownUserId: String?,
-            senderImage: INImage?,
-            groupImage: INImage?
-        ) -> INSendMessageIntent {
-            let sender = INPerson(
-                personHandle: INPersonHandle(value: plan.senderId, type: .unknown),
-                nameComponents: nil,
-                displayName: plan.senderDisplayName,
-                image: senderImage,
-                contactIdentifier: nil,
-                customIdentifier: plan.senderId
-            )
-            let meId = ownUserId ?? "me"
-            let me = INPerson(
-                personHandle: INPersonHandle(value: meId, type: .unknown),
-                nameComponents: nil,
-                displayName: nil,
-                image: nil,
-                contactIdentifier: nil,
-                customIdentifier: meId,
-                isMe: true
-            )
-            let intent = INSendMessageIntent(
-                recipients: plan.isGroup ? [me, sender] : [me],
-                outgoingMessageType: .outgoingMessageText,
-                content: body,
-                speakableGroupName: plan.groupName.map { INSpeakableString(spokenPhrase: $0) },
-                conversationIdentifier: plan.conversationIdentifier,
-                serviceName: nil,
-                sender: sender,
-                attachments: nil
-            )
-            if plan.isGroup, let groupImage {
-                // The Swift overlay's key path form is unavailable on macOS;
-                // the Objective-C method it wraps has the class's macOS 11
-                // availability.
-                intent.__setImage(groupImage, forParameterNamed: groupImageParameter)
-            }
-            return intent
+            let updated = await Self.applying(intent, to: content)
+            return (updated.mutableCopy() as? UNMutableNotificationContent) ?? content
         }
 
         /// The picture bytes of `mxcUrl`, from the cache, else loaded within
@@ -194,13 +238,11 @@ extension MatrixClient: CommunicationNotificationSource {
             if let cached = avatarDataCache.object(forKey: key) {
                 return cached as Data
             }
-            let data = await TimeLimit.value(within: avatarTimeout) {
-                await source.notificationAvatarData(mxcUrl: mxcUrl)
+            let data = await NotificationAvatar.data(mxcUrl, within: avatarTimeout) { [weak source] url in
+                await source?.notificationAvatarData(mxcUrl: url)
             }
             if let data {
                 avatarDataCache.setObject(data as NSData, forKey: key)
-            } else {
-                Logger.notification.debug("notification avatar not loaded in time: \(mxcUrl)")
             }
             return data
         }

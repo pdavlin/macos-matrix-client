@@ -257,6 +257,12 @@ Tooling
   front (MATRIX-90, 2026-12-10). With the app closed, DMs show banners.
   Operations: `docs/epics/E-APP-05-ios-port.md` section 6b. Reboot
   durability and backups: MATRIX-282.
+- Push banners are communication notifications (MATRIX-284): the sender's
+  picture, and for a group the group's name and picture. A Low Priority or
+  label-muted chat's push goes to the Notification Center list only, with
+  no banner and no sound. APNs and the extension post every banner; the
+  sync listener posts none on iOS. A push for the chat on screen shows
+  nothing while the app is open.
 - The app builds as Round.app (MATRIX-240). iOS stops sync in the
   background and shows the sync line (MATRIX-242).
 - The app icon badge counts unread chats. The inbox activity rule runs on
@@ -287,6 +293,7 @@ Tooling
 |---|---|
 | MATRIX-130 | One day of use with no SIGBUS in `SidebarRoom.updateRoom` |
 | MATRIX-146 | Smoke: a DM, a group, and a merged chat notification show the avatars; allow the Communication Notifications prompt if macOS shows it |
+| MATRIX-284 | Smoke on the phone (TestFlight): a DM push shows the sender's picture and a group push the group's name and picture; a label-muted chat's push shows no banner; a push for the open chat shows no banner while other chats' pushes do |
 | MATRIX-266 | Smoke on the running app: the main window columns stop at a maximum width and the window does not grow |
 | MATRIX-237 | Smoke on the running app: the sidebar sync line shows the state of the sync that runs |
 | MATRIX-171 | Smoke on the running app: space data survives an offline launch, and the own service image follows a new Slack login |
