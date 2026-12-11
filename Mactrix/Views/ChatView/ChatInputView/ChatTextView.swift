@@ -4,7 +4,6 @@ import OSLog
 import SwiftUI
 import Tokens
 import UI
-import UniformTypeIdentifiers
 
 struct ChatTextView: NSViewRepresentable {
     typealias NSViewRepresentableType = NSTextView
@@ -280,7 +279,7 @@ class DynamicTextView: NSTextView {
     /// The pasteboard type for composer content with chips: the draft text
     /// (`MentionMarkdown.draftText(for:)`). Copy and paste inside the composer
     /// keep chips through it. Other apps get plain text.
-    static let draftTextPasteboardType = NSPasteboard.PasteboardType("io.davlin.matrixclient.composer-draft-text")
+    static let draftTextPasteboardType = ComposerPasteboardContent.draftTextType
 
     /// The font and color for typed text and chips.
     var baseTextAttributes: [NSAttributedString.Key: Any] {
@@ -434,13 +433,20 @@ class DynamicTextView: NSTextView {
         return true
     }
 
+    /// The image types come last, so text still wins on a pasteboard with
+    /// both. With them, NSTextView enables Paste for an image with no text (a
+    /// screenshot copy), so `paste(_:)` runs (MATRIX-288).
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
-        [Self.draftTextPasteboardType] + super.readablePasteboardTypes
+        [Self.draftTextPasteboardType] + super.readablePasteboardTypes + ComposerPasteboardContent.imageTypes
     }
 
-    /// Pastes draft text from this composer with its chips. Other types use
+    /// Pastes draft text from this composer with its chips. An image type
+    /// pastes nothing: images come in only as attachments. Other types use
     /// the default behavior.
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        if ComposerPasteboardContent.imageTypes.contains(type) {
+            return false
+        }
         guard type == Self.draftTextPasteboardType, let draftText = pboard.string(forType: type) else {
             return super.readSelection(from: pboard, type: type)
         }
@@ -466,7 +472,7 @@ class DynamicTextView: NSTextView {
     /// Adds file URLs and image types, so a drop of files or images reaches
     /// `performDragOperation(_:)`.
     override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
-        super.acceptableDragTypes + [.fileURL, .png, .tiff, NSPasteboard.PasteboardType(UTType.jpeg.identifier)]
+        super.acceptableDragTypes + [.fileURL] + ComposerPasteboardContent.imageTypes
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {

@@ -1,6 +1,7 @@
 import AppKit
 import Core
 import Models
+import UI
 import UniformTypeIdentifiers
 
 /// The Mac side of the pending attachments of one composer (MATRIX-106):
@@ -8,8 +9,9 @@ import UniformTypeIdentifiers
 ///
 /// This type is glue only. The list and the measurements live in the shared
 /// `Core.ComposerAttachmentList` (MATRIX-285: the iOS composer uses it too),
-/// the rules in `Models` (`MediaSendKind`, `ComposerPasteDecision`,
-/// `PastedImage`, `MediaSendPlan`), and the SDK send in
+/// the pasteboard reading in `UI.ComposerPasteboardContent`, the rules in
+/// `Models` (`MediaSendKind`, `ComposerPasteDecision`, `PastedImage`,
+/// `MediaSendPlan`), and the SDK send in
 /// `Core.LiveTimeline.sendMedia(_:on:)`.
 ///
 /// Attachments come in three ways: the paperclip button
@@ -52,7 +54,7 @@ final class ComposerAttachmentController {
     /// - Returns: true if it took the content. False means the text view
     ///   handles it as text.
     func takeContent(of pasteboard: NSPasteboard) -> Bool {
-        let content = Self.pasteboardContent(pasteboard)
+        let content = ComposerPasteboardContent(reading: pasteboard)
         switch content.decision {
         case .text:
             return false
@@ -60,10 +62,7 @@ final class ComposerAttachmentController {
             add(fileURLs: content.fileURLs)
             return true
         case .attachImage:
-            guard
-                let imageType = content.imageType,
-                let data = pasteboard.data(forType: NSPasteboard.PasteboardType(imageType.identifier))
-            else { return false }
+            guard let imageType = content.imageType, let data = content.imageData(from: pasteboard) else { return false }
             add(imageData: data, contentType: imageType)
             return true
         }
@@ -73,7 +72,7 @@ final class ComposerAttachmentController {
     ///
     /// - Parameter pasteboard: the dragging pasteboard.
     func acceptsDrop(of pasteboard: NSPasteboard) -> Bool {
-        Self.pasteboardContent(pasteboard).decision != .text
+        ComposerPasteboardContent(reading: pasteboard).decision != .text
     }
 
     /// Opens the file picker (multiple selection) and adds the picked files.
@@ -111,31 +110,5 @@ final class ComposerAttachmentController {
 
     func measuredAttachments() async -> [ComposerAttachment] {
         await list.measuredAttachments()
-    }
-
-    // MARK: - Private
-
-    /// What a pasteboard holds, and the paste rule for it.
-    private struct PasteboardContent {
-        let decision: ComposerPasteDecision
-        let fileURLs: [URL]
-        let imageType: UTType?
-    }
-
-    private static func pasteboardContent(_ pasteboard: NSPasteboard) -> PasteboardContent {
-        let types = pasteboard.types ?? []
-        let fileURLs = pasteboard.readObjects(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]
-        ) as? [URL] ?? []
-        let imageType = PastedImage.preferredType(from: types.compactMap { UTType($0.rawValue) })
-        let hasText = types.contains(.string) || types.contains(.rtf) || types.contains(.rtfd) || types.contains(.html)
-        let decision = ComposerPasteDecision.decide(
-            hasDraftText: types.contains(DynamicTextView.draftTextPasteboardType),
-            fileURLCount: fileURLs.count,
-            hasImageData: imageType != nil,
-            hasText: hasText
-        )
-        return PasteboardContent(decision: decision, fileURLs: fileURLs, imageType: imageType)
     }
 }

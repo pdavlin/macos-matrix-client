@@ -2,6 +2,7 @@ import AppKit
 import Models
 import OSLog
 import SwiftUI
+import UI
 import UniformTypeIdentifiers
 import Utils
 
@@ -72,28 +73,14 @@ enum BroadcastImageInput {
     /// The image on a pasteboard, by the composer's paste rule. Text, and
     /// composer draft text, give `.nothing`, so the text field pastes them.
     static func take(pasteboard: NSPasteboard) -> BroadcastImageInput {
-        let types = pasteboard.types ?? []
-        let fileURLs = pasteboard.readObjects(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]
-        ) as? [URL] ?? []
-        let imageType = PastedImage.preferredType(from: types.compactMap { UTType($0.rawValue) })
-        let hasText = types.contains(.string) || types.contains(.rtf) || types.contains(.rtfd) || types.contains(.html)
-        let decision = ComposerPasteDecision.decide(
-            hasDraftText: types.contains(DynamicTextView.draftTextPasteboardType),
-            fileURLCount: fileURLs.count,
-            hasImageData: imageType != nil,
-            hasText: hasText
-        )
-        switch decision {
+        let content = ComposerPasteboardContent(reading: pasteboard)
+        switch content.decision {
         case .text:
             return .nothing
         case .attachFiles:
-            return take(fileURLs: fileURLs)
+            return take(fileURLs: content.fileURLs)
         case .attachImage:
-            guard let imageType,
-                  let data = pasteboard.data(forType: NSPasteboard.PasteboardType(imageType.identifier))
-            else { return .nothing }
+            guard let imageType = content.imageType, let data = content.imageData(from: pasteboard) else { return .nothing }
             return take(imageData: data, contentType: imageType)
         }
     }
