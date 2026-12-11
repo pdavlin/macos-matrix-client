@@ -3,8 +3,14 @@ name: Xcode - Build and Test
 on:
   push:
     branches: [ "main" ]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   pull_request:
     branches: [ "main" ]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
 
 jobs:
   build:

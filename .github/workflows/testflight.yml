@@ -8,6 +8,9 @@ name: iOS - TestFlight
 on:
   push:
     branches: [ "main" ]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
 
 # A newer push cancels an older TestFlight run that is still in progress.
