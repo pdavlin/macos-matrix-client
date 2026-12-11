@@ -30,6 +30,10 @@ enum SessionStatus: Equatable {
 /// is attached and its session resolves, signed out otherwise.
 @MainActor @Observable
 final class RootViewModel {
+    /// The app's one model (MATRIX-286). The app delegate reads it for a
+    /// notification action, which can arrive before any scene exists.
+    static let shared = RootViewModel(appState: AppState())
+
     let appState: AppState
     /// Restore, sign-in, and sync start (MATRIX-83).
     let session: SessionLifecycle

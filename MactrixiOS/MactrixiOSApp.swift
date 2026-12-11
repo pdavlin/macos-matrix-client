@@ -6,7 +6,7 @@ import Utils
 struct MactrixiOSApp: App {
     /// APNs registration callbacks (MATRIX-89).
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var model = RootViewModel(appState: AppState())
+    @State private var model = RootViewModel.shared
 
     init() {
         // MATRIX-122: raise the open-file soft limit before any store opens.

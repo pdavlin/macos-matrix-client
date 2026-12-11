@@ -226,3 +226,16 @@ struct TimelineReactionPickerSheet: View {
         }
     }
 }
+
+/// A reaction pill reduced to its key and tally, for non-SDK rows.
+struct TimelineReactionPill: Models.Reaction {
+    struct Sender: Models.ReactionSenderData {
+        let senderId: String
+        let date: Date
+    }
+
+    let key: String
+    let senders: [Sender]
+
+    var id: String { key }
+}

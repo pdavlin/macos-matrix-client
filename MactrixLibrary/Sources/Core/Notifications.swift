@@ -75,12 +75,16 @@ import UserNotifications
         notificationContinuation = continuation
 
         super.init()
-        UNUserNotificationCenter.current().delegate = self
         #if os(macOS)
-            // MATRIX-221: the actions of a message notification. The iOS
-            // app and its Notification Service Extension do not use them yet.
-            UNUserNotificationCenter.current().setNotificationCategories([Self.messageCategory])
+            UNUserNotificationCenter.current().delegate = self
+            // MATRIX-221: the actions of a message notification. MATRIX-286:
+            // and of a message in a thread.
+            UNUserNotificationCenter.current().setNotificationCategories(Self.categories)
         #endif
+        // MATRIX-286: on iOS the app delegate is the notification center's
+        // delegate from launch, before any session exists, and it forwards
+        // to the session's `MatrixNotifications`. It also registers
+        // `categories`.
 
         streamTask = Task { [weak self] in
             for await (notification, roomId) in stream {
@@ -109,6 +113,12 @@ extension MatrixNotifications: @MainActor UNUserNotificationCenterDelegate {
         guard let target, let action else { return }
         if action == .open {
             selectedRoomId = target.roomId
+            return
+        }
+        // MATRIX-286: Unfollow Thread needs the SDK client only, not the
+        // sync or the performer, so it runs in a background launch too.
+        if action == .unfollowThread {
+            await ThreadFollowStore.shared.unfollow(from: target)
             return
         }
         guard let actionPerformer else {
@@ -168,31 +178,57 @@ public extension MatrixNotifications {
     }
 }
 
-#if os(macOS)
-    extension MatrixNotifications {
-        /// MATRIX-221: the category of a message notification. No action
-        /// has the `.foreground` option, so none of them brings Mactrix
-        /// forward.
-        static var messageCategory: UNNotificationCategory {
-            UNNotificationCategory(
-                identifier: NotificationAction.messageCategoryIdentifier,
-                actions: [
-                    UNTextInputNotificationAction(
-                        identifier: NotificationAction.replyIdentifier,
-                        title: "Reply",
-                        options: [],
-                        textInputButtonTitle: "Send",
-                        textInputPlaceholder: "Message"
-                    ),
-                    UNNotificationAction(identifier: NotificationAction.markAsReadIdentifier, title: "Mark as Read", options: []),
-                    UNNotificationAction(identifier: NotificationAction.remindInOneHourIdentifier, title: "Remind in 1 Hour", options: []),
-                ],
-                intentIdentifiers: [],
-                options: []
-            )
-        }
+extension MatrixNotifications {
+    /// The notification categories of this platform. No action has the
+    /// `.foreground` option, so none of them brings the app forward.
+    ///
+    /// - macOS: a message (MATRIX-221: Reply, Mark as Read, Remind in 1
+    ///   Hour), and a message in a thread (MATRIX-286: the same and Unfollow
+    ///   Thread).
+    /// - iOS: a push in a thread gets Unfollow Thread (MATRIX-286). The
+    ///   Notification Service Extension sets the category.
+    public nonisolated static var categories: Set<UNNotificationCategory> {
+        #if os(macOS)
+            [
+                category(NotificationAction.messageCategoryIdentifier, actions: messageActions),
+                category(NotificationAction.threadMessageCategoryIdentifier, actions: messageActions + [unfollowThreadAction]),
+            ]
+        #else
+            [category(NotificationAction.threadMessageCategoryIdentifier, actions: [unfollowThreadAction])]
+        #endif
     }
-#endif
+
+    /// MATRIX-286: the title is the Follow control's, so the app uses one
+    /// term for the action.
+    private nonisolated static var unfollowThreadAction: UNNotificationAction {
+        UNNotificationAction(
+            identifier: NotificationAction.unfollowThreadIdentifier,
+            title: ThreadFollowControl.unfollowTitle,
+            options: [],
+            icon: UNNotificationActionIcon(systemImageName: "bell.slash")
+        )
+    }
+
+    #if os(macOS)
+        private nonisolated static var messageActions: [UNNotificationAction] {
+            [
+                UNTextInputNotificationAction(
+                    identifier: NotificationAction.replyIdentifier,
+                    title: "Reply",
+                    options: [],
+                    textInputButtonTitle: "Send",
+                    textInputPlaceholder: "Message"
+                ),
+                UNNotificationAction(identifier: NotificationAction.markAsReadIdentifier, title: "Mark as Read", options: []),
+                UNNotificationAction(identifier: NotificationAction.remindInOneHourIdentifier, title: "Remind in 1 Hour", options: []),
+            ]
+        }
+    #endif
+
+    private nonisolated static func category(_ identifier: String, actions: [UNNotificationAction]) -> UNNotificationCategory {
+        UNNotificationCategory(identifier: identifier, actions: actions, intentIdentifiers: [], options: [])
+    }
+}
 
 extension MatrixNotifications: MatrixRustSDK.SyncNotificationListener {
     public nonisolated func onNotification(notification: MatrixRustSDK.NotificationItem, roomId: String) {
@@ -251,10 +287,16 @@ public extension MatrixNotifications {
                 eventId: event.eventId(),
                 threadRoot: event.threadRootEventId() ?? notification.threadId
             ).userInfo
+            // MATRIX-221: Reply, Mark as Read, Remind in 1 Hour on the Mac.
+            // MATRIX-286: and Unfollow Thread for a message in a thread, on
+            // both platforms. An invite gets none of them.
+            let threadRoot = event.threadRootEventId() ?? notification.threadId
             #if os(macOS)
-                // MATRIX-221: Reply, Mark as Read, Remind in 1 Hour. An
-                // invite gets none of them.
-                content.categoryIdentifier = NotificationAction.messageCategoryIdentifier
+                content.categoryIdentifier = NotificationAction.categoryIdentifier(threadRoot: threadRoot)
+            #else
+                if threadRoot != nil {
+                    content.categoryIdentifier = NotificationAction.threadMessageCategoryIdentifier
+                }
             #endif
         } else {
             content.userInfo = NotificationTarget(roomId: roomId).userInfo

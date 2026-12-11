@@ -15,15 +15,31 @@ public enum NotificationAction: Equatable, Sendable {
     case markAsRead
     /// Remind in 1 Hour: a MATRIX-207 reminder on the chat.
     case remindInOneHour
+    /// Unfollow Thread (MATRIX-286): unfollow the thread of the notified
+    /// message, with no window and no sync. The notification delegate runs
+    /// it with `ThreadFollowStore`, not with the performer.
+    case unfollowThread
 
     /// The category of a message notification.
     public static let messageCategoryIdentifier = "matrix.message"
+    /// The category of a message notification in a thread (MATRIX-286): the
+    /// message actions and Unfollow Thread on the Mac, Unfollow Thread only
+    /// on iOS.
+    public static let threadMessageCategoryIdentifier = "matrix.threadMessage"
     /// The identifier of the Reply action.
     public static let replyIdentifier = "matrix.reply"
     /// The identifier of the Mark as Read action.
     public static let markAsReadIdentifier = "matrix.markAsRead"
     /// The identifier of the Remind in 1 Hour action.
     public static let remindInOneHourIdentifier = "matrix.remindInOneHour"
+    /// The identifier of the Unfollow Thread action (MATRIX-286).
+    public static let unfollowThreadIdentifier = "matrix.unfollowThread"
+
+    /// The category of a message notification (MATRIX-286): the thread
+    /// category for a message in a thread, else the message category.
+    public static func categoryIdentifier(threadRoot: String?) -> String {
+        threadRoot == nil ? messageCategoryIdentifier : threadMessageCategoryIdentifier
+    }
 
     /// The action of a notification response.
     ///
@@ -45,6 +61,8 @@ public enum NotificationAction: Equatable, Sendable {
             self = .markAsRead
         case Self.remindInOneHourIdentifier:
             self = .remindInOneHour
+        case Self.unfollowThreadIdentifier:
+            self = .unfollowThread
         default:
             return nil
         }
@@ -163,7 +181,9 @@ public enum NotificationActionRouter {
         performer: some NotificationActionPerformer
     ) async {
         switch action {
-        case .open:
+        case .open, .unfollowThread:
+            // The notification delegate selects the chat, or unfollows the
+            // thread with `ThreadFollowStore` (MATRIX-286).
             return
         case let .reply(text):
             await performer.sendReply(text, toRoom: target.roomId, threadRoot: target.threadRoot)

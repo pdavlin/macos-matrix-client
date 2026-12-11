@@ -90,7 +90,22 @@ final class PushRegistration {
 }
 
 /// Forwards the APNs registration callbacks to `PushRegistration`.
+///
+/// MATRIX-286: it also makes `PushNotificationResponder` the notification
+/// center's delegate and registers the notification categories before the
+/// launch ends, as iOS asks. A notification action can launch the app in
+/// the background, with no scene and no session yet.
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _: UIApplication,
+        didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = PushNotificationResponder.shared
+        center.setNotificationCategories(MatrixNotifications.categories)
+        return true
+    }
+
     func application(_: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         PushRegistration.shared.didRegister(deviceToken: deviceToken)
     }

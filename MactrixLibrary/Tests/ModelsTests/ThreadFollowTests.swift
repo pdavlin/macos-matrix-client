@@ -249,6 +249,36 @@ struct ThreadFollowTests {
         #expect(cache.read(root: "$r", at: start) == .notRead)
     }
 
+    // MARK: Menu (MATRIX-286)
+
+    @Test func menuOffersUnfollowBeforeTheFirstAnswer() {
+        let control = ThreadFollowMenuRule.control(isFollowed: nil, support: .unknown)
+        #expect(control?.title == ThreadFollowControl.unfollowTitle)
+        #expect(control?.follows == false)
+    }
+
+    @Test func menuFollowsTheKnownState() {
+        #expect(ThreadFollowMenuRule.control(isFollowed: true, support: .supported)?.follows == false)
+        let notFollowed = ThreadFollowMenuRule.control(isFollowed: false, support: .supported)
+        #expect(notFollowed?.title == ThreadFollowControl.followTitle)
+        #expect(notFollowed?.follows == true)
+    }
+
+    @Test func menuHasNoItemOnAServerWithoutMSC4306() {
+        #expect(ThreadFollowMenuRule.control(isFollowed: nil, support: .unsupported) == nil)
+    }
+
+    @Test func knownStatesExpireForReadsOnly() {
+        var states = ThreadFollowKnownStates()
+        #expect(states.needsRead("$root", at: start))
+        #expect(states.isFollowed("$root") == nil)
+        states.store(isFollowed: true, root: "$root", at: start)
+        #expect(!states.needsRead("$root", at: start.addingTimeInterval(ThreadFollowKnownStates.lifetime - 1)))
+        #expect(states.needsRead("$root", at: start.addingTimeInterval(ThreadFollowKnownStates.lifetime)))
+        // The menu keeps the old answer until a new one arrives.
+        #expect(states.isFollowed("$root") == true)
+    }
+
     // MARK: Handled roots
 
     @Test func handledRootsKeepTheNewest() {

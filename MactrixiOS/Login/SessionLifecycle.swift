@@ -41,6 +41,8 @@ final class SessionLifecycle {
     @ObservationIgnored private var scenes = SceneSyncLifecycle()
     /// MATRIX-242: the last sync start or stop. The next one waits for it.
     @ObservationIgnored private var lastSyncStep: Task<Void, Never>?
+    /// MATRIX-286: the launch restore, once it started.
+    @ObservationIgnored private var restoreTask: Task<Void, Never>?
 
     private static let subsystem = Bundle.main.bundleIdentifier ?? "io.davlin.matrixclient.ios"
     private static let logger = Logger(subsystem: subsystem, category: "session")
@@ -82,7 +84,21 @@ final class SessionLifecycle {
 
     /// Restores the saved session once per launch. A failed restore shows the
     /// sign-in screen. The keychain item is kept, as on the Mac.
+    ///
+    /// MATRIX-286: the launch screen and a notification action (a background
+    /// launch) can both ask. A second call waits for the first restore, so
+    /// only one client restores.
     func restoreOnLaunch() async {
+        if let restoreTask {
+            await restoreTask.value
+            return
+        }
+        let task = Task { await restoreOnce() }
+        restoreTask = task
+        await task.value
+    }
+
+    private func restoreOnce() async {
         guard !hasFinishedRestore else { return }
         defer { hasFinishedRestore = true }
         guard appState.matrixClient == nil else { return }

@@ -161,6 +161,29 @@ struct NotificationActionTests {
         #expect(calls.isEmpty)
     }
 
+    // MARK: Unfollow Thread (MATRIX-286)
+
+    @Test func unfollowThreadIdentifierParses() {
+        #expect(action(NotificationAction.unfollowThreadIdentifier) == .unfollowThread)
+    }
+
+    /// The delegate unfollows with `ThreadFollowStore`; the router calls
+    /// nothing, so the action needs no sync.
+    @Test func unfollowThreadCallsNoPerformer() async {
+        let calls = await perform(.unfollowThread, on: NotificationTarget(roomId: "!room", eventId: "$reply", threadRoot: "$root"))
+        #expect(calls.isEmpty)
+    }
+
+    @Test func aThreadMessageGetsTheThreadCategory() {
+        #expect(NotificationAction.categoryIdentifier(threadRoot: "$root") == NotificationAction.threadMessageCategoryIdentifier)
+        #expect(NotificationAction.categoryIdentifier(threadRoot: nil) == NotificationAction.messageCategoryIdentifier)
+    }
+
+    @Test func theThreadRootTravelsInUserInfo() {
+        let target = NotificationTarget(roomId: "!room", eventId: "$reply", threadRoot: "$root")
+        #expect(NotificationTarget(userInfo: target.userInfo) == target)
+    }
+
     // MARK: Delivered notifications
 
     @Test func onlyTheChatsMessageNotificationsAreRemoved() {

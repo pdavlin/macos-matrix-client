@@ -221,6 +221,50 @@ struct ThreadFollowStoreTests {
         #expect(await server.sets.map(\.subscribed) == [true, false])
     }
 
+    // MARK: Notification action and menu (MATRIX-286)
+
+    /// Unfollow Thread on a push unfollows the notified message's thread
+    /// through the session's room lookup.
+    @Test func notificationUnfollowUnfollowsTheThread() async throws {
+        let server = FakeThreadServer(handlesMSC4306: true, subscribed: ["$root"])
+        let store = try store(suite: "ThreadFollowStoreTests.notificationUnfollow", server: server)
+        let accepted = await store.unfollow(from: NotificationTarget(roomId: "!room", eventId: "$reply", threadRoot: "$root"))
+        #expect(accepted)
+        #expect(await server.sets.map(\.root) == ["$root"])
+        #expect(await server.sets.map(\.subscribed) == [false])
+        #expect(store.isHandled("$root"))
+        #expect(store.menuStates.states.isFollowed("$root") == false)
+    }
+
+    @Test func notificationUnfollowWithNoThreadCallsNothing() async throws {
+        let server = FakeThreadServer(handlesMSC4306: true)
+        let store = try store(suite: "ThreadFollowStoreTests.notificationNoThread", server: server)
+        #expect(await !(store.unfollow(from: NotificationTarget(roomId: "!room", eventId: "$event"))))
+        #expect(await server.sets.isEmpty)
+    }
+
+    @Test func notificationUnfollowWithNoSessionCallsNothing() async throws {
+        let server = FakeThreadServer(handlesMSC4306: true)
+        let store = try store(suite: "ThreadFollowStoreTests.notificationNoSession", server: server)
+        store.configure(callsForRoom: nil, resetVersions: nil)
+        #expect(await !(store.unfollow(from: NotificationTarget(roomId: "!room", threadRoot: "$root"))))
+        #expect(await server.sets.isEmpty)
+    }
+
+    /// The menu reads a thread once for each lifetime, and a change from
+    /// the menu shows at once.
+    @Test func menuStateReadsOnceAndChangesShowAtOnce() async throws {
+        let server = FakeThreadServer(handlesMSC4306: true, subscribed: ["$root"])
+        let store = try store(suite: "ThreadFollowStoreTests.menu", server: server)
+        await store.refreshMenuState("$root", with: server.calls)
+        await store.refreshMenuState("$root", with: server.calls)
+        #expect(await server.fetches == 1)
+        #expect(store.menuStates.states.isFollowed("$root") == true)
+
+        await store.change("$root", follow: false, with: server.calls, cause: .person)
+        #expect(store.menuStates.states.isFollowed("$root") == false)
+    }
+
     // MARK: Error mapping
 
     @Test func onlyUnrecognizedIsEvidence() {

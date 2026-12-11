@@ -55,6 +55,11 @@ public final class ThreadFollowStore {
     private var handled: ThreadFollowHandledRoots
     private var cache = ThreadFollowCache()
     private var ownRootsInFlight: Set<String> = []
+    private var menuReadsInFlight: Set<String> = []
+
+    /// The last known state of each thread, for the iOS long-press menu
+    /// (MATRIX-286). Every read and every accepted change writes it.
+    public let menuStates = ThreadFollowMenuStates()
 
     /// The calls of a room, by room ID, for the notification path. Nil before
     /// `configure` and after the sign-out: the banner filter then does
@@ -96,6 +101,7 @@ public final class ThreadFollowStore {
         record = ThreadSubscriptionSupportRecord()
         handled = ThreadFollowHandledRoots()
         cache = ThreadFollowCache()
+        menuStates.removeAll()
         defaults.removeObject(forKey: supportKey)
         defaults.removeObject(forKey: handledKey)
     }
@@ -120,6 +126,7 @@ public final class ThreadFollowStore {
                 await note(.subscriptionRead)
             }
             cache.store(isFollowed: isFollowed, root: root, at: now())
+            menuStates.store(isFollowed: isFollowed, root: root, at: now())
             return isFollowed ? .followed : .notFollowed
         } catch {
             Logger.threadFollow.info("read of thread \(root, privacy: .public) failed: \(String(describing: error), privacy: .public)")
@@ -144,6 +151,7 @@ public final class ThreadFollowStore {
             await note(.changeAccepted)
             markHandled(root)
             cache.store(isFollowed: follow, root: root, at: now())
+            menuStates.store(isFollowed: follow, root: root, at: now())
             return true
         } catch {
             cache.remove(root: root)
@@ -164,6 +172,56 @@ public final class ThreadFollowStore {
     nonisolated static func evidence(for error: Error) -> ThreadSubscriptionEvidence? {
         guard case let .MatrixApi(kind, code, _, _) = error as? ClientError else { return nil }
         return kind == .unrecognized || code == "M_UNRECOGNIZED" ? .endpointUnrecognized : nil
+    }
+
+    // MARK: Menu and notification action (MATRIX-286)
+
+    /// Reads the state of `root` for the long-press menu, if the last answer
+    /// is older than `ThreadFollowKnownStates.lifetime`. A row with a thread
+    /// chip calls it when it shows. Cost: one read for each thread root for
+    /// each lifetime, none while a read of that root runs, none for a server
+    /// that refused MSC4306.
+    public func refreshMenuState(_ root: String, room: any RoomProtocol) async {
+        await refreshMenuState(root, with: ThreadSubscriptionCalls(room: room))
+    }
+
+    func refreshMenuState(_ root: String, with calls: ThreadSubscriptionCalls) async {
+        guard support != .unsupported, menuStates.states.needsRead(root, at: now()),
+              menuReadsInFlight.insert(root).inserted else { return }
+        defer { menuReadsInFlight.remove(root) }
+        _ = await read(root, with: calls)
+    }
+
+    /// Follows or unfollows `root` for Patrick: the long-press menu.
+    ///
+    /// - Returns: true if the server accepted the change.
+    @discardableResult
+    public func setFollow(_ root: String, follow: Bool, room: any RoomProtocol) async -> Bool {
+        await change(root, follow: follow, with: ThreadSubscriptionCalls(room: room), cause: .person)
+    }
+
+    /// Unfollow Thread on a notification (MATRIX-286): unfollows the thread
+    /// of `target` with the session's room lookup. It needs no sync and no
+    /// window, so it runs while the app is in the background.
+    ///
+    /// - Returns: true if the server accepted the change. False for a
+    ///   notification of a message in no thread, with no session, or for an
+    ///   unknown room.
+    @discardableResult
+    public func unfollow(from target: NotificationTarget) async -> Bool {
+        guard let root = target.threadRoot else {
+            Logger.threadFollow.error("unfollow from a notification of \(target.roomId, privacy: .public): no thread")
+            return false
+        }
+        guard let calls = callsForRoom?(target.roomId) else {
+            Logger.threadFollow.error("unfollow of thread \(root, privacy: .public): no session or no room")
+            return false
+        }
+        let accepted = await change(root, follow: false, with: calls, cause: .person)
+        if accepted {
+            Logger.threadFollow.info("unfollowed thread \(root, privacy: .public) from a notification")
+        }
+        return accepted
     }
 
     // MARK: Banner filter
@@ -252,6 +310,22 @@ public final class ThreadFollowStore {
     private static func decode<Value: Decodable>(_ type: Value.Type, from data: Data?) -> Value? {
         guard let data else { return nil }
         return try? JSONDecoder().decode(type, from: data)
+    }
+}
+
+/// The observable side of `ThreadFollowKnownStates` (MATRIX-286): a row
+/// that draws the long-press menu reads it, so the menu item changes when an
+/// answer arrives.
+@MainActor @Observable
+public final class ThreadFollowMenuStates {
+    public private(set) var states = ThreadFollowKnownStates()
+
+    func store(isFollowed: Bool, root: String, at now: Date) {
+        states.store(isFollowed: isFollowed, root: root, at: now)
+    }
+
+    func removeAll() {
+        states = ThreadFollowKnownStates()
     }
 }
 

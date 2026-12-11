@@ -221,6 +221,68 @@ public struct ThreadFollowControl: Equatable, Sendable {
     }
 }
 
+// MARK: - Menu (MATRIX-286)
+
+/// The last known follow state of each thread root, for the Follow item of
+/// the iOS long-press menu (MATRIX-286).
+///
+/// A menu is built at once, and the state needs a server read. So a row
+/// with a thread chip asks for a read when it shows, and the menu draws the
+/// last answer. An answer holds for `lifetime`: an SDK follow (an own reply,
+/// a mention) shows after that, or at once after a change from the app.
+public struct ThreadFollowKnownStates: Equatable, Sendable {
+    public static let lifetime: TimeInterval = 5 * 60
+    /// Above this count, a write removes the expired entries.
+    static let limit = 500
+
+    private struct Entry: Equatable, Sendable {
+        let isFollowed: Bool
+        let readAt: Date
+    }
+
+    private var entries: [String: Entry] = [:]
+
+    public init() {}
+
+    /// The last answer for `root`, at any age, or nil if none.
+    public func isFollowed(_ root: String) -> Bool? {
+        entries[root]?.isFollowed
+    }
+
+    /// True if `root` has no answer younger than `lifetime`.
+    public func needsRead(_ root: String, at now: Date) -> Bool {
+        guard let entry = entries[root] else { return true }
+        return now.timeIntervalSince(entry.readAt) >= Self.lifetime
+    }
+
+    public mutating func store(isFollowed: Bool, root: String, at now: Date) {
+        entries[root] = Entry(isFollowed: isFollowed, readAt: now)
+        if entries.count > Self.limit {
+            entries = entries.filter { now.timeIntervalSince($0.value.readAt) < Self.lifetime }
+        }
+    }
+}
+
+/// The Follow item of the iOS long-press menu of a thread root (MATRIX-286).
+public enum ThreadFollowMenuRule {
+    /// The item for a thread, or nil for no item.
+    ///
+    /// - Parameters:
+    ///   - isFollowed: the last known state (`ThreadFollowKnownStates`), or
+    ///     nil before the first answer.
+    ///   - support: the server's MSC4306 support. A server that refused the
+    ///     endpoint gets no item.
+    /// - Returns: "Unfollow Thread" for a followed thread and for a thread
+    ///   with no answer yet, because Unfollow always stops the thread's
+    ///   notifications (an unfollow of a thread that the account does not
+    ///   follow changes nothing). "Follow Thread" for a thread that the
+    ///   account does not follow.
+    public static func control(isFollowed: Bool?, support: ThreadSubscriptionSupport) -> ThreadFollowControl? {
+        guard support != .unsupported else { return nil }
+        return ThreadFollowControl(state: isFollowed == false ? .notFollowed : .followed)
+    }
+}
+
 // MARK: - Banner filter
 
 /// Whether an in-process notification shows a banner, by the thread's follow

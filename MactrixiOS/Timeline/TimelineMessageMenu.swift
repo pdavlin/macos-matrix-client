@@ -1,5 +1,7 @@
 import Core
+import MatrixRustSDK
 import Models
+import OSLog
 import SwiftUI
 import UI
 import UIKit
@@ -49,6 +51,36 @@ struct TimelineMenuActionButton: View {
         ) {
             perform(action)
         }
+    }
+}
+
+/// "Unfollow Thread" or "Follow Thread" in the long-press menu of a thread
+/// root (MATRIX-286), by the last known state (`ThreadFollowMenuRule`). It
+/// reads the store's observable states, so the item changes when a read
+/// arrives. The change goes through `ThreadFollowStore`, as the thread
+/// screen's bell does.
+struct TimelineThreadFollowButton: View {
+    let root: String
+    let room: MatrixRustSDK.Room
+
+    var body: some View {
+        let store = ThreadFollowStore.shared
+        let isFollowed = store.menuStates.states.isFollowed(root)
+        if let control = ThreadFollowMenuRule.control(isFollowed: isFollowed, support: store.support) {
+            Button(control.title, systemImage: control.follows ? "bell" : "bell.slash") {
+                Logger.timelineIOS.info("thread \(root, privacy: .public): \(control.title, privacy: .public) from the menu")
+                let room = room
+                Task { await store.setFollow(root, follow: control.follows, room: room) }
+            }
+        }
+    }
+
+    /// Reads the state of the thread of `root` for the menu, at most once
+    /// for each `ThreadFollowKnownStates.lifetime`. A row with a thread chip
+    /// calls it when it shows.
+    static func refresh(root: String?, room: MatrixRustSDK.Room?) async {
+        guard let root, let room else { return }
+        await ThreadFollowStore.shared.refreshMenuState(root, room: room)
     }
 }
 

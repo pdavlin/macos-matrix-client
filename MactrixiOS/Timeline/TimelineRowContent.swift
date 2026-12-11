@@ -230,19 +230,6 @@ extension TimelineTextEvent {
     var threadSummary: (any Models.ThreadSummary)? { nil }
 }
 
-/// A reaction pill reduced to its key and tally, for non-SDK rows.
-struct TimelineReactionPill: Models.Reaction {
-    struct Sender: Models.ReactionSenderData {
-        let senderId: String
-        let date: Date
-    }
-
-    let key: String
-    let senders: [Sender]
-
-    var id: String { key }
-}
-
 /// Message actions for rows that take none from the shared views: the DEBUG
 /// fixture and the timeline gate. Pins are outside the iOS fence (E-APP-05
 /// §8). SDK rows take reactions (MATRIX-249).
@@ -327,6 +314,12 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
               )
         else { return nil }
         return summary
+    }
+
+    /// The root of the menu's Follow item (MATRIX-286): a sent message with a chip, else nil.
+    private var followRoot: String? {
+        guard chipThreadSummary != nil, case let .eventId(eventId) = event.eventOrTransactionId else { return nil }
+        return eventId
     }
 
     /// Whether the row is the root of the thread screen that shows it: it
@@ -439,6 +432,10 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
                         UI.MessageThreadSummary(summary: threadSummary, imageLoader: context.imageLoader) {
                             context.openThread(.chip(rootEventId: event.eventOrTransactionId.id))
                         }
+                        // MATRIX-286: the state of the menu's Follow item.
+                        .task(id: followRoot) {
+                            await TimelineThreadFollowButton.refresh(root: followRoot, room: context.timeline?.room.room)
+                        }
                     }
                 }
             }
@@ -454,6 +451,9 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
             TimelineReactionMenuSection(subject: subject, reactions: event.reactions, context: context, perform: perform)
             ForEach(replyActions, id: \.self) { action in
                 TimelineMenuActionButton(action: action, perform: perform)
+            }
+            if let followRoot, let room = context.timeline?.room.room {
+                TimelineThreadFollowButton(root: followRoot, room: room)
             }
             // MATRIX-252: Edit after the replies, Delete last after a
             // divider, as in the Mac menu.

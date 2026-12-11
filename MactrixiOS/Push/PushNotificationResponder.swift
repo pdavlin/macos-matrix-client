@@ -1,0 +1,46 @@
+import Core
+import OSLog
+import UserNotifications
+
+/// MATRIX-286: the notification center's delegate of the iOS app, from the
+/// launch on. It forwards each call to the session's `MatrixNotifications`.
+///
+/// A notification action, such as Unfollow Thread on a thread push, can
+/// launch the app in the background: no scene connects, so the launch screen
+/// does not restore the session. Before it forwards a response, the
+/// responder restores the session if none exists
+/// (`SessionLifecycle.restoreOnLaunch()`, which runs once). Sync does not
+/// start for it: sync waits for a scene in the foreground (MATRIX-242). iOS
+/// keeps the app running until the response method returns.
+@MainActor
+final class PushNotificationResponder: NSObject {
+    static let shared = PushNotificationResponder()
+
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "io.davlin.matrixclient.ios", category: "push")
+
+    private var model: RootViewModel {
+        RootViewModel.shared
+    }
+}
+
+extension PushNotificationResponder: @MainActor UNUserNotificationCenterDelegate {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if model.appState.matrixClient == nil {
+            await model.session.restoreOnLaunch()
+        }
+        guard let notifications = model.appState.matrixClient?.notifications else {
+            Self.logger.error("notification response \(response.actionIdentifier, privacy: .public): no session")
+            return
+        }
+        await notifications.userNotificationCenter(center, didReceive: response)
+    }
+
+    /// A push that arrives before the session exists shows.
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        guard let notifications = model.appState.matrixClient?.notifications else { return [.banner, .list, .sound] }
+        return await notifications.userNotificationCenter(center, willPresent: notification)
+    }
+}

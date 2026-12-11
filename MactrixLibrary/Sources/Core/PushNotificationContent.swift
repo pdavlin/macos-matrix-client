@@ -22,6 +22,9 @@ public enum PushNotificationContent {
         let plan: CommunicationNotificationPlan?
         /// The client that resolved the push, kept for the avatar downloads.
         let service: NotificationServiceClient
+        /// MATRIX-286: the pushed message: its room, its event, and the
+        /// root of its thread.
+        let target: NotificationTarget
 
         /// Whether the push shows as a banner. False: the Notification
         /// Center list only.
@@ -33,8 +36,13 @@ public enum PushNotificationContent {
         /// Puts the resolved text and the presentation on `content`. A
         /// list-only push has no sound and the passive interruption level,
         /// so iOS shows no banner and does not light the screen.
+        ///
+        /// MATRIX-286: a message in a thread also gets the thread category
+        /// (Unfollow Thread) and the target in its `userInfo`, which the
+        /// app's notification delegate reads.
         public func apply(to content: UNMutableNotificationContent) {
             PushNotificationContent.apply(display, presentation: presentation, to: content)
+            PushNotificationContent.apply(target, to: content)
         }
     }
 
@@ -50,6 +58,17 @@ public enum PushNotificationContent {
         case .listOnly:
             content.sound = nil
             content.interruptionLevel = .passive
+        }
+    }
+
+    /// MATRIX-286: the target's keys in `userInfo`, and the thread category
+    /// for a message in a thread. The other keys of the push stay.
+    static func apply(_ target: NotificationTarget, to content: UNMutableNotificationContent) {
+        for (key, value) in target.userInfo {
+            content.userInfo[key] = value
+        }
+        if target.threadRoot != nil {
+            content.categoryIdentifier = NotificationAction.threadMessageCategoryIdentifier
         }
     }
 
@@ -72,7 +91,8 @@ public enum PushNotificationContent {
                     display: NotificationDisplay(summary: item.summary(roomID: payload.roomID)),
                     presentation: PushPresentation.presentation(decision: decision, isNoisy: item.isNoisy),
                     plan: item.communicationPlan(roomID: payload.roomID),
-                    service: service
+                    service: service,
+                    target: item.target(roomID: payload.roomID, eventID: payload.eventID)
                 )
             case .eventNotFound:
                 Logger.notification.warning("push: event not found, showing the generic content")
@@ -169,6 +189,13 @@ public enum PushNotificationContent {
 }
 
 extension NotificationItem {
+    /// MATRIX-286: the pushed message, with the root of its thread. An
+    /// invite is in no thread.
+    func target(roomID: String, eventID: String) -> NotificationTarget {
+        guard case let .timeline(event: event) = event else { return NotificationTarget(roomId: roomID, eventId: eventID) }
+        return NotificationTarget(roomId: roomID, eventId: eventID, threadRoot: event.threadRootEventId() ?? threadId)
+    }
+
     /// MATRIX-284: the communication plan of a pushed message, or nil for
     /// an invite. The extension does not read merged chats: the push shows
     /// the room, as its title does.
