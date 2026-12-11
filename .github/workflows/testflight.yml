@@ -67,7 +67,10 @@ jobs:
       # Automatic signing with the API key: Xcode gets the certificates and
       # profiles it needs (-allowProvisioningUpdates). CURRENT_PROJECT_VERSION
       # applies to the app and its notification extension, so both bundles
-      # carry the same CFBundleVersion.
+      # carry the same CFBundleVersion. The runner keychain is empty, so this
+      # step makes a new Apple Development certificate ("Created via API")
+      # each run. The step "Revoke this run's development certificate"
+      # removes it again (MATRIX-289).
       - name: Archive (MactrixiOS, Release)
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -92,6 +95,16 @@ jobs:
             echo "::endgroup::"
             exit "$status"
           fi
+      # MATRIX-289: show the signing identity and the entitlements of the
+      # archived app and its notification extension.
+      - name: Show archive signatures and entitlements
+        run: |
+          app="$ARCHIVE_PATH/Products/Applications/Round.app"
+          for bundle in "$app" "$app/PlugIns/MactrixNotificationService.appex"; do
+            echo "== ${bundle#"$ARCHIVE_PATH/"}"
+            codesign -dvv "$bundle" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier)='
+            codesign -d --entitlements - "$bundle"
+          done
       # Export with method app-store-connect and destination upload: Xcode
       # signs for distribution (cloud-managed certificate) and uploads the
       # build to App Store Connect. testFlightInternalTestingOnly keeps the
@@ -138,6 +151,22 @@ jobs:
           tool="$RUNNER_TEMP/asc-add-build-to-group"
           swiftc -O -o "$tool" ci/asc-add-build-to-group.swift
           "$tool" --self-test
+          "$tool"
+      # MATRIX-289: the archive step made an Apple Development certificate
+      # whose private key exists only on this runner. Revoke it, or the
+      # account reaches its certificate limit after about a dozen runs. The
+      # tool revokes only a certificate whose identity is in this runner's
+      # keychain and whose App Store Connect serial and content are the same
+      # certificate (ci/asc-revoke-run-certificate.swift). It runs also after
+      # a failed or cancelled step.
+      - name: Revoke this run's development certificate
+        if: always()
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          tool="$RUNNER_TEMP/asc-revoke-run-certificate"
+          swiftc -O -o "$tool" ci/asc-revoke-run-certificate.swift
           "$tool"
       - name: Remove App Store Connect API key
         if: always()
