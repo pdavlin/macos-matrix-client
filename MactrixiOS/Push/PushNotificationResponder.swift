@@ -1,4 +1,5 @@
 import Core
+import Models
 import OSLog
 import UserNotifications
 
@@ -12,6 +13,12 @@ import UserNotifications
 /// (`SessionLifecycle.restoreOnLaunch()`, which runs once). Sync does not
 /// start for it: sync waits for a scene in the foreground (MATRIX-242). iOS
 /// keeps the app running until the response method returns.
+///
+/// MATRIX-287: a tap on the notification itself opens its chat. The
+/// responder keeps the tap in the app model (`RootViewModel.notificationOpen`)
+/// and a signed-in scene opens it (`SignedInRoomNavigation`), also when the
+/// tap launched the app. The tap brings a scene forward, and that scene's
+/// launch screen restores the session.
 @MainActor
 final class PushNotificationResponder: NSObject {
     static let shared = PushNotificationResponder()
@@ -25,6 +32,15 @@ final class PushNotificationResponder: NSObject {
 
 extension PushNotificationResponder: @MainActor UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            guard let target = NotificationTarget(userInfo: response.notification.request.content.userInfo) else {
+                Self.logger.error("notification tap: no room id")
+                return
+            }
+            Self.logger.info("notification tap: \(target.roomId, privacy: .private)")
+            model.notificationOpen.receive(target)
+            return
+        }
         if model.appState.matrixClient == nil {
             await model.session.restoreOnLaunch()
         }

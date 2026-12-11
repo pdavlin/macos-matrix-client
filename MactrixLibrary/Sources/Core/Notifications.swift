@@ -16,6 +16,9 @@ import UserNotifications
     /// (MATRIX-207). It shows even for the chat on screen (MATRIX-215).
     public nonisolated static let reminderUserInfoKey = NotificationTarget.reminderKey
 
+    /// The room of the last notification click, until a Mac window opens
+    /// it. MATRIX-287: the iOS app does not read it; its notification
+    /// delegate keeps a tap in the app model.
     public var selectedRoomId: String?
 
     /// MATRIX-215: the key window's state, or nil when no Mactrix window is

@@ -1,4 +1,5 @@
 import Core
+import Models
 import SwiftUI
 
 /// Placeholder root for the iOS shell (MATRIX-82). It shows the Core session
@@ -12,7 +13,12 @@ struct RootView: View {
         // list navigation.
         SessionGate(session: model.session) { banner in
             if let matrixClient = model.appState.matrixClient {
-                SignedInRoomNavigation(matrixClient: matrixClient, sentURL: sentURL, banner: banner) {
+                SignedInRoomNavigation(
+                    matrixClient: matrixClient,
+                    sentURL: sentURL,
+                    notificationOpen: notificationOpen,
+                    banner: banner
+                ) {
                     await model.session.retrySync()
                 }
             } else {
@@ -28,6 +34,12 @@ struct RootView: View {
 
     private var sentURL: Binding<URL?> {
         Binding(get: { model.sentURL }, set: { model.sentURL = $0 })
+    }
+
+    /// MATRIX-287: a notification tap waits in the model, as a sent URL
+    /// does, until the signed-in shell opens it.
+    private var notificationOpen: Binding<NotificationOpenInbox> {
+        Binding(get: { model.notificationOpen }, set: { model.notificationOpen = $0 })
     }
 
     private var signedOut: some View {

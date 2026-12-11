@@ -1,6 +1,7 @@
 import Core
 import MatrixRustSDK
 import Models
+import OSLog
 import SwiftUI
 import UI
 import UIKit
@@ -31,6 +32,11 @@ import UIKit
 /// the room at the event (`MatrixLinkNavigator`). So does a `matrix:` URI
 /// that another app sends.
 ///
+/// MATRIX-287: a tap on a notification opens its chat, and for a message in
+/// a thread, the thread, through the Matrix link path. The tap waits in the
+/// app model until this scene is active, the session's store knows the
+/// room, and the merged chats are read (`NotificationOpenRoute`).
+///
 /// MATRIX-277: the rail drawer (iPhone) and the rail menu (iPad) pick the
 /// Inbox, a space, or a label, as the Mac rail does. The choice and the
 /// list filter combine through the Mac sidebar's rules: the rail chooses a
@@ -40,6 +46,9 @@ struct SignedInRoomNavigation: View {
     /// A `matrix:` URI that the system sent the app, or nil. The shell opens
     /// it and sets it to nil.
     @Binding var sentURL: URL?
+    /// A notification tap that no scene opened yet (MATRIX-287). The shell
+    /// opens it when it can decide it.
+    @Binding var notificationOpen: NotificationOpenInbox
     /// The verification and recovery banner over the room list (MATRIX-274).
     let banner: SessionSecurityBanner?
     /// Starts sync again, for the sync line's Retry.
@@ -50,11 +59,13 @@ struct SignedInRoomNavigation: View {
     init(
         matrixClient: MatrixClient,
         sentURL: Binding<URL?>,
+        notificationOpen: Binding<NotificationOpenInbox>,
         banner: SessionSecurityBanner?,
         retrySync: @escaping @MainActor () async -> Void
     ) {
         self.matrixClient = matrixClient
         _sentURL = sentURL
+        _notificationOpen = notificationOpen
         self.banner = banner
         self.retrySync = retrySync
         _linkNavigator = State(initialValue: MatrixLinkNavigator(client: matrixClient))
@@ -109,6 +120,17 @@ struct SignedInRoomNavigation: View {
             self.sentURL = nil
             linkNavigator.openSentURL(sentURL)
         }
+        // MATRIX-287: a notification tap, decided again when what it waits
+        // for changes.
+        .onChange(of: notificationOpen.pending, initial: true) {
+            openNotification()
+        }
+        .onChange(of: RoomListLoading.isLoading(matrixClient.roomListServiceState)) {
+            openNotification()
+        }
+        .onChange(of: matrixClient.mergedChats?.hasRead) {
+            openNotification()
+        }
         .onChange(of: storedFilter, initial: true) {
             applyFilter()
         }
@@ -126,6 +148,7 @@ struct SignedInRoomNavigation: View {
         .onChange(of: scenePhase) {
             guard scenePhase == .active else { return }
             applyFilter()
+            openNotification()
             // MATRIX-248: merged chats and inbox states have no change
             // listener. The Mac reads them again when a window becomes
             // active; the phone does when the scene becomes active. The
@@ -221,6 +244,35 @@ struct SignedInRoomNavigation: View {
 
     private func applyFilter() {
         matrixClient.setChatListFilter(ChatListFilter.iosChoice(restoring: storedFilter), labelRooms: narrowingRoomIds)
+    }
+
+    /// Opens the waiting notification tap (MATRIX-287): its chat, or
+    /// nothing for a room the account does not know. Only an active scene
+    /// takes the tap: the tap brings one forward. With two active scenes
+    /// (iPad), the first scene that decides takes it.
+    private func openNotification() {
+        guard scenePhase == .active else { return }
+        let merges = matrixClient.mergedChats
+        let route = notificationOpen.take { target in
+            NotificationOpenRoute.make(
+                target: target,
+                knowsRoom: knowsRoom(target.roomId),
+                hasReadMergedChats: merges?.hasRead ?? false,
+                isRoomListLoaded: !RoomListLoading.isLoading(matrixClient.roomListServiceState),
+                document: merges?.document ?? MergedChatDocument()
+            )
+        }
+        guard let route else { return }
+        Logger.roomList.info("notification tap: \(String(describing: route), privacy: .private)")
+        if case let .open(chat, focus) = route {
+            linkNavigator.open(chat, focus: focus)
+        }
+    }
+
+    /// Whether the session knows `roomID`: a room of the list, or a room in
+    /// the SDK's store that the list has not delivered.
+    private func knowsRoom(_ roomID: String) -> Bool {
+        matrixClient.rooms.contains { $0.id == roomID } || (try? matrixClient.client.getRoom(roomId: roomID)) != nil
     }
 
     /// A search result outside the loaded list: the Mac's fallback for a

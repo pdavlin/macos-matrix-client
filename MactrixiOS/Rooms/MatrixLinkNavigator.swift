@@ -84,6 +84,19 @@ final class MatrixLinkNavigator {
         }
     }
 
+    /// MATRIX-287: opens the chat of a notification tap, the way a link
+    /// opens a room: pushed on iPhone, selected on iPad. With a focus, the
+    /// room screen or the merged chat screen opens the thread.
+    ///
+    /// - Parameters:
+    ///   - chat: the room, or the merged chat that holds it
+    ///     (`NotificationOpenRoute`).
+    ///   - focus: the thread message to show, or nil for the chat only.
+    func open(_ chat: ChatSelection, focus: MatrixLinkEventFocus?) {
+        pendingFocus = focus
+        roomRequest = RoomOpenRequest(roomID: chat.itemId)
+    }
+
     /// Takes the pending event when its room is `roomId`. The request is
     /// then gone.
     func takeFocus(inRoom roomId: String) -> MatrixLinkEventFocus? {

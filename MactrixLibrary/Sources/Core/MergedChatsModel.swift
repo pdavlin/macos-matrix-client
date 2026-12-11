@@ -30,6 +30,11 @@ public final class MergedChatsModel {
     /// understand is not overwritten.
     public private(set) var isEditable = true
 
+    /// MATRIX-287: true after the first read of the store, also when it
+    /// held no merged chats. A notification tap waits for it, so a member
+    /// room does not open on its own.
+    public private(set) var hasRead = false
+
     @ObservationIgnored private let client: ClientProtocol
     @ObservationIgnored private var echoGate = MergedChatEchoGate()
     @ObservationIgnored private var writeQueue: Task<Void, Never>?
@@ -67,6 +72,9 @@ public final class MergedChatsModel {
             )
         }
 
+        if !hasRead {
+            hasRead = true
+        }
         let document = result.document
         if document != self.document {
             self.document = document

@@ -1,5 +1,6 @@
 import Core
 import Foundation
+import Models
 import Observation
 
 /// The session state the placeholder root view shows. MATRIX-83 replaces the
@@ -42,6 +43,9 @@ final class RootViewModel {
     /// MATRIX-257: a `matrix:` URI that the system sent the app, until the
     /// signed-in shell opens it.
     var sentURL: URL?
+    /// MATRIX-287: a tap on a notification, until a signed-in scene opens
+    /// its chat. `PushNotificationResponder` sets it.
+    var notificationOpen = NotificationOpenInbox()
 
     init(appState: AppState) {
         self.appState = appState
