@@ -118,6 +118,7 @@ jobs:
             exit "$status"
           fi
       - name: Test iOS (Simulator)
+        timeout-minutes: 30
         run: |
           set -o pipefail
           destination="$(scripts/ios-sim-destination.sh)"
@@ -126,6 +127,7 @@ jobs:
             -scheme MactrixiOS \
             -project Mactrix.xcodeproj \
             -destination "$destination" \
+            -test-timeouts-enabled YES \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee ios-test.log | xcbeautify --renderer github-actions || status=$?
           if [ "${status:-0}" -ne 0 ]; then
             echo "::group::Raw xcodebuild output (tail of ios-test.log)"

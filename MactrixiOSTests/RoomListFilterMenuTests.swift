@@ -29,6 +29,13 @@ final class RoomListFilterMenuTests: XCTestCase {
 
     private var window: UIWindow?
 
+    /// Each test ends in seconds. With test timeouts on, a test that
+    /// hangs fails after one minute, not when the CI job is cancelled.
+    override func setUp() {
+        super.setUp()
+        executionTimeAllowance = 60
+    }
+
     // MARK: Tap
 
     func testATapShowsTheChoicesOnIPhone() throws {
@@ -142,6 +149,7 @@ final class RoomListFilterMenuTests: XCTestCase {
         addTeardownBlock { @MainActor in
             controller.dismiss(animated: false)
             window.isHidden = true
+            self.window = nil
         }
         XCTAssertTrue(waitUntil { self.filterButton != nil }, "the filter button is not in the toolbar")
         return try XCTUnwrap(filterButton)
@@ -160,11 +168,20 @@ final class RoomListFilterMenuTests: XCTestCase {
         return controller
     }
 
+    /// A plain loop, not `subviews.lazy.compactMap { … }.first`: the lazy
+    /// `first` runs the closure more than once for the subview that has the
+    /// button, so each level of depth multiplied the search, and the deep
+    /// iPad layout kept the main thread busy for minutes (CI hung on it).
     private static func filterButton(in view: UIView) -> RoomListFilterUIButton? {
         if let button = view as? RoomListFilterUIButton {
             return button
         }
-        return view.subviews.lazy.compactMap { filterButton(in: $0) }.first
+        for subview in view.subviews {
+            if let button = filterButton(in: subview) {
+                return button
+            }
+        }
+        return nil
     }
 
     private func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
