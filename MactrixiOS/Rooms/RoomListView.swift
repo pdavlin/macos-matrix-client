@@ -211,32 +211,6 @@ struct RoomSearchRow: View {
     }
 }
 
-/// The toolbar menu that picks the list filter (MATRIX-247): Inbox, Low
-/// Priority, and (MATRIX-248) Archived and Snoozed. The icon fills while
-/// the list shows a filter other than the Inbox.
-struct RoomListFilterMenu: View {
-    let filter: Binding<ChatListFilter>
-
-    var body: some View {
-        Menu {
-            Picker("Show", selection: filter) {
-                ForEach(ChatListFilter.iosChoices) { choice in
-                    Label(choice.title, systemImage: choice.systemImage)
-                        .tag(choice)
-                }
-            }
-        } label: {
-            Label(
-                "Filter",
-                systemImage: filter.wrappedValue == .inbox
-                    ? "line.3.horizontal.decrease.circle"
-                    : "line.3.horizontal.decrease.circle.fill"
-            )
-        }
-        .accessibilityIdentifier("chatListFilterMenu")
-    }
-}
-
 struct RoomListEmptyState: View {
     let isLoading: Bool
     var filter: ChatListFilter = .inbox
@@ -251,6 +225,9 @@ struct RoomListEmptyState: View {
             .accessibilityIdentifier("roomListLoading")
         } else {
             switch filter {
+            case .unread:
+                // MATRIX-290.
+                empty("No Unread Chats", description: "Chats with unread messages appear here.")
             case .lowPriority:
                 empty("No Low Priority Chats", description: "Chats marked as low priority appear here.")
             case .archived:
@@ -259,7 +236,7 @@ struct RoomListEmptyState: View {
                 empty("No Archived Chats", description: "Chats you archive on your Mac appear here.")
             case .snoozed:
                 empty("No Snoozed Chats", description: "Chats you snooze on your Mac appear here.")
-            case .inbox, .unread, .unanswered, .drafts, .people, .groups:
+            case .inbox, .unanswered, .drafts, .people, .groups:
                 ContentUnavailableView(
                     "No Rooms",
                     systemImage: "bubble.left.and.bubble.right",

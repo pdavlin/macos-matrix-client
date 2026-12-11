@@ -118,8 +118,16 @@ public extension ChatListFilter {
     /// The filters the iOS chat list offers in its toolbar menu. iOS has no
     /// rail, so it offers the views that together hold every chat: the
     /// Inbox and Low Priority, and (MATRIX-248) Archived and Snoozed, the
-    /// chats the Mac's inbox state takes out of the other two.
-    static let iosChoices: [ChatListFilter] = [.inbox, .lowPriority, .archived, .snoozed]
+    /// chats the Mac's inbox state takes out of the other two. MATRIX-290:
+    /// and Unread, right after the Inbox.
+    static let iosChoices: [ChatListFilter] = [.inbox, .unread, .lowPriority, .archived, .snoozed]
+
+    /// The filter a long-press on the iOS filter button shows (MATRIX-290):
+    /// Unread, or the Inbox when Unread shows, so a second long-press
+    /// returns to the Inbox.
+    var iosLongPressChoice: ChatListFilter {
+        self == .unread ? .inbox : .unread
+    }
 
     /// The filter an iOS scene restores from its stored raw value: the
     /// stored filter if iOS offers it, else the Inbox.

@@ -9,7 +9,7 @@ import XCTest
 /// list and its empty state, the Snoozed list (MATRIX-268: the "Snoozed
 /// until" note under each name) and its empty state, and the search
 /// results with a merged chat and the archived and snoozed marks, in light
-/// and dark.
+/// and dark. MATRIX-290: the Unread empty state and the filter choices.
 ///
 /// The references hold for one simulator runtime and device
 /// (`SnapshotRuntime`, in `ThreadSnapshotTests.swift`); another runtime, as
@@ -63,6 +63,22 @@ final class RoomListInboxSnapshotTests: XCTestCase {
         assertSnapshot(of: emptyShell(.snoozed), as: image(.light), named: "light")
     }
 
+    // MARK: Unread (MATRIX-290)
+
+    func testNoUnreadChats() {
+        assertSnapshot(of: emptyShell(.unread), as: image(.light), named: "light")
+    }
+
+    /// The filter button's choices, as its popover shows them, with
+    /// Unread shown.
+    func testFilterChoicesLight() {
+        assertSnapshot(of: filterChoices(), as: image(.light), named: "light")
+    }
+
+    func testFilterChoicesDark() {
+        assertSnapshot(of: filterChoices(), as: image(.dark), named: "dark")
+    }
+
     // MARK: Search marks
 
     func testSearchResultsWithMarksLight() {
@@ -100,6 +116,11 @@ final class RoomListInboxSnapshotTests: XCTestCase {
         inbox.snooze(["!dm2"], until: now.addingTimeInterval(3600), at: now)
         inbox.snooze(["!seth-wa", "!seth-signal"], until: now.addingTimeInterval(24 * 3600), at: now)
         return shell(filter: .snoozed, chats: Item.chats(Self.rooms, inbox: inbox, filter: .snoozed))
+    }
+
+    private func filterChoices() -> some View {
+        RoomListFilterChoices(selection: .unread) { _ in }
+            .background(Color(.systemBackground))
     }
 
     private func emptyShell(_ filter: ChatListFilter) -> some View {
