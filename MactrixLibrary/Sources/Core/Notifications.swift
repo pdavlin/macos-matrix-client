@@ -238,6 +238,15 @@ extension MatrixNotifications: MatrixRustSDK.SyncNotificationListener {
 
 public extension MatrixNotifications {
     func sendNotification(notification: MatrixRustSDK.NotificationItem, roomId: String) async {
+        // MATRIX-286: a mention in a thread follows the thread, also in a
+        // chat that shows no banner. It does not wait for the server.
+        if case let .timeline(event: event) = notification.event {
+            ThreadFollowStore.shared.notificationArrived(
+                roomId: roomId,
+                threadRoot: event.threadRootEventId() ?? notification.threadId,
+                hasMention: notification.hasMention
+            )
+        }
         let decision = await NotificationDecision.decide(
             isMutedByLabel: labelMutedRoomIds.contains(roomId),
             isLowPriority: isLowPriority(roomId),

@@ -187,8 +187,9 @@ public enum ThreadFollowState: Equatable, Sendable {
 public struct ThreadFollowControl: Equatable, Sendable {
     public static let followTitle = "Follow Thread"
     public static let unfollowTitle = "Unfollow Thread"
-    /// The tooltip is the title (Patrick, 2026-12-08). The #6735 limit (in All Messages rooms
-    /// and DMs the next reply follows again) is no longer shown in the app.
+    /// The tooltip is the title (Patrick, 2026-12-08). MATRIX-286: the #6735
+    /// limit (in All Messages rooms and DMs the next reply followed again) is
+    /// gone: the SDK no longer follows by itself (`ThreadAutoFollowRule`).
     public static let followHelp = followTitle
     public static let unfollowHelp = unfollowTitle
 

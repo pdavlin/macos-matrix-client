@@ -54,7 +54,7 @@ public final class ThreadFollowStore {
     private var record: ThreadSubscriptionSupportRecord
     private var handled: ThreadFollowHandledRoots
     private var cache = ThreadFollowCache()
-    private var ownRootsInFlight: Set<String> = []
+    private var autoFollowsInFlight: Set<String> = []
     private var menuReadsInFlight: Set<String> = []
 
     /// The last known state of each thread, for the iOS long-press menu
@@ -72,8 +72,9 @@ public final class ThreadFollowStore {
     enum ChangeCause {
         /// Patrick, with the Follow control.
         case person
-        /// The own-root rule.
-        case ownRootRule
+        /// An auto-follow rule (`ThreadAutoFollowRule`, MATRIX-286): an own
+        /// message, a mention, or the own-root rule.
+        case rule
     }
 
     init(defaults: UserDefaults = .standard, keyPrefix: String = "threadFollow", now: @escaping () -> Date = Date.init) {
@@ -242,29 +243,58 @@ public final class ThreadFollowStore {
         return decision != .drop
     }
 
-    // MARK: Own root rule
+    // MARK: Auto follow (MATRIX-286)
 
     /// The first reply to the own message `root` arrived (`OwnRootReplyWatch`):
-    /// applies `OwnRootFollowRule`.
+    /// applies the own-root rule.
     func firstReplyArrived(toOwnRoot root: String, with calls: ThreadSubscriptionCalls) async {
-        guard ownRootsInFlight.insert(root).inserted else { return }
-        defer { ownRootsInFlight.remove(root) }
+        await autoFollow(root, trigger: .firstReplyToOwnRoot, with: calls)
+    }
 
-        var decision = OwnRootFollowRule.decide(support: support, isHandled: isHandled(root), read: .notRead)
+    /// The account sent a message in the thread of `root` from Round: follows
+    /// the thread (`ThreadAutoFollowRule.Trigger.ownMessage`). The send paths
+    /// call it once the send queue has the message. It does not wait.
+    public func ownMessageQueued(inThread root: String, room: any RoomProtocol) {
+        let calls = ThreadSubscriptionCalls(room: room)
+        Task { await autoFollow(root, trigger: .ownMessage, with: calls) }
+    }
+
+    /// A notification of `roomId` arrived: follows the thread of a message
+    /// that mentions the account (`ThreadAutoFollowRule.Trigger.mention`).
+    /// It does not wait, so the banner does not wait for the server.
+    public func notificationArrived(roomId: String, threadRoot: String?, hasMention: Bool?) {
+        guard let root = ThreadAutoFollowRule.mentionedThread(threadRoot: threadRoot, hasMention: hasMention),
+              let calls = callsForRoom?(roomId) else { return }
+        Task { await autoFollow(root, trigger: .mention, with: calls) }
+    }
+
+    /// Applies `ThreadAutoFollowRule` for `trigger`. One run for each root at
+    /// a time.
+    func autoFollow(_ root: String, trigger: ThreadAutoFollowRule.Trigger, with calls: ThreadSubscriptionCalls) async {
+        guard autoFollowsInFlight.insert(root).inserted else { return }
+        defer { autoFollowsInFlight.remove(root) }
+
+        // An own message reads the cache only. The other triggers read the
+        // server: the rule writes.
+        let first: ThreadFollowRead = trigger == .ownMessage ? cache.read(root: root, at: now()) : .notRead
+        var decision = ThreadAutoFollowRule.decide(trigger, support: support, isHandled: isHandled(root), read: first)
         if decision == .readFollowState {
-            // A fresh read, not the cache: the rule writes.
             let read = await read(root, with: calls)
-            decision = OwnRootFollowRule.decide(support: support, isHandled: isHandled(root), read: read)
+            decision = ThreadAutoFollowRule.decide(trigger, support: support, isHandled: isHandled(root), read: read)
         }
         switch decision {
         case .follow:
-            if await change(root, follow: true, with: calls, cause: .ownRootRule) {
-                Logger.threadFollow.info("followed the thread of own message \(root, privacy: .public) at its first reply")
+            if await change(root, follow: true, with: calls, cause: .rule) {
+                Logger.threadFollow.info(
+                    "followed thread \(root, privacy: .public): \(String(describing: trigger), privacy: .public)"
+                )
             }
         case .skip(.alreadyFollowed):
             markHandled(root)
         case let .skip(reason):
-            Logger.threadFollow.debug("own-root rule skipped \(root, privacy: .public): \(String(describing: reason), privacy: .public)")
+            let rule = String(describing: trigger)
+            let why = String(describing: reason)
+            Logger.threadFollow.debug("\(rule, privacy: .public) skipped \(root, privacy: .public): \(why, privacy: .public)")
         case .readFollowState:
             break
         }

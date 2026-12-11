@@ -13,10 +13,9 @@ extension LiveTimeline {
     /// The room timeline is the place where a thread reply to an own message
     /// shows in every room mode: the root's thread summary changes. The sync
     /// notification path is not: in a Mentions and Keywords room a plain
-    /// reply does not notify, and in an All Messages room or a DM the SDK
-    /// follows the thread for each notifying reply already (SDK issue #6735).
-    /// So the rule covers the rooms that a window shows when the reply
-    /// arrives.
+    /// reply does not notify. So the rule covers the rooms that a window
+    /// shows when the reply arrives. MATRIX-286: the SDK no longer follows
+    /// a thread by itself (`MatrixClient.sdkThreadSubscriptions`).
     ///
     /// Cost: nothing while the server's MSC4306 support is not known. Else
     /// one pass over the items for each diff batch, as

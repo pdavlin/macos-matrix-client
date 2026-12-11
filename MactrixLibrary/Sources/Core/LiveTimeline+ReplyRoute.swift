@@ -65,7 +65,16 @@ public extension LiveTimeline {
         } else {
             _ = try await sendTimeline.send(msg: msg)
         }
+        ownMessageQueued(on: route)
         return true
+    }
+
+    /// MATRIX-286: a message that this timeline sends on `route` into a
+    /// thread follows the thread (`ThreadAutoFollowRule`). The thread is the
+    /// route's, else this timeline's focus.
+    func ownMessageQueued(on route: ReplyRoute?) {
+        guard let root = route?.threadRoot ?? focusedThreadId else { return }
+        ThreadFollowStore.shared.ownMessageQueued(inThread: root, room: room.room)
     }
 
     /// The SDK timeline that must send a message with this route.

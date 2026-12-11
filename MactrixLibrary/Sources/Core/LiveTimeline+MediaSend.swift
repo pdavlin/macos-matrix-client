@@ -113,6 +113,7 @@ public extension LiveTimeline {
             let sendTimeline = try await sdkTimeline(for: route)
         else { return false }
         try sendMedia(request, on: sendTimeline)
+        ownMessageQueued(on: route)
         return true
     }
 

@@ -11,6 +11,29 @@ public extension MatrixClient {
         return try UserSession(session: client.session(), storeID: storeID, storePassphrase: storePassphrase)
     }
 
+    /// MATRIX-286: the SDK's MSC4306 support is off in every process, so the
+    /// SDK follows no thread by itself.
+    ///
+    /// At the pinned SDK, `threadSubscriptions: true` starts the event
+    /// cache's thread subscriber task (`event_cache/tasks.rs`). For each new
+    /// event of a thread, it evaluates the push rules with no thread check
+    /// and follows the thread when they say notify. With no thread check the
+    /// room rule decides, so in an All Messages room or a DM it followed
+    /// every thread that got a reply while a client of the account ran
+    /// (upstream issue #6735, open). The SDK has no finer switch, and the
+    /// event cache runs in the Notification Service Extension too.
+    ///
+    /// The app's own rule follows a thread instead (`ThreadAutoFollowRule`):
+    /// an own message, a mention, or the first reply to an own message.
+    /// `Room.fetchThreadSubscription` and `Room.setThreadSubscription` do
+    /// not read the flag, and the server's push rules apply the follow state
+    /// with no client. What the flag also turned off: the MSC4308 sync of the
+    /// state into the SDK store (the app reads the server), and the thread
+    /// check in the extension's local push evaluation, so a reply in a
+    /// followed thread of a Mentions and Keywords room shows the push's
+    /// generic text. Set it to true again when the SDK fixes #6735.
+    static let sdkThreadSubscriptions = false
+
     /// The builder of every client. On iOS it sets the cross-process lock of
     /// `process` (MATRIX-96). A multi-process client must have a session
     /// delegate, or `build()` fails.
@@ -31,7 +54,7 @@ public extension MatrixClient {
             .serverNameOrHomeserverUrl(serverNameOrUrl: homeServer)
             .sqliteStore(config: sqliteConfig)
             .slidingSyncVersionBuilder(versionBuilder: .discoverNative)
-            .threadsEnabled(enabled: true, threadSubscriptions: true)
+            .threadsEnabled(enabled: true, threadSubscriptions: sdkThreadSubscriptions)
             .autoEnableCrossSigning(autoEnableCrossSigning: true)
             .userAgent(userAgent: ClientIdentity.current.userAgent)
 

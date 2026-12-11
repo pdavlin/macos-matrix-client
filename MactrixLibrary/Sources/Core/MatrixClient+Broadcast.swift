@@ -81,6 +81,10 @@ public extension MatrixClient {
             packs = await loadedImagePacks(forRoom: roomId)
         }
         try await Self.sendText(text, to: room, packs: packs, threadRoot: threadRoot)
+        // MATRIX-286: a message in a thread follows the thread.
+        if let threadRoot {
+            ThreadFollowStore.shared.ownMessageQueued(inThread: threadRoot, room: room)
+        }
     }
 
     /// Builds the content and puts it into the room's send queue.

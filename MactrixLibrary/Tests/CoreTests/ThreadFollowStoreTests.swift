@@ -221,6 +221,36 @@ struct ThreadFollowStoreTests {
         #expect(await server.sets.map(\.subscribed) == [true, false])
     }
 
+    // MARK: Auto follow (MATRIX-286)
+
+    /// An own message in a thread follows it with one set and no read.
+    @Test func ownMessageFollowsTheThread() async throws {
+        let server = FakeThreadServer(handlesMSC4306: true)
+        let store = try store(suite: "ThreadFollowStoreTests.ownMessage", server: server)
+        await store.autoFollow("$root", trigger: .ownMessage, with: server.calls)
+        #expect(await server.fetches == 0)
+        #expect(await server.sets.map(\.subscribed) == [true])
+        #expect(store.menuStates.states.isFollowed("$root") == true)
+
+        // The cache says followed: the next message makes no call.
+        await store.autoFollow("$root", trigger: .ownMessage, with: server.calls)
+        #expect(await server.sets.count == 1)
+    }
+
+    /// A mention follows a thread that the account does not follow, and an
+    /// Unfollow by Patrick holds against the next mention.
+    @Test func mentionFollowsUntilPatrickUnfollows() async throws {
+        let server = FakeThreadServer(handlesMSC4306: true)
+        let store = try store(suite: "ThreadFollowStoreTests.mention", server: server)
+        await store.autoFollow("$root", trigger: .mention, with: server.calls)
+        #expect(await server.subscribed == ["$root"])
+
+        await store.change("$root", follow: false, with: server.calls, cause: .person)
+        await store.autoFollow("$root", trigger: .mention, with: server.calls)
+        #expect(await server.subscribed.isEmpty)
+        #expect(await server.sets.map(\.subscribed) == [true, false])
+    }
+
     // MARK: Notification action and menu (MATRIX-286)
 
     /// Unfollow Thread on a push unfollows the notified message's thread
