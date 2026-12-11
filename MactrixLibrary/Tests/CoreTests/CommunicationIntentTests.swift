@@ -63,8 +63,11 @@ import Utils
         #expect(value == nil)
     }
 
+    /// The operation runs on the main actor. In a full parallel test run on
+    /// CI, the main actor was busy for more than 5 seconds (run 48711306437),
+    /// so the limit is long: an operation in time returns at once.
     @Test func timeLimitReturnsValueInTime() async {
-        let value: Int? = await TimeLimit.value(within: .seconds(5)) { 1 }
+        let value: Int? = await TimeLimit.value(within: .seconds(60)) { 1 }
         #expect(value == 1)
     }
 
@@ -80,7 +83,8 @@ import Utils
     }
 
     @Test func avatarLoadedInTime() async {
-        let data = await NotificationAvatar.data("mxc://x/seth", within: .seconds(5)) { url in
+        // A long limit, as in `timeLimitReturnsValueInTime`.
+        let data = await NotificationAvatar.data("mxc://x/seth", within: .seconds(60)) { url in
             url == "mxc://x/seth" ? Data([7]) : nil
         }
         #expect(data == Data([7]))
