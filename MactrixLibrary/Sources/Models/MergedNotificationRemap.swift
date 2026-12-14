@@ -8,12 +8,13 @@ import Foundation
 /// unit tested without `UNUserNotificationCenter` or an SDK notification.
 ///
 /// Format. The notification today has a title `"<sender> (<room name>)"` and
-/// the message text in the subtitle; DMs use the same format, with the other
-/// person's name as the room name. When the chat name is the sender's name,
-/// the title is the sender alone (MATRIX-283). A member of a merged chat keeps that format
-/// and puts the merged chat's name in place of the room name. The subtitle
-/// does not change. The source room's network or account is not shown: the
-/// format has no field for it, and the parentheses already hold the chat name.
+/// the message text in the body (MATRIX-294); DMs use the same format, with
+/// the other person's name as the room name. When the chat name is the
+/// sender's name, the title is the sender alone (MATRIX-283). A member of a
+/// merged chat keeps that format and puts the merged chat's name in place of
+/// the room name. The body does not change. The source room's network or
+/// account is not shown: the format has no field for it, and the parentheses
+/// already hold the chat name.
 ///
 /// Grouping. A member notification carries the merged chat's ID as its thread
 /// identifier, so macOS stacks the notifications of every member together.

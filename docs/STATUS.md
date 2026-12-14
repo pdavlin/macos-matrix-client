@@ -201,7 +201,9 @@ Merged chats (M2.5, MATRIX-139)
   picker. Notifications and the Dock badge count a merged chat once.
 - Mac notifications are communication notifications (MATRIX-146): the
   sender's avatar, and for a group or a merged chat the chat's name and
-  image. The app has the Communication Notifications entitlement.
+  image. The app has the Communication Notifications entitlement. The
+  message text shows in the body, with the same text as an iOS push
+  banner; an invite shows "Room <name>" (MATRIX-294).
 - Member labels show the network and the account, for example
   "Slack • DevObsessed". The account is the name of the room's parent space
   (MATRIX-147).
@@ -293,6 +295,7 @@ Tooling
 |---|---|
 | MATRIX-130 | One day of use with no SIGBUS in `SidebarRoom.updateRoom` |
 | MATRIX-146 | Smoke: a DM, a group, and a merged chat notification show the avatars; allow the Communication Notifications prompt if macOS shows it |
+| MATRIX-294 | Smoke on the Mac: a DM text, a group text, a merged chat text, and an image each show the message text in the banner; Reply from the banner still works |
 | MATRIX-284 | Smoke on the phone (TestFlight): a DM push shows the sender's picture and a group push the group's name and picture; a label-muted chat's push shows no banner; a push for the open chat shows no banner while other chats' pushes do |
 | MATRIX-266 | Smoke on the running app: the main window columns stop at a maximum width and the window does not grow |
 | MATRIX-237 | Smoke on the running app: the sidebar sync line shows the state of the sync that runs |

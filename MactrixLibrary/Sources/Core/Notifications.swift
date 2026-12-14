@@ -5,6 +5,7 @@ import MatrixRustSDK
 import Models
 import OSLog
 import UserNotifications
+import Utils
 
 // This class is Sendable because MatrixRustSDK.SyncNotificationListener requires it to be so
 @MainActor @Observable public final class MatrixNotifications: NSObject {
@@ -291,7 +292,7 @@ public extension MatrixNotifications {
         if let threadIdentifier = remap?.threadIdentifier {
             content.threadIdentifier = threadIdentifier
         }
-        content.subtitle = notificationBody(for: notification)
+        Self.applyBody(of: notification.summary(roomID: roomId), to: content)
         content.sound = playsSound ? UNNotificationSound.default : nil
         if case let .timeline(event: event) = notification.event {
             content.userInfo = NotificationTarget(
@@ -418,82 +419,20 @@ public extension MatrixNotifications {
         )
     }
 
-    func notificationBody(for notification: NotificationItem) -> String {
-        switch notification.event {
-        case .invite:
-            return "Room \(notification.roomInfo.displayName)"
-        case let .timeline(event: event):
-            do {
-                switch try event.content() {
-                case let .messageLike(content: msgLike):
-                    switch msgLike {
-                    case .callAnswer:
-                        return "Call answered"
-                    case .callInvite:
-                        return "Call invitation"
-                    case .rtcNotification:
-                        return "RTC Notification"
-                    case .callHangup:
-                        return "Call hang up"
-                    case .callCandidates:
-                        return "Call candidates"
-                    case .keyVerificationReady:
-                        return "Key verification ready"
-                    case .keyVerificationStart:
-                        return "Key verification start"
-                    case .keyVerificationCancel:
-                        return "Key verification cancel"
-                    case .keyVerificationAccept:
-                        return "Key verification accept"
-                    case .keyVerificationKey:
-                        return "Key verification key"
-                    case .keyVerificationMac:
-                        return "Key verification mac"
-                    case .keyVerificationDone:
-                        return "Key verification done"
-                    case let .poll(question):
-                        return "Asked \(question)"
-                    case .reactionContent:
-                        return "Reaction content"
-                    case .beacon:
-                        // SDK 26.11.11 added this case (a live location update).
-                        return "Live location"
-                    case .roomEncrypted:
-                        return "Room encrypted"
-                    case let .roomMessage(messageType, _):
-                        switch messageType {
-                        case .emote:
-                            return "Emote"
-                        case .image:
-                            return "Image"
-                        case .audio:
-                            return "Audio"
-                        case .video:
-                            return "Video"
-                        case .file:
-                            return "File"
-                        case .gallery:
-                            return "Gallery"
-                        case .notice:
-                            return "Notice"
-                        case let .text(content):
-                            return content.displayBody
-                        case .location:
-                            return "Location"
-                        case let .other(msgtype, body):
-                            return "\(msgtype): \(body)"
-                        }
-                    case .roomRedaction:
-                        return "Message redacted"
-                    case .sticker:
-                        return "Sent a sticker"
-                    }
-                case .state(content:):
-                    return "State change"
-                }
-            } catch {
-                return error.localizedDescription
-            }
+    /// MATRIX-294: puts the preview of a message notification in
+    /// `content.body`. The subtitle stays empty: macOS sets the title and
+    /// subtitle of a communication notification (MATRIX-146) from its
+    /// intent, so a preview there does not show.
+    ///
+    /// A message has the text of the iOS push banner
+    /// (`NotificationDisplay.text(for:)`). An invite has "Room <name>": its
+    /// title already says "<sender> invited you to a room", so the iOS text
+    /// "Invited you" would repeat the title and hide the room's name.
+    nonisolated static func applyBody(of summary: NotificationSummary, to content: UNMutableNotificationContent) {
+        if case .invite = summary.body {
+            content.body = "Room \(summary.roomDisplayName)"
+        } else {
+            content.body = NotificationDisplay.text(for: summary.body)
         }
     }
 }

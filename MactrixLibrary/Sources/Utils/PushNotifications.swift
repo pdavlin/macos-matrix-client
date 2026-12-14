@@ -134,7 +134,9 @@ public struct NotificationDisplay: Equatable, Sendable {
         playsSound = summary.isNoisy ?? true
     }
 
-    static func text(for body: NotificationSummary.Body) -> String {
+    /// The body text of `body`. The push banner and the Mac notification
+    /// (MATRIX-294) use it.
+    public static func text(for body: NotificationSummary.Body) -> String {
         switch body {
         case let .text(text):
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

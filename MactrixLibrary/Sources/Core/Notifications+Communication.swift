@@ -220,7 +220,7 @@ extension MatrixNotifications {
             async let groupData = Self.avatarData(plan.groupAvatarUrl, source: source)
             let intent = await Self.intent(
                 for: plan,
-                body: content.subtitle,
+                body: content.body,
                 ownUserId: source?.notificationOwnUserId,
                 senderImage: senderData.map { INImage(imageData: $0) },
                 groupImage: groupData.map { INImage(imageData: $0) }
