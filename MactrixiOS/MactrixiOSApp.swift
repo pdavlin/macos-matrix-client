@@ -16,7 +16,7 @@ struct MactrixiOSApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(model: model).timelineFixtureOverride().timelineGateOverride()
+            RootView(model: model).timelineFixtureOverride().timelineGateOverride().roomListFixtureOverride()
         }
         .environment(model.appState)
     }

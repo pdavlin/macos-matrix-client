@@ -277,6 +277,9 @@ Tooling
 - The space and label picker: on iPhone a swipe from the left edge or the
   toolbar button opens a drawer with the Inbox, the spaces, and the labels;
   on iPad a sidebar menu has the same choices (MATRIX-277).
+- On iPhone the drawer button and the filter button are at the bottom
+  left, in the system bottom toolbar beside the search field. Settings is
+  at the top right. The iPad toolbar does not change (MATRIX-296).
 - A merged chat opens as one merged timeline of every member room, with
   the source notes, day dividers, read marker, and back-pagination of the
   Mac. Each message acts on its own member room. The composer shows the

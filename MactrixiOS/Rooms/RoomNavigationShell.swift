@@ -23,8 +23,9 @@ enum RoomNavigationLayout {
 ///
 /// MATRIX-277: the rail choices (the Inbox, the spaces, the labels). On
 /// iPhone they are in a drawer at the root of the stack: a swipe from the
-/// leading edge or the toolbar button opens it. On iPad they are in a menu
-/// on the sidebar's toolbar.
+/// leading edge or the button in the bottom toolbar (MATRIX-296,
+/// `RoomListToolbar`) opens it. On iPad they are in a menu on the
+/// sidebar's toolbar.
 ///
 /// MATRIX-280: the path and the selection hold chat IDs: a room ID or a
 /// merged chat's ID. With `mergedChats`, a merged chat's ID, and a member
@@ -230,37 +231,25 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
             }
             .navigationTitle(shownFilter.iosListTitle(railName: rail?.name))
             .toolbar {
-                if let rail {
-                    ToolbarItem(placement: .topBarLeading) {
-                        if usesStack {
-                            Button("Spaces and Labels", systemImage: "sidebar.leading") {
-                                withAnimation(RoomListDrawerMotion.settle(reduceMotion: reduceMotion)) {
-                                    drawer.open()
-                                }
-                            }
-                            .accessibilityIdentifier("railDrawerButton")
-                        } else {
-                            RoomListRailMenu(rail: rail)
+                RoomListToolbar(
+                    usesStack: usesStack,
+                    rail: rail,
+                    filter: filter,
+                    hasSearch: search != nil,
+                    openDrawer: {
+                        withAnimation(RoomListDrawerMotion.settle(reduceMotion: reduceMotion)) {
+                            drawer.open()
                         }
-                    }
-                }
-                if let filter {
-                    ToolbarItem(placement: .topBarLeading) {
-                        RoomListFilterMenu(filter: filter)
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Settings", systemImage: "gearshape") {
-                        showsSettings = true
-                    }
-                    .accessibilityIdentifier("settingsButton")
-                }
+                    },
+                    openSettings: { showsSettings = true }
+                )
             }
         )
     }
 
-    /// The list with the search field on the list's navigation bar, when
-    /// the shell has a search.
+    /// The list with the search field, when the shell has a search. On
+    /// iPhone the field is in the bottom bar (`RoomListToolbar`); on iPad it
+    /// stays where the system puts it.
     @ViewBuilder
     private func searchable(_ list: some View) -> some View {
         if let search {
@@ -269,6 +258,9 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                 .onChange(of: isSearchPresented) {
                     search.setActive(isSearchPresented)
                 }
+            #if DEBUG
+                .roomListFixtureLaunchAction("-RoomListFixtureSearch") { isSearchPresented = true }
+            #endif
         } else {
             list
         }

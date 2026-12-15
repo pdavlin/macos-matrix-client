@@ -47,6 +47,9 @@ struct RoomListFilterMenu: View {
             .presentationCompactAdaptation(.popover)
         }
         .sensoryFeedback(.selection, trigger: longPresses)
+        #if DEBUG
+            .roomListFixtureLaunchAction("-RoomListFixtureFilter") { showsChoices = true }
+        #endif
     }
 
     private func pickLongPressChoice() {
