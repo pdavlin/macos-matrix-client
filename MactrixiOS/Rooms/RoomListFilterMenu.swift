@@ -143,21 +143,30 @@ final class RoomListFilterUIButton: UIButton {
 /// The filter choices in the popover (MATRIX-290), as menu rows: a check
 /// mark at the shown filter, the title, and the filter's icon. The rows
 /// scroll when they do not fit (large Dynamic Type, iPhone landscape).
+///
+/// The width follows the rows (`RoomListFilterChoicesWidth`), so a larger
+/// text size makes the popover wider, up to the width the popover gets on
+/// the screen. At the accessibility text sizes the rows have no icon and
+/// the check mark stops growing, so the title gets the row's width and wraps
+/// between words. The tests hold this for the largest text size with Bold
+/// Text down to an offer of 300 points (a 320-point screen). In less width,
+/// a word wider than the row still breaks.
 struct RoomListFilterChoices: View {
     let selection: ChatListFilter
     let pick: (ChatListFilter) -> Void
 
-    @ScaledMetric(relativeTo: .body) private var checkWidth: CGFloat = 18
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            rows
-                .fixedSize(horizontal: false, vertical: true)
-            ScrollView {
+        RoomListFilterChoicesWidth {
+            ViewThatFits(in: .vertical) {
                 rows
+                    .fixedSize(horizontal: false, vertical: true)
+                ScrollView {
+                    rows
+                }
             }
         }
-        .frame(width: 250)
         .accessibilityIdentifier("chatListFilterChoices")
     }
 
@@ -171,15 +180,16 @@ struct RoomListFilterChoices: View {
                     pick(choice)
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "checkmark")
-                            .font(.body.weight(.semibold))
-                            .frame(width: checkWidth)
+                        RoomListFilterCheckMark()
+                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                             .opacity(choice == selection ? 1 : 0)
                             .accessibilityHidden(true)
                         Text(choice.title)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: choice.systemImage)
-                            .accessibilityHidden(true)
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            Image(systemName: choice.systemImage)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
@@ -190,5 +200,47 @@ struct RoomListFilterChoices: View {
                 .accessibilityIdentifier("chatListFilterChoice-\(choice.rawValue)")
             }
         }
+    }
+}
+
+/// The check mark of a filter choice, in a column that scales with the text
+/// size of its environment.
+private struct RoomListFilterCheckMark: View {
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 18
+
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.body.weight(.semibold))
+            .frame(width: width)
+    }
+}
+
+/// The width of the filter choices (MATRIX-290): the width of the rows
+/// with each title on one line, at least a menu's width, and at most the
+/// width that the popover offers. In less width than that, the titles wrap
+/// (`RoomListFilterChoices` says when a word breaks).
+struct RoomListFilterChoicesWidth: Layout {
+    /// The narrowest width: a menu's width at the default text size.
+    static let minimumWidth: CGFloat = 250
+
+    /// The width for rows that want `ideal` when the popover offers
+    /// `available`. Nil: no limit, as when the popover asks for its ideal
+    /// size.
+    static func width(ideal: CGFloat, available: CGFloat?) -> CGFloat {
+        let wanted = max(ideal, minimumWidth)
+        guard let available else { return wanted }
+        return min(wanted, available)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        guard let rows = subviews.first else { return .zero }
+        let ideal = rows.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height)).width
+        let width = Self.width(ideal: ideal, available: proposal.width)
+        let height = rows.sizeThatFits(ProposedViewSize(width: width, height: proposal.height)).height
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }

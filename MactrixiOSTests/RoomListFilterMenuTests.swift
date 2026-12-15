@@ -88,6 +88,80 @@ final class RoomListFilterMenuTests: XCTestCase {
         XCTAssertEqual(box.filter, .unread)
     }
 
+    // MARK: Choices width
+
+    func testTheChoicesWidthFollowsTheRows() {
+        XCTAssertEqual(RoomListFilterChoicesWidth.width(ideal: 320, available: 370), 320)
+    }
+
+    func testTheChoicesKeepAMenusWidth() {
+        XCTAssertEqual(RoomListFilterChoicesWidth.width(ideal: 180, available: 370), RoomListFilterChoicesWidth.minimumWidth)
+    }
+
+    func testTheChoicesStayInTheOfferedWidth() {
+        XCTAssertEqual(RoomListFilterChoicesWidth.width(ideal: 480, available: 360), 360)
+        XCTAssertEqual(RoomListFilterChoicesWidth.width(ideal: 180, available: 200), 200)
+    }
+
+    func testTheChoicesWithNoLimitGetTheirWidth() {
+        XCTAssertEqual(RoomListFilterChoicesWidth.width(ideal: 480, available: nil), 480)
+    }
+
+    /// The default text size keeps the MATRIX-290 width; the largest text
+    /// size makes the choices wider, but not wider than the offered width.
+    func testTheChoicesWidthAtTheTextSizes() {
+        let offered = CGSize(width: 360, height: 2000)
+        let large = choicesController(.large).sizeThatFits(in: offered)
+        let largest = choicesController(.accessibility5).sizeThatFits(in: offered)
+
+        XCTAssertEqual(large.width, RoomListFilterChoicesWidth.minimumWidth, accuracy: 0.5)
+        XCTAssertGreaterThan(largest.width, RoomListFilterChoicesWidth.minimumWidth)
+        XCTAssertLessThanOrEqual(largest.width, offered.width)
+    }
+
+    /// At the iPhone 17e's offer every title is on one line, at every text
+    /// size, with and without Bold Text: the choices are as high as with no
+    /// width limit. A title that wraps or breaks adds at least one line, so
+    /// half a line is the tolerance.
+    func testEachTitleIsOnOneLineAtTheIPhone17eWidth() {
+        for size in DynamicTypeSize.allCases {
+            for weight in [LegibilityWeight.regular, .bold] {
+                let offered = choicesSize(size, weight, width: 370)
+                let unlimited = choicesSize(size, weight, width: 2000)
+                let tolerance = bodyLineHeight(size) / 2
+                XCTAssertEqual(offered.height, unlimited.height, accuracy: tolerance, "a title wraps at \(size), \(weight)")
+            }
+        }
+    }
+
+    /// On a 320-point screen (Display Zoom) with the largest text and Bold
+    /// Text, only "Low Priority" wraps, between its two words: one line
+    /// more. A break inside a word adds another line, so half a line is the
+    /// tolerance: `UIFont` and SwiftUI line heights differ a little.
+    func testNoTitleBreaksInsideAWordOnANarrowScreen() {
+        let regular = choicesSize(.accessibility5, .regular, width: 2000)
+        let unlimited = choicesSize(.accessibility5, .bold, width: 2000)
+        XCTAssertGreaterThan(unlimited.width, regular.width, "Bold Text has no effect, so the test checks nothing")
+
+        let line = bodyLineHeight(.accessibility5)
+        let narrow = choicesSize(.accessibility5, .bold, width: 300)
+        XCTAssertEqual(narrow.height, unlimited.height + line, accuracy: line / 2)
+    }
+
+    /// The rows scroll when they do not fit the popover's height.
+    func testTheChoicesScrollWhenTheyDoNotFit() throws {
+        let controller = try hostChoices(.accessibility5, height: 200)
+
+        XCTAssertTrue(waitUntil { Self.hasScrollView(in: controller.view) }, "the choices do not scroll")
+    }
+
+    func testTheChoicesDoNotScrollWhenTheyFit() throws {
+        let controller = try hostChoices(.large, height: 800)
+
+        RunLoop.main.run(until: Date.now.addingTimeInterval(0.5))
+        XCTAssertFalse(Self.hasScrollView(in: controller.view), "the choices scroll with room to spare")
+    }
+
     // MARK: - Checks
 
     private func checkATapShowsTheChoices(usesStack: Bool) throws {
@@ -182,6 +256,51 @@ final class RoomListFilterMenuTests: XCTestCase {
             }
         }
         return nil
+    }
+
+    private func choicesController(_ size: DynamicTypeSize) -> UIHostingController<some View> {
+        UIHostingController(rootView: RoomListFilterChoices(selection: .inbox) { _ in }.environment(\.dynamicTypeSize, size))
+    }
+
+    private func bodyLineHeight(_ size: DynamicTypeSize) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        return UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).lineHeight
+    }
+
+    /// The size of the choices when the popover offers `width` points and
+    /// more height than they need.
+    private func choicesSize(_ size: DynamicTypeSize, _ weight: LegibilityWeight, width: CGFloat) -> CGSize {
+        let choices = RoomListFilterChoices(selection: .inbox) { _ in }
+            .environment(\.dynamicTypeSize, size)
+            .environment(\.legibilityWeight, weight)
+        return UIHostingController(rootView: choices).sizeThatFits(in: CGSize(width: width, height: 3000))
+    }
+
+    /// Hosts the choices in a window of `height` points and 360 points
+    /// wide.
+    private func hostChoices(_ size: DynamicTypeSize, height: CGFloat) throws -> UIViewController {
+        let controller = choicesController(size)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 360, height: height)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        self.window = window
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            self.window = nil
+        }
+        return controller
+    }
+
+    private static func hasScrollView(in view: UIView) -> Bool {
+        if view is UIScrollView {
+            return true
+        }
+        for subview in view.subviews where hasScrollView(in: subview) {
+            return true
+        }
+        return false
     }
 
     private func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
