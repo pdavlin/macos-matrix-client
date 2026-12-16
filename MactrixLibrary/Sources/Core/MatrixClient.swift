@@ -17,6 +17,9 @@ public class MatrixClient {
     public var client: ClientProtocol!
 
     public var rooms: [SidebarRoom] = []
+    /// MATRIX-305: when `markAsUnread(roomIds:)` last set the flag of a room
+    /// on this device, for `clearUnreadFlag(roomIds:openedAt:)`.
+    @ObservationIgnored var markedUnread: [String: ContinuousClock.Instant] = [:]
 
     public var spaceService: LiveSpaceService? // optional, not IUO: reset() nils it before AppState detaches the client (MATRIX-51)
 

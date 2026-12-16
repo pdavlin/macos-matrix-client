@@ -1,0 +1,284 @@
+@testable import Core
+import Foundation
+import MatrixRustSDK
+
+/// Fakes of the SDK objects that the chat list and a chat screen use
+/// (MATRIX-305). A fake has no Rust object behind it, so it must override
+/// every method that the code under test calls. The calls that change
+/// something run on the main actor, because several can run at one time.
+
+/// The SDK calls that changed something, in order, and what the fakes answer.
+final class FakeSDKLog: @unchecked Sendable {
+    struct NoNetwork: Error {}
+
+    var calls: [String] = []
+    /// The calls that fail, by the start of their text in `calls`.
+    var failing: Set<String> = []
+    var modes: [String: RoomNotificationMode] = [:]
+    /// The account data by event type.
+    var accountData: [String: String] = [:]
+
+    /// The most calls that ran at one time.
+    var mostAtOneTime = 0
+    private var running = 0
+
+    /// One call to the server. The others can start while it waits.
+    @MainActor
+    func call(_ text: String) async throws {
+        running += 1
+        mostAtOneTime = max(mostAtOneTime, running)
+        for _ in 0 ..< 10 {
+            await Task.yield()
+        }
+        running -= 1
+        if failing.contains(where: { text.hasPrefix($0) }) { throw NoNetwork() }
+        calls.append(text)
+    }
+}
+
+final class FakeSDKClient: Client, @unchecked Sendable {
+    nonisolated(unsafe) var log: FakeSDKLog!
+    nonisolated(unsafe) var rooms: [String: FakeSDKRoom] = [:]
+
+    /// A signed-in client with no store and no server, as in
+    /// `SyncStartTests`. It knows `rooms`.
+    @MainActor
+    static func makeClient(
+        _ rooms: [FakeSDKRoom],
+        log: FakeSDKLog,
+        canWrite: @escaping @MainActor () -> Bool = { true }
+    ) async throws -> MatrixClient {
+        let url = "http://127.0.0.1:1"
+        let sdkClient = try await MatrixClient.builder(for: .known(url: url)).build()
+        try await sdkClient.restoreSession(session: Session(
+            accessToken: "token",
+            refreshToken: nil,
+            userId: "@dev:example.org",
+            deviceId: "DEVICE",
+            homeserverUrl: url,
+            oauthData: nil,
+            slidingSyncVersion: .native
+        ))
+        let fake = FakeSDKClient(unsafeFromHandle: sdkClient.uniffiCloneHandle())
+        fake.log = log
+        fake.rooms = Dictionary(uniqueKeysWithValues: rooms.map { ($0.roomID, $0) })
+        let client = await MatrixClient(storeID: "FakeSDKClient-\(UUID())", storePassphrase: "", client: fake)
+        // Not the keychain of the test host.
+        client.removeSavedSession = {}
+        client.lowPriorityMute = LowPriorityMuteController(client: fake, canWrite: canWrite)
+        return client
+    }
+
+    override func getRoom(roomId: String) throws -> MatrixRustSDK.Room? {
+        rooms[roomId]
+    }
+
+    override func getNotificationSettings() async -> NotificationSettings {
+        let settings = FakeSDKSettings(noHandle: .init())
+        settings.log = log
+        return settings
+    }
+
+    @MainActor
+    override func accountData(eventType: String) async throws -> String? {
+        log.accountData[eventType]
+    }
+
+    @MainActor
+    override func setAccountData(eventType: String, content: String) async throws {
+        log.accountData[eventType] = content
+    }
+
+    override func trackRecentlyVisitedRoom(room _: String) async throws {}
+}
+
+private final class FakeSDKSettings: NotificationSettings, @unchecked Sendable {
+    nonisolated(unsafe) var log: FakeSDKLog!
+
+    @MainActor
+    override func getUserDefinedRoomNotificationMode(roomId: String) async throws -> RoomNotificationMode? {
+        log.modes[roomId]
+    }
+
+    @MainActor
+    override func setRoomNotificationMode(roomId: String, mode: RoomNotificationMode) async throws {
+        try await log.call(mode == .mute ? "mute \(roomId)" : "all \(roomId)")
+        log.modes[roomId] = mode
+    }
+
+    @MainActor
+    override func unmuteRoom(roomId: String, isEncrypted _: Bool, isOneToOne _: Bool) async throws {
+        try await log.call("unmute \(roomId)")
+        log.modes[roomId] = nil
+    }
+}
+
+final class FakeSDKRoom: MatrixRustSDK.Room, @unchecked Sendable {
+    nonisolated(unsafe) var roomID = ""
+    nonisolated(unsafe) var log: FakeSDKLog!
+    nonisolated(unsafe) var isLowPriority = false
+    nonisolated(unsafe) var isMarkedUnread = false
+    nonisolated(unsafe) var isFavourite = false
+
+    convenience init(_ roomID: String, _ log: FakeSDKLog, isLowPriority: Bool = false, isMarkedUnread: Bool = false) {
+        self.init(noHandle: .init())
+        self.roomID = roomID
+        self.log = log
+        self.isLowPriority = isLowPriority
+        self.isMarkedUnread = isMarkedUnread
+    }
+
+    // MARK: Changes
+
+    @MainActor
+    override func markAsRead(receiptType _: ReceiptType) async throws {
+        try await log.call("read \(roomID)")
+    }
+
+    @MainActor
+    override func setUnreadFlag(newValue: Bool) async throws {
+        try await log.call("flag \(roomID) \(newValue)")
+        isMarkedUnread = newValue
+    }
+
+    /// As the SDK does, the favourite tag removes the low priority tag.
+    @MainActor
+    override func setIsFavourite(isFavourite: Bool, tagOrder _: Double?) async throws {
+        try await log.call("favourite \(roomID) \(isFavourite)")
+        self.isFavourite = isFavourite
+        if isFavourite { isLowPriority = false }
+    }
+
+    @MainActor
+    override func setIsLowPriority(isLowPriority: Bool, tagOrder _: Double?) async throws {
+        try await log.call("lowPriority \(roomID) \(isLowPriority)")
+        self.isLowPriority = isLowPriority
+    }
+
+    // MARK: Reads
+
+    override func id() -> String {
+        roomID
+    }
+
+    override func displayName() -> String? {
+        roomID
+    }
+
+    override func avatarUrl() -> String? {
+        nil
+    }
+
+    override func topic() -> String? {
+        nil
+    }
+
+    override func isSpace() -> Bool {
+        false
+    }
+
+    override func membership() -> Membership {
+        .joined
+    }
+
+    override func ownUserId() -> String {
+        "@dev:example.org"
+    }
+
+    override func isEncrypted() async -> Bool {
+        false
+    }
+
+    override func encryptionState() -> EncryptionState {
+        .notEncrypted
+    }
+
+    override func isSendQueueEnabled() -> Bool {
+        true
+    }
+
+    override func latestEvent() async -> LatestEventValue {
+        .none
+    }
+
+    override func subscribeToRoomInfoUpdates(listener _: RoomInfoListener) -> TaskHandle {
+        FakeSDKTaskHandle(noHandle: .init())
+    }
+
+    override func subscribeToTypingNotifications(listener _: TypingNotificationsListener) -> TaskHandle {
+        FakeSDKTaskHandle(noHandle: .init())
+    }
+
+    override func typingNotice(isTyping _: Bool) async throws {}
+    override func getPowerLevels() async throws -> RoomPowerLevels {
+        throw FakeSDKLog.NoNetwork()
+    }
+
+    override func membersNoSync() async throws -> RoomMembersIterator {
+        throw FakeSDKLog.NoNetwork()
+    }
+
+    override func members() async throws -> RoomMembersIterator {
+        throw FakeSDKLog.NoNetwork()
+    }
+
+    override func loadComposerDraft(threadRoot _: String?) async throws -> ComposerDraft? {
+        nil
+    }
+
+    override func fetchThreadSubscription(threadRootEventId _: String) async throws -> ThreadSubscription? {
+        nil
+    }
+
+    override func timelineWithConfiguration(configuration _: TimelineConfiguration) async throws -> Timeline {
+        throw FakeSDKLog.NoNetwork()
+    }
+
+    @MainActor
+    override func roomInfo() async throws -> MatrixRustSDK.RoomInfo {
+        RoomInfo(
+            id: roomID, encryptionState: .notEncrypted, creators: nil, displayName: nil, rawName: nil, topic: nil,
+            avatarUrl: nil, isDirect: false, isDm: false, isPublic: nil, isSpace: false, successorRoom: nil,
+            isFavourite: isFavourite, isLowPriority: isLowPriority, canonicalAlias: nil, alternativeAliases: [],
+            membership: .joined, inviter: nil, heroes: [], activeMembersCount: 3, invitedMembersCount: 0,
+            joinedMembersCount: 3, activeServiceMembersCount: 0, serviceMembers: [], highlightCount: 0,
+            notificationCount: 0, cachedUserDefinedNotificationMode: nil, hasRoomCall: false,
+            activeRoomCallParticipants: [], activeRoomCallConsensusIntent: .none, isMarkedUnread: isMarkedUnread,
+            numUnreadMessages: 0, numUnreadNotifications: 0, numUnreadMentions: 0, fullyReadEventId: nil,
+            pinnedEventIds: [], joinRule: nil, historyVisibility: .joined, powerLevels: nil, roomVersion: nil,
+            privilegedCreatorsRole: false
+        )
+    }
+}
+
+private final class FakeSDKTaskHandle: TaskHandle, @unchecked Sendable {
+    override func cancel() {}
+    override func isFinished() -> Bool {
+        true
+    }
+}
+
+/// The room list's entries: each page is one call of `addPage`.
+final class FakeSDKRoomEntries: RoomListEntriesWithDynamicAdaptersResult, @unchecked Sendable {
+    nonisolated(unsafe) var pages: FakeSDKRoomPages!
+
+    override func controller() -> RoomListDynamicEntriesController {
+        pages
+    }
+
+    override func entriesStream() -> TaskHandle {
+        FakeSDKTaskHandle(noHandle: .init())
+    }
+}
+
+final class FakeSDKRoomPages: RoomListDynamicEntriesController, @unchecked Sendable {
+    nonisolated(unsafe) var addPage: @MainActor () -> Void = {}
+
+    override func addOnePage() {
+        MainActor.assumeIsolated { addPage() }
+    }
+
+    override func setFilter(kind _: RoomListEntriesDynamicFilterKind) -> Bool {
+        true
+    }
+}

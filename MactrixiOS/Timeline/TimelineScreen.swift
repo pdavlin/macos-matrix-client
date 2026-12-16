@@ -172,6 +172,7 @@ struct LiveTimelineContainer: View {
         .task(id: timeline.room.id, priority: .utility) {
             appState.matrixClient?.loadOwnServiceAvatar(forRoom: timeline.room.id)
         }
+        .modifier(OpenChatUnreadFlag(roomIDs: isRoomTimeline ? [timeline.room.id] : []))
         .task(id: ReadKey(count: timeline.timelineItems.count, active: scenePhase == .active), priority: .background) {
             guard isRoomTimeline, scenePhase == .active else { return }
             do {

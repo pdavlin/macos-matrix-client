@@ -96,6 +96,7 @@ struct SignedInRoomNavigation: View {
         let directory = directory
         let merges = matrixClient.mergedChats?.document ?? MergedChatDocument()
         let inbox = matrixClient.inbox?.document ?? InboxStateDocument()
+        let paging = favouritePaging
         RoomNavigationShell(
             rooms: matrixClient.rooms,
             chats: chats,
@@ -123,6 +124,7 @@ struct SignedInRoomNavigation: View {
             openRequest: linkNavigator.roomRequest,
             banner: banner,
             rail: rail,
+            holdsEveryFavourite: paging.isComplete,
             mergedChats: mergedChats(imageLoader: imageLoader)
         ) { sidebarRoom in
             LiveRoomScreen(sidebarRoom: sidebarRoom, imageLoader: imageLoader)
@@ -160,6 +162,10 @@ struct SignedInRoomNavigation: View {
         // the rooms that Archived and Snoozed narrow the SDK list to.
         .onChange(of: narrowingRoomIds) {
             applyFilter()
+        }
+        // MATRIX-305: the pinned grid holds every favourite.
+        .task(id: paging) {
+            await paging.loadPage(matrixClient.loadMoreRooms)
         }
         // MATRIX-277: the rooms' parent spaces, for the rail's spaces and
         // the space filter, as the Mac sidebar reads them: once per room,
@@ -271,6 +277,24 @@ struct SignedInRoomNavigation: View {
         )
     }
 
+    /// The favourites that the list must hold. The Inbox leaves out the
+    /// chats of hidden labels, and every list but Archived and Snoozed leaves
+    /// out the archived and snoozed chats.
+    private var favouritePaging: RoomListFavouritePaging {
+        var hidden = matrixClient.inbox?.hiddenRoomIds ?? []
+        if matrixClient.resolvedRailFilter(railSelection) == .inbox {
+            hidden.formUnion(matrixClient.labels?.document.inboxHiddenRoomIds ?? [])
+        }
+        return RoomListFavouritePaging(
+            filter: ChatListFilter.iosChoice(restoring: storedFilter),
+            chats: matrixClient.dockBadge.unreadChats.chats,
+            loadedRoomIDs: matrixClient.rooms.map(\.id),
+            narrowing: narrowingRoomIds,
+            hidden: hidden,
+            hasRun: matrixClient.roomListHasRun
+        )
+    }
+
     private func applyFilter() {
         matrixClient.setChatListFilter(ChatListFilter.iosChoice(restoring: storedFilter), labelRooms: narrowingRoomIds)
     }
@@ -368,33 +392,6 @@ struct RoomListSearch {
     let results: @MainActor (String) -> [QuickSwitcherRoom]?
     /// Called with true when the search field opens, false when it closes.
     let setActive: @MainActor (Bool) -> Void
-}
-
-extension RoomListChatService {
-    /// The client's calls (MATRIX-305): the ones the Mac's chat-list menus
-    /// make. Mark as Read sends a read receipt and clears the marked-unread
-    /// flag, for a room as for a merged chat.
-    static func live(_ client: MatrixClient) -> RoomListChatService {
-        RoomListChatService(
-            perform: { request in
-                let roomIDs = request.roomIDs
-                Task {
-                    switch request.action {
-                    case .markAsRead: await client.markAsRead(roomIds: roomIDs)
-                    case .markAsUnread: await client.markAsUnread(roomIds: roomIDs)
-                    case .mute: await client.setMuted(true, roomIds: roomIDs)
-                    case .unmute: await client.setMuted(false, roomIds: roomIDs)
-                    case .favourite: await client.setFavourite(true, roomIds: roomIDs)
-                    case .unfavourite: await client.setFavourite(false, roomIds: roomIDs)
-                    }
-                }
-            },
-            typingNames: { ChatListTypingText.names(inRooms: $0, from: client.chatListTyping.names) },
-            watchTyping: { roomIDs in
-                await client.chatListTyping.watch(client.rooms.filter { roomIDs.contains($0.id) }.map(\.room))
-            }
-        )
-    }
 }
 
 /// Whether an empty room list means "still loading" or "no rooms".

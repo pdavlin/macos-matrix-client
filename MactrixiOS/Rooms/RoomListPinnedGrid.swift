@@ -62,7 +62,9 @@ struct RoomListPinnedTile: View, Equatable {
         .accessibilityAction { open() }
         .accessibilityActions {
             if let actions {
-                RoomListActionButton(request: actions.read, perform: perform)
+                if let read = actions.read {
+                    RoomListActionButton(request: read, perform: perform)
+                }
                 if !actions.isUnmuteBlocked {
                     RoomListActionButton(request: actions.mute, perform: perform)
                 }

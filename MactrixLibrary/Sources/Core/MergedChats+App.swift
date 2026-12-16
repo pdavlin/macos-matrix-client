@@ -150,10 +150,14 @@ public extension MatrixClient {
     /// - Parameters:
     ///   - muted: true to mute.
     ///   - roomIds: the rooms.
-    func setMuted(_ muted: Bool, roomIds: [String]) async {
+    /// - Returns: The rooms that did not change because of a failure
+    ///   (MATRIX-305). A skipped room is not one.
+    @discardableResult
+    func setMuted(_ muted: Bool, roomIds: [String]) async -> [String] {
         // One client for all the waits: a sign-out sets `client` to nil.
-        guard let client else { return }
+        guard let client else { return roomIds }
         let settings = await client.getNotificationSettings()
+        var failed: [String] = []
         for roomId in roomIds {
             do {
                 guard let room = try client.getRoom(roomId: roomId) else { continue }
@@ -176,8 +180,10 @@ public extension MatrixClient {
                 Logger.mergedChats.error(
                     "failed to set muted=\(muted, privacy: .public) on \(roomId, privacy: .public): \(reason, privacy: .public)"
                 )
+                failed.append(roomId)
             }
         }
+        return failed
     }
 
     /// Sets or clears the favourite tag on rooms (MATRIX-189, a merged row's
@@ -188,9 +194,13 @@ public extension MatrixClient {
     /// - Parameters:
     ///   - favourite: true to set the tag.
     ///   - roomIds: the rooms.
-    func setFavourite(_ favourite: Bool, roomIds: [String]) async {
+    /// - Returns: The rooms that did not change because of a failure
+    ///   (MATRIX-305). A skipped room is not one.
+    @discardableResult
+    func setFavourite(_ favourite: Bool, roomIds: [String]) async -> [String] {
         // One client for all the waits: a sign-out sets `client` to nil.
-        guard let client else { return }
+        guard let client else { return roomIds }
+        var failed: [String] = []
         for roomId in roomIds {
             do {
                 guard let room = try client.getRoom(roomId: roomId) else { continue }
@@ -200,8 +210,10 @@ public extension MatrixClient {
                 Logger.mergedChats.error(
                     "failed to set favourite=\(favourite, privacy: .public) on \(roomId, privacy: .public): \(reason, privacy: .public)"
                 )
+                failed.append(roomId)
             }
         }
+        return failed
     }
 
     /// Marks rooms as read (MATRIX-141, a merged row's "Mark as Read"): a
@@ -210,9 +222,13 @@ public extension MatrixClient {
     /// failure is logged and the other rooms still change.
     ///
     /// - Parameter roomIds: the rooms.
-    func markAsRead(roomIds: [String]) async {
+    /// - Returns: The rooms that did not change because of a failure
+    ///   (MATRIX-305). A skipped room is not one.
+    @discardableResult
+    func markAsRead(roomIds: [String]) async -> [String] {
         // One client for all the waits: a sign-out sets `client` to nil.
-        guard let client else { return }
+        guard let client else { return roomIds }
+        var failed: [String] = []
         for roomId in roomIds {
             do {
                 guard let room = try client.getRoom(roomId: roomId) else { continue }
@@ -224,8 +240,10 @@ public extension MatrixClient {
                 Logger.mergedChats.error(
                     "failed to mark \(roomId, privacy: .public) as read: \(String(describing: error), privacy: .public)"
                 )
+                failed.append(roomId)
             }
         }
+        return failed
     }
 
     /// Marks rooms as unread (MATRIX-305, the iOS chat list's "Mark as
@@ -235,14 +253,50 @@ public extension MatrixClient {
     ///
     /// - Parameter roomIds: the rooms. For a merged chat, its newest member
     ///   only: one flag makes the merged row unread.
-    func markAsUnread(roomIds: [String]) async {
+    /// - Returns: The rooms that did not change because of a failure
+    ///   (MATRIX-305). A skipped room is not one.
+    @discardableResult
+    func markAsUnread(roomIds: [String]) async -> [String] {
+        // One client for all the waits: a sign-out sets `client` to nil.
+        guard let client else { return roomIds }
+        var failed: [String] = []
         for roomId in roomIds {
             do {
                 guard let room = try client.getRoom(roomId: roomId) else { continue }
+                markedUnread[roomId] = .now
                 try await room.setUnreadFlag(newValue: true)
             } catch {
                 Logger.mergedChats.error(
                     "failed to mark \(roomId, privacy: .public) as unread: \(String(describing: error), privacy: .public)"
+                )
+                failed.append(roomId)
+            }
+        }
+        return failed
+    }
+
+    /// Clears the marked-unread flag of the rooms that have it, with no read
+    /// receipt and no change of the fully-read marker (MATRIX-305). The iOS
+    /// chat screens call this when a chat opens: the read receipt of an open
+    /// timeline leaves the flag set, and the "new messages" line needs the
+    /// fully-read marker to stay. Rooms the client does not know are skipped.
+    /// A failure is logged and the other rooms still change.
+    ///
+    /// - Parameters:
+    ///   - roomIds: the rooms.
+    ///   - openedAt: when the chat opened. A flag that `markAsUnread` set on
+    ///     this device after that stays (a second window on the iPad).
+    func clearUnreadFlag(roomIds: [String], openedAt: ContinuousClock.Instant = .now) async {
+        // One client for all the waits: a sign-out sets `client` to nil.
+        guard let client else { return }
+        for roomId in roomIds {
+            if let marked = markedUnread[roomId], marked > openedAt { continue }
+            do {
+                guard let room = try client.getRoom(roomId: roomId), try await room.roomInfo().isMarkedUnread else { continue }
+                try await room.setUnreadFlag(newValue: false)
+            } catch {
+                Logger.mergedChats.error(
+                    "failed to clear the unread flag of \(roomId, privacy: .public): \(String(describing: error), privacy: .public)"
                 )
             }
         }

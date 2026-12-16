@@ -115,18 +115,20 @@ extension View {
             !isLaunched("-RoomListFixtureSplit")
         }
 
-        private var sync: RoomListSync? {
+        private var sync: RoomListSync {
             if Self.isLaunched("-RoomListFixtureSync") {
                 RoomListSync(line: .offline) {}
             } else if Self.isLaunched("-RoomListFixtureLaunch") {
                 RoomListSync(line: .hidden, isFirstLoad: step != .loaded) {}
             } else {
-                nil
+                RoomListSync(line: .hidden) {}
             }
         }
 
         /// Changes the sample rooms as the homeserver would.
-        private func perform(_ request: RoomListActionRequest) {
+        /// With `-RoomListFixtureActionFailure`, each action fails.
+        private func perform(_ request: RoomListActionRequest) async -> [String] {
+            guard !Self.isLaunched("-RoomListFixtureActionFailure") else { return request.roomIDs }
             for index in rooms.indices where request.roomIDs.contains(rooms[index].id) {
                 switch request.action {
                 case .markAsRead:
@@ -140,6 +142,7 @@ extension View {
                 case .unfavourite: rooms[index].isFavourite = false
                 }
             }
+            return []
         }
 
         private var shell: some View {

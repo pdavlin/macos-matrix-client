@@ -87,12 +87,16 @@ struct SyncStart {
         try await step { await session.dockBadge.start(roomListService: roomListService, labels: session.labels) }
 
         // MATRIX-273: a Low Priority room also gets the server mute. The
-        // reconcile writes the record, so it runs on the Mac only: one
-        // writer for the account data, as for the inbox rule.
+        // reconcile runs on the Mac only. iOS writes the record for Favorite
+        // (MATRIX-305), and only while sync runs, so it has the Mac's entries.
         if session.lowPriorityMute == nil {
-            let controller = LowPriorityMuteController(client: client)
             #if os(macOS)
+                let controller = LowPriorityMuteController(client: client)
                 controller.startReconciling(session.dockBadge.unreadChats)
+            #else
+                let controller = LowPriorityMuteController(client: client) { [weak session] in
+                    session?.syncState == .running
+                }
             #endif
             session.lowPriorityMute = controller
         }

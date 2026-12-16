@@ -305,8 +305,9 @@ Tooling
   a star. The iPad sidebar has the same list with a visible selection.
 - Chat actions on iOS (MATRIX-305): swipe right for Mark as Read or Unread
   (also a full swipe), swipe left for Mute or Unmute, and a long press on
-  a row or a tile for the same actions and Favorite. Archive and Snooze
-  come with MATRIX-306.
+  a row or a tile for the same actions and Favorite. An action that fails
+  shows a short message at the bottom of the list. Archive and Snooze come
+  with MATRIX-306.
 - A merged chat opens as one merged timeline of every member room, with
   the source notes, day dividers, read marker, and back-pagination of the
   Mac. Each message acts on its own member room. The composer shows the

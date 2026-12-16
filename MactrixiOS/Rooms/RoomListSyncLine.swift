@@ -91,6 +91,9 @@ struct RoomListSyncLineContent {
 /// runs, and nothing for a first load of normal length (MATRIX-297).
 struct RoomListSyncLine: View {
     let sync: RoomListSync
+    /// MATRIX-305: the message of an action that failed. It shows in place
+    /// of the line for a short time: with no network the line says "Offline".
+    var actionFailure: LocalizedStringResource?
 
     @State private var isRetrying = false
 
@@ -98,9 +101,25 @@ struct RoomListSyncLine: View {
         FirstLoadGrace(isFirstLoad: sync.isFirstLoad) { firstLoadIsLong in
             // A stack, so the timer also runs while there is no line.
             VStack(spacing: 0) {
-                line(firstLoadIsLong: firstLoadIsLong)
+                if let actionFailure {
+                    failureLine(actionFailure)
+                } else {
+                    line(firstLoadIsLong: firstLoadIsLong)
+                }
             }
         }
+    }
+
+    private func failureLine(_ text: LocalizedStringResource) -> some View {
+        Label {
+            Text(text)
+                .lineLimit(2)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
+        }
+        .modifier(StatusCapsule())
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("actionFailureLine")
     }
 
     @ViewBuilder
@@ -128,12 +147,20 @@ struct RoomListSyncLine: View {
                     .accessibilityIdentifier("syncRetryButton")
                 }
             }
-            .font(.subheadline)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .glassEffect(.regular, in: .capsule)
-            .padding(.bottom, 8)
+            .modifier(StatusCapsule())
             .accessibilityIdentifier("syncStatusLine")
+        }
+    }
+
+    private struct StatusCapsule: ViewModifier {
+        func body(content: Content) -> some View {
+            content
+                .font(.subheadline)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .glassEffect(.regular, in: .capsule)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
         }
     }
 }

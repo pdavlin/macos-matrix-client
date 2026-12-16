@@ -63,6 +63,8 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     private let rail: RoomListRail?
     /// Reports the drawer panel's frame, for tests.
     private let reportDrawerFrame: ((CGRect) -> Void)?
+    /// Whether the list loaded the pages of every favourite (MATRIX-305).
+    private let holdsEveryFavourite: Bool
     /// The merged chats (MATRIX-280). Nil: every chat ID is a room.
     private let mergedChats: RoomListMergedChats?
     private let roomDetail: (Item) -> RoomDetail
@@ -73,6 +75,8 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     @State private var query = ""
     @State private var isSearchPresented = false
     @State private var drawer: ChatListRailDrawer
+    /// MATRIX-305: how the list's actions ended.
+    @State private var actionRunner = RoomListActionRunner()
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.inAppMessageScene) private var inAppMessages
@@ -102,6 +106,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         rail: RoomListRail? = nil,
         drawer: ChatListRailDrawer = ChatListRailDrawer(),
         reportDrawerFrame: ((CGRect) -> Void)? = nil,
+        holdsEveryFavourite: Bool = true,
         mergedChats: RoomListMergedChats? = nil,
         @ViewBuilder roomDetail: @escaping (Item) -> RoomDetail
     ) {
@@ -120,6 +125,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         self.banner = banner
         self.rail = rail
         self.reportDrawerFrame = reportDrawerFrame
+        self.holdsEveryFavourite = holdsEveryFavourite
         self.mergedChats = mergedChats
         self.roomDetail = roomDetail
         _drawer = State(initialValue: drawer)
@@ -252,6 +258,9 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                 filter: shownFilter,
                 loadMore: loadMore,
                 service: chatService,
+                actionRunner: actionRunner,
+                countsFavourites: holdsEveryFavourite
+                    && RoomListFavouriteMemory.isCounted(filter: shownFilter, rail: rail?.selection.wrappedValue),
                 openChat: openFromList
             )
             // MATRIX-298: which chats the list shows, for the in-app
@@ -264,7 +273,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
             // the hidden line takes no space.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let sync {
-                    RoomListSyncLine(sync: sync)
+                    RoomListSyncLine(sync: sync, actionFailure: actionRunner.failure)
                 }
             }
             // MATRIX-274: the banner is a bar of the list's own screen,

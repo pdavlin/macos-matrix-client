@@ -18,6 +18,10 @@ public final class AppState {
     /// MATRIX-304: the sign-out that runs now.
     @ObservationIgnored private var resetTask: Task<Void, Never>?
 
+    /// Called at the end of each sign-out, for what the app itself keeps on
+    /// the device for the account (MATRIX-305).
+    @ObservationIgnored public var didReset: (@MainActor () -> Void)?
+
     public init() {}
 
     /// Restores the saved session and starts sync, once per app run.
@@ -83,6 +87,7 @@ public final class AppState {
             Logger.viewCycle.error("Failed to reset matrix client: \(error)")
         }
         matrixClient = nil
+        didReset?()
         resetTask = nil
     }
 }

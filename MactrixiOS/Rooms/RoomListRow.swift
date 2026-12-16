@@ -166,14 +166,27 @@ struct RoomListUnreadMark: View {
     let model: ChatListRowModel
 
     @ScaledMetric(relativeTo: .caption) private var scaledSide: CGFloat = 20
+    /// Increased in the selected row (iPad), which the system fills with the
+    /// accent color.
+    @Environment(\.backgroundProminence) private var backgroundProminence
 
     /// The side of a mark, at most twice the standard size.
     private var side: CGFloat {
         min(scaledSide, 40)
     }
 
+    private var isProminent: Bool {
+        backgroundProminence == .increased
+    }
+
     private var color: Color {
-        model.unread.isMuted ? Color(.systemGray) : .accentColor
+        if isProminent { return .white }
+        return model.unread.isMuted ? Color(.systemGray) : .accentColor
+    }
+
+    /// The color of the count and of "@", on `color`.
+    private var textColor: Color {
+        isProminent ? .accentColor : .white
     }
 
     static func isShown(for model: ChatListRowModel) -> Bool {
@@ -184,16 +197,16 @@ struct RoomListUnreadMark: View {
         if Self.isShown(for: model) {
             HStack(spacing: 4) {
                 if model.hasSendFailure {
-                    symbol("exclamationmark", color: .red)
+                    symbol("exclamationmark", color: .red, textColor: .white)
                 }
                 if model.unread.hasMention {
-                    symbol("at", color: color)
+                    symbol("at", color: color, textColor: textColor)
                 }
                 if model.unread.count > 0 {
                     Text(UnreadCountCap.text(Int(clamping: model.unread.count)))
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()
-                        .foregroundStyle(.white)
+                        .foregroundStyle(textColor)
                         .padding(.horizontal, 6)
                         .frame(minWidth: side, minHeight: side)
                         .background(color, in: .capsule)
@@ -209,10 +222,10 @@ struct RoomListUnreadMark: View {
         }
     }
 
-    private func symbol(_ name: String, color: Color) -> some View {
+    private func symbol(_ name: String, color: Color, textColor: Color) -> some View {
         Image(systemName: name)
             .font(.caption.weight(.bold))
-            .foregroundStyle(.white)
+            .foregroundStyle(textColor)
             .frame(width: side, height: side)
             .background(color, in: .circle)
     }

@@ -62,10 +62,9 @@ extension SidebarRoom: RoomListItem {
     }
 
     var isInvite: Bool {
-        // Read for Observation only, as `LiveRoomScreen` does: the SDK sends
-        // a room info update on a membership change.
-        _ = roomInfo
-        return room.membership() == .invited
+        // The SDK sends a room info update on a membership change. Before
+        // the first one, the room tells.
+        (roomInfo?.membership ?? room.membership()) == .invited
     }
 }
 

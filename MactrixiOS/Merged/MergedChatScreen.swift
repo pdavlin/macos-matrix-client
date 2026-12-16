@@ -243,6 +243,7 @@ private struct MergedChatLifecycle: ViewModifier {
                     session.refresh()
                 }
             }
+            .modifier(OpenChatUnreadFlag(roomIDs: session.merge.rooms))
             // Read state: while the scene is active and the timeline shows
             // the newest rows, every member room is marked read, as on the
             // Mac.

@@ -26,7 +26,7 @@ import OSLog
 @MainActor @Observable
 public final class UnreadChatsTracker {
     /// The unread inputs of every listed room, keyed by room ID.
-    public private(set) var chats: [String: UnreadChatState] = [:]
+    public internal(set) var chats: [String: UnreadChatState] = [:]
 
     /// Large enough for every room of one account. Same value as
     /// `QuickSwitcherRoomDirectory.pageSize`. Public for the broadcast
@@ -213,7 +213,8 @@ public final class UnreadChatsTracker {
             isDirect: roomInfo.isDirect,
             isMarkedUnread: roomInfo.isMarkedUnread,
             isMuted: roomInfo.isMuted,
-            isLowPriority: roomInfo.isLowPriority
+            isLowPriority: roomInfo.isLowPriority,
+            isFavourite: roomInfo.isFavourite
         )
         guard latest[roomInfo.id] != state else { return }
         latest[roomInfo.id] = state

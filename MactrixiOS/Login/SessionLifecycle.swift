@@ -99,6 +99,7 @@ final class SessionLifecycle {
         self.startSync = startSync
         self.stopSync = stopSync
         self.registerForPush = registerForPush
+        appState.didReset = { RoomListFavouriteMemory.remove() }
     }
 
     var phase: Phase {

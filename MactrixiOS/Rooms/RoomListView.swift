@@ -38,14 +38,16 @@ struct RoomListView<Item: RoomListItem>: View {
     var loadMore: (@MainActor () -> Void)?
     /// The actions and the typing state of the chats.
     var service = RoomListChatService()
+    /// Runs the actions, and tells how they ended.
+    var actionRunner = RoomListActionRunner()
+    /// Whether this list's number of favourites is the next launch's
+    /// (`RoomListFavouriteMemory.isCounted(filter:rail:)`).
+    var countsFavourites = false
     /// Opens a chat ID, for a tile of the grid: a tile is not a link.
     var openChat: @MainActor (String) -> Void = { _ in }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-
-    /// Counts the actions, for the haptic of each one.
-    @State private var actionCount = 0
 
     var body: some View {
         let layout = RoomListLayout(chats: chats)
@@ -75,8 +77,10 @@ struct RoomListView<Item: RoomListItem>: View {
         }
         .scrollDisabled(showsPlaceholder)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsPlaceholder)
-        .sensoryFeedback(.impact(weight: .light), trigger: actionCount)
-        .onChange(of: layout.isEmpty ? nil : layout.favourites.count, initial: true) { _, count in
+        .sensoryFeedback(trigger: actionRunner.outcome) { _, outcome in
+            outcome?.hasFailed == true ? .error : .impact(weight: .light)
+        }
+        .onChange(of: countsFavourites && !layout.isEmpty ? layout.favourites.count : nil, initial: true) { _, count in
             if let count { RoomListFavouriteMemory.count = count }
         }
     }
@@ -96,7 +100,7 @@ struct RoomListView<Item: RoomListItem>: View {
         } else {
             if !layout.invites.isEmpty {
                 Section("Invites") {
-                    rows(layout.invites, lastChatID: layout.lastChatID)
+                    rows(layout.invites, isInvite: true, lastChatID: layout.lastChatID)
                 }
                 .listSectionSeparator(.hidden, edges: .top)
             }
@@ -114,19 +118,20 @@ struct RoomListView<Item: RoomListItem>: View {
 
     private func rows(
         _ chats: [RoomListChat<Item>],
+        isInvite: Bool = false,
         showsFavouriteMark: Bool = false,
         lastChatID: String?
     ) -> some View {
         ForEach(chats) { chat in
             RoomListChatRow(
                 model: chat.model,
-                actions: RoomListChatActions(chat: chat),
+                actions: isInvite ? nil : actions(of: chat),
                 roomIDs: chat.rowRooms.map(\.id),
-                isInvite: chat.isInvite,
+                isInvite: isInvite,
                 showsFavouriteMark: showsFavouriteMark,
                 imageLoader: imageLoader,
                 service: service,
-                perform: perform,
+                perform: { perform($0, on: chat) },
                 appearance: RoomListChatAppearance(chat: chat, loadMore: chat.id == lastChatID ? loadMore : nil)
             )
             .equatable()
@@ -142,8 +147,8 @@ struct RoomListView<Item: RoomListItem>: View {
                 model: chat.model,
                 isSelected: selection?.wrappedValue == chat.id,
                 imageLoader: imageLoader,
-                actions: RoomListChatActions(chat: chat),
-                perform: perform,
+                actions: actions(of: chat),
+                perform: { perform($0, on: chat) },
                 open: { openChat(chat.id) }
             )
             .equatable()
@@ -151,9 +156,16 @@ struct RoomListView<Item: RoomListItem>: View {
         }
     }
 
-    private func perform(_ request: RoomListActionRequest) {
-        actionCount += 1
-        service.perform(request)
+    private func actions(of chat: RoomListChat<Item>) -> RoomListChatActions {
+        RoomListChatActions(
+            chat: chat,
+            isOpen: selection?.wrappedValue == chat.id,
+            isLowPriority: service.isLowPriority
+        )
+    }
+
+    private func perform(_ request: RoomListActionRequest, on chat: RoomListChat<Item>) {
+        Task { await actionRunner.perform(request, chat: chat.model.title, service: service) }
     }
 }
 
@@ -214,8 +226,9 @@ struct RoomListChatRow: View, Equatable {
     let perform: @MainActor (RoomListActionRequest) -> Void
     let appearance: RoomListChatAppearance
 
-    /// The image loader, the service, and `perform` are left out: they are
-    /// the session's, and they stay while the list shows.
+    /// The image loader, the service, and `perform` are left out. The first
+    /// two are the session's, and they stay while the list shows. `perform`
+    /// adds only the chat's name, which is in `model`.
     nonisolated static func == (lhs: RoomListChatRow, rhs: RoomListChatRow) -> Bool {
         lhs.model == rhs.model && lhs.actions == rhs.actions && lhs.roomIDs == rhs.roomIDs
             && lhs.isInvite == rhs.isInvite && lhs.showsFavouriteMark == rhs.showsFavouriteMark

@@ -24,6 +24,9 @@ public struct UnreadChatState: Equatable, Sendable {
     /// (`ChatLabelBadge.badge(forRooms:isMuted:lowPriorityRoomIds:unread:)`),
     /// and so does the Dock badge (MATRIX-184, `DockBadge.counts`).
     public var isLowPriority: Bool
+    /// `RoomInfo.isFavourite`. The iOS chat list loads pages until it holds
+    /// every favourite (MATRIX-305). No badge reads it.
+    public var isFavourite: Bool
 
     public init(
         roomId: String,
@@ -32,7 +35,8 @@ public struct UnreadChatState: Equatable, Sendable {
         isDirect: Bool = false,
         isMarkedUnread: Bool = false,
         isMuted: Bool = false,
-        isLowPriority: Bool = false
+        isLowPriority: Bool = false,
+        isFavourite: Bool = false
     ) {
         self.roomId = roomId
         self.numUnreadNotifications = numUnreadNotifications
@@ -41,6 +45,7 @@ public struct UnreadChatState: Equatable, Sendable {
         self.isMarkedUnread = isMarkedUnread
         self.isMuted = isMuted
         self.isLowPriority = isLowPriority
+        self.isFavourite = isFavourite
     }
 }
 

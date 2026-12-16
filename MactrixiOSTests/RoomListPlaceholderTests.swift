@@ -232,6 +232,46 @@ final class RoomListPlaceholderTests: XCTestCase {
         XCTAssertEqual(RoomListFavouriteMemory.count, 4)
     }
 
+    /// Only the list that the next launch shows counts.
+    func testTheInboxOnlyKeepsItsFavouriteCount() {
+        XCTAssertTrue(RoomListFavouriteMemory.isCounted(filter: .inbox, rail: .inbox))
+        for filter in ChatListFilter.iosChoices where filter != .inbox {
+            XCTAssertFalse(RoomListFavouriteMemory.isCounted(filter: filter, rail: .inbox))
+        }
+        XCTAssertFalse(RoomListFavouriteMemory.isCounted(filter: .inbox, rail: .label("work")))
+        XCTAssertFalse(RoomListFavouriteMemory.isCounted(filter: .inbox, rail: .space("!work")))
+    }
+
+    func testAFilteredListKeepsTheCountAsItWas() throws {
+        _ = try frames(rooms: Self.rooms(favourites: 5), isLoading: false, typeSize: .large)
+        _ = try frames(rooms: Self.rooms(favourites: 1), isLoading: false, typeSize: .large, filter: .unread)
+        XCTAssertEqual(RoomListFavouriteMemory.count, 5)
+    }
+
+    /// While pages of favourites are missing, the number is too low.
+    func testAListThatStillLoadsFavouritesKeepsTheCountAsItWas() throws {
+        RoomListFavouriteMemory.count = 7
+        _ = try host(RoomNavigationShell(
+            rooms: Self.rooms(favourites: 2),
+            isLoading: false,
+            imageLoader: nil,
+            usesStack: true,
+            holdsEveryFavourite: false
+        ) { _ in EmptyView() })
+        XCTAssertEqual(RoomListFavouriteMemory.count, 7)
+    }
+
+    func testASignOutRemovesTheCount() async throws {
+        RoomListFavouriteMemory.count = 9
+        let appState = AppState()
+        let lifecycle = SessionLifecycle(appState: appState, hasSavedSession: { false }, restore: { nil }, registerForPush: { _ in })
+
+        try await appState.reset()
+
+        XCTAssertNil(UserDefaults.standard.object(forKey: RoomListFavouriteMemory.key))
+        withExtendedLifetime(lifecycle) {}
+    }
+
     /// An empty list is a filter with no chats, or a list that still loads:
     /// it does not tell how many favourites there are.
     func testAnEmptyListKeepsTheFavouriteCount() throws {
@@ -247,16 +287,27 @@ final class RoomListPlaceholderTests: XCTestCase {
     }
 
     /// The frames of the cells on the screen, top to bottom.
-    private func frames(rooms: [Item], isLoading: Bool, typeSize: DynamicTypeSize) throws -> [CGRect] {
-        let window = try host(shell(rooms: rooms, isLoading: isLoading).dynamicTypeSize(typeSize))
+    private func frames(
+        rooms: [Item],
+        isLoading: Bool,
+        typeSize: DynamicTypeSize,
+        filter: ChatListFilter = .inbox
+    ) throws -> [CGRect] {
+        let window = try host(shell(rooms: rooms, isLoading: isLoading, filter: filter).dynamicTypeSize(typeSize))
         let list = try XCTUnwrap(Self.view(UICollectionView.self, in: window))
         return list.visibleCells.map { $0.convert($0.bounds, to: nil) }.sorted { $0.minY < $1.minY }
     }
 
     // MARK: - Hosting
 
-    private func shell(rooms: [Item], isLoading: Bool) -> some View {
-        RoomNavigationShell(rooms: rooms, isLoading: isLoading, imageLoader: nil, usesStack: true) { _ in
+    private func shell(rooms: [Item], isLoading: Bool, filter: ChatListFilter = .inbox) -> some View {
+        RoomNavigationShell(
+            rooms: rooms,
+            isLoading: isLoading,
+            imageLoader: nil,
+            usesStack: true,
+            filter: .constant(filter)
+        ) { _ in
             EmptyView()
         }
     }

@@ -99,4 +99,16 @@ enum RoomListFavouriteMemory {
             UserDefaults.standard.set(newValue, forKey: key)
         }
     }
+
+    /// Whether the list shows the favourites that the next launch shows: the
+    /// Inbox, with no filter and no space or label. `rail` is nil for a list
+    /// with no rail.
+    static func isCounted(filter: ChatListFilter, rail: ChatListRailFilter?) -> Bool {
+        filter == .inbox && (rail ?? .inbox) == .inbox
+    }
+
+    /// For a sign-out: the next account has other favourites.
+    static func remove() {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
 }
