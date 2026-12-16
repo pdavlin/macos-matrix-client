@@ -24,7 +24,17 @@ permissions:
 jobs:
   testflight:
     name: Archive and upload to TestFlight
-    runs-on: macos-26
+    # MATRIX-300: the iOS 27 SDK. Uploads from Xcode 26.6 got this warning
+    # from App Store Connect: "SDK version issue. This app was built with the
+    # iOS 26.5 SDK. Starting April 2027, iOS and iPadOS apps must be built
+    # with the iOS 27 SDK or later...". Also, an app gets the iOS 27 look of
+    # Liquid Glass only when it is built with that SDK. The macos-26 image has
+    # no Xcode 27. `xcode-27` is a standard runner, free for a public
+    # repository. `xcode-27-xlarge` is a larger runner that costs money: do
+    # not use it. Build and Test (xcode-build.yml) is still on macos-26;
+    # MATRIX-302 moves it after the first good TestFlight run on this image.
+    # To go back: `runs-on: macos-26` and `xcode-version: latest-stable`.
+    runs-on: xcode-27
     timeout-minutes: 90
     # Explicit `shell: bash` makes the runner enforce `-eo pipefail` on every
     # run step (see xcode-build.yml).
@@ -37,7 +47,11 @@ jobs:
     steps:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: latest-stable
+          # Pinned, so that a new Xcode on the image (27.3 is next) does not
+          # change the SDK of a build without a commit. 27.2 is the newest
+          # release on the image. The image's default, 27.1, has a simulator
+          # runtime for the iPhone Duo only.
+          xcode-version: "27.2"
       - name: Checkout
         uses: actions/checkout@v4
       - name: Install xcbeautify
