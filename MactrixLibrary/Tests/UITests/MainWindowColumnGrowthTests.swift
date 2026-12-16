@@ -16,7 +16,20 @@ import Tokens
 /// 100,000 pt in a few passes. A sidebar with no maximum moves in under the
 /// inspector, and the window grows with the drag.
 ///
-/// macOS 26 (the CI runner) lays out the same columns in other numbers:
+/// The numbers of a layout depend on the system. On macOS 27.3 the window's
+/// minimum width has the inspector one time: the sidebar, the detail's
+/// minimum, and the inspector.
+///
+/// macOS 27.0.1 (the CI runner):
+/// - The sidebar item's view is as wide as the SwiftUI column, as on 27.3.
+/// - The window's minimum has the inspector two times, as on macOS 26.
+/// - The window can be below its minimum until the first divider step: a
+///   1,400 pt window has a minimum of 1,438 pt and gets there with that step.
+/// - An inspector drag makes the window grow in two steps, 1,652 pt and then
+///   1,838 pt (388 + 250 + 2 x 600). A sidebar drag ends at 1,650 pt
+///   (600 + 250 + 2 x 400).
+///
+/// macOS 26:
 /// - The sidebar item's view is 8 pt wider than the SwiftUI column: 396 pt
 ///   at the 388 pt ideal, 608 pt at the 600 pt maximum.
 /// - The window's minimum width has the inspector two times: the sidebar
@@ -26,8 +39,10 @@ import Tokens
 ///   (1,658 pt).
 /// - With no maximum, one divider step takes the split views to
 ///   10,000,000,000 pt, the limit of a layout constraint.
-/// So the tests check the rules, not the macOS 27 numbers: a column stops
-/// at its maximum, and the window stops when the column stops.
+///
+/// So the tests check the rules, not the numbers or the steps of one system:
+/// a column stops at its maximum, the window is never wider than its columns
+/// need on any of these systems, and the window stops when the column stops.
 ///
 /// The tests do not run the main run loop. A run of the run loop inside a
 /// test lets Swift Testing start other main-actor tests in it, so the
@@ -103,11 +118,6 @@ struct MainWindowColumnGrowthTests {
     /// The window's widths: before a drag, then after each step of it.
     private struct Growth {
         var widths: [CGFloat]
-
-        /// The number of steps after which the window was wider.
-        var count: Int {
-            zip(widths, widths.dropFirst()).filter { $1 > $0 + 0.5 }.count
-        }
     }
 
     /// Hosts `view` in a window that is not on screen. The hosting view
@@ -186,6 +196,30 @@ struct MainWindowColumnGrowthTests {
         return lines.joined(separator: "\n")
     }
 
+    /// The rules for the window in a drag that makes one column wider.
+    ///
+    /// The window is no wider than its content minimum, and no wider than the
+    /// sidebar, the detail's minimum, and two inspectors (the largest minimum
+    /// of the systems above), or it stays at its width before the drag. It
+    /// has one width in the last steps, and more layout passes keep it. How
+    /// many steps the window takes to its last width is the system's choice.
+    private func expectTheWindowStops(
+        _ window: NSWindow,
+        after growth: Growth,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) throws {
+        let comment = Comment(rawValue: "\(growth.widths)\n\(report(window))")
+        let sidebar = try column(.sidebar, in: window).view.frame.width
+        let inspector = try column(.inspector, in: window).view.frame.width
+        let needed = min(sidebar + Self.detailMinimum + 2 * inspector, window.contentMinSize.width)
+        let widest = growth.widths.max() ?? 0
+        #expect(widest <= max(growth.widths[0], needed) + 0.5, comment, sourceLocation: sourceLocation)
+        #expect(Set(growth.widths.suffix(4)).count == 1, comment, sourceLocation: sourceLocation)
+        let settled = window.frame.width
+        settle(window)
+        #expect(window.frame.width == settled, comment, sourceLocation: sourceLocation)
+    }
+
     /// Moves the divider of `column` to each position, as a drag does.
     ///
     /// Stops when the window or a split view gets wider than
@@ -227,13 +261,7 @@ struct MainWindowColumnGrowthTests {
             let growth = drag(inspector, through: stride(from: 700, through: 0, by: -100), in: window)
 
             #expect(inspector.view.frame.width <= Self.columnMaximum + 0.5, Comment(rawValue: report(window)))
-            // The window grows one time, to its minimum with the widest
-            // inspector (on macOS 26 that has the inspector two times), and
-            // stops.
-            #expect(growth.count <= 1, Comment(rawValue: "\(growth.widths)\n\(report(window))"))
-            let settled = window.frame.width
-            settle(window)
-            #expect(window.frame.width == settled)
+            try expectTheWindowStops(window, after: growth)
         }
     }
 
@@ -243,24 +271,14 @@ struct MainWindowColumnGrowthTests {
             let sidebar = try column(.sidebar, in: window)
             // The item's view is the column and a margin: 0 pt on macOS 27,
             // 8 pt on macOS 26.
-            let startWidth = sidebar.view.frame.width
-            let margin = startWidth - Self.sidebarIdeal
+            let margin = sidebar.view.frame.width - Self.sidebarIdeal
             #expect((-0.5 ... 8.5).contains(margin), Comment(rawValue: report(window)))
 
             let growth = drag(sidebar, through: stride(from: Self.sidebarIdeal, through: 2400, by: 100), in: window)
 
             let endWidth = sidebar.view.frame.width
             #expect(endWidth - margin <= Self.columnMaximum + 0.5, Comment(rawValue: report(window)))
-            // The window grows only with the sidebar: on macOS 27 the
-            // widest sidebar, the detail, and the inspector fit in 1,400 pt,
-            // and the window does not grow. On macOS 26 the window's minimum
-            // has the inspector two times, and the window grows by what the
-            // sidebar grows by.
-            let windowGrowth = window.frame.width - growth.widths[0]
-            #expect(windowGrowth <= endWidth - startWidth + 0.5, Comment(rawValue: "\(growth.widths)\n\(report(window))"))
-            // The window stops when the sidebar stops at its maximum: the
-            // last steps of the drag leave it as it is.
-            #expect(Set(growth.widths.suffix(10)).count == 1, Comment(rawValue: "\(growth.widths)"))
+            try expectTheWindowStops(window, after: growth)
         }
     }
 

@@ -147,7 +147,10 @@ jobs:
           fi
       - name: Test MactrixLibrary (SPM)
         run: swift test --package-path MactrixLibrary
+      # This step and Lint run also after a failed step (MATRIX-302), so one
+      # run shows all the faults. The job still fails.
       - name: Test spike/TimelineSpike (SPM)
+        if: ${{ !cancelled() }}
         run: swift test --package-path spike/TimelineSpike
       # SwiftFormat is pinned to the version used locally. An unpinned brew
       # install moved the runner to 0.64.0 on 2026-10-27 and its new rules
@@ -157,6 +160,7 @@ jobs:
       # scripts/lint.sh reads this pin and fails when the local swiftformat
       # is a different version.
       - name: Lint
+        if: ${{ !cancelled() }}
         env:
           SWIFTFORMAT_VERSION: 0.64.6
           SWIFTFORMAT_SHA256: 70e6b2057647fb1c54d620ebbb6649274de56534c57f91f67461a129ebaaba3e
