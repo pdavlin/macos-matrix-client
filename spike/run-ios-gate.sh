@@ -37,10 +37,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "${DEVELOPER_DIR:-}" ]]; then
-    if [[ -d /Applications/Xcode-beta.app ]]; then
-        export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
-    else
+    if [[ -d /Applications/Xcode.app ]]; then
         export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+    else
+        export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
     fi
 fi
 

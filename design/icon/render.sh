@@ -9,7 +9,7 @@ set -euo pipefail
 HERE="${0:A:h}"
 OUT="$HERE/renders"
 SHEET="${SHEET:-contact-sheet.png}"
-DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
+DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 IC="${DEVELOPER_DIR:h}/Applications/Icon Composer.app/Contents/Executables/ictool"
 RENDITIONS=(Default Dark TintedLight TintedDark ClearLight ClearDark)
 mkdir -p "$OUT"

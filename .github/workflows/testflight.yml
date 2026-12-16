@@ -31,8 +31,8 @@ jobs:
     # Liquid Glass only when it is built with that SDK. The macos-26 image has
     # no Xcode 27. `xcode-27` is a standard runner, free for a public
     # repository. `xcode-27-xlarge` is a larger runner that costs money: do
-    # not use it. Build and Test (xcode-build.yml) is still on macos-26;
-    # MATRIX-302 moves it after the first good TestFlight run on this image.
+    # not use it. Build and Test (xcode-build.yml) uses the same image and
+    # Xcode version (MATRIX-302): change both together.
     # To go back: `runs-on: macos-26` and `xcode-version: latest-stable`.
     runs-on: xcode-27
     timeout-minutes: 90
@@ -53,7 +53,7 @@ jobs:
           # runtime for the iPhone Duo only.
           xcode-version: "27.2"
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Install xcbeautify
         run: brew install xcbeautify
       # The .p8 key goes to a file in RUNNER_TEMP only. The key is never
@@ -89,6 +89,7 @@ jobs:
       # each run. The step "Revoke this run's development certificate"
       # removes it again (MATRIX-289).
       - name: Archive (MactrixiOS, Release)
+        id: archive
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -175,12 +176,15 @@ jobs:
       # tool revokes only a certificate whose identity is in this runner's
       # keychain and whose App Store Connect serial and content are the same
       # certificate (ci/asc-revoke-run-certificate.swift). It runs also after
-      # a failed or cancelled step.
+      # a failed or cancelled step. ARCHIVE_OUTCOME (MATRIX-302): after a good
+      # archive the keychain must have the certificate, so the tool fails when
+      # it finds none. The build is in the TestFlight group before this step.
       - name: Revoke this run's development certificate
         if: always()
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ARCHIVE_OUTCOME: ${{ steps.archive.outcome }}
         run: |
           tool="$RUNNER_TEMP/asc-revoke-run-certificate"
           swiftc -O -o "$tool" ci/asc-revoke-run-certificate.swift
@@ -190,7 +194,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8
       - name: Upload xcodebuild logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: testflight-logs
           path: |

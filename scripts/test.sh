@@ -34,13 +34,13 @@ repo_root="$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || dirna
 
 if [[ -n "${DEVELOPER_DIR:-}" ]]; then
     : # respect the caller's DEVELOPER_DIR
-elif [[ -d "/Applications/Xcode-beta.app" ]]; then
-    export DEVELOPER_DIR="/Applications/Xcode-beta.app/Contents/Developer"
 elif [[ -d "/Applications/Xcode.app" ]]; then
     export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+elif [[ -d "/Applications/Xcode-beta.app" ]]; then
+    export DEVELOPER_DIR="/Applications/Xcode-beta.app/Contents/Developer"
 else
     echo "error: no usable Xcode found. Set DEVELOPER_DIR, or install" >&2
-    echo "Xcode-beta.app or Xcode.app in /Applications." >&2
+    echo "Xcode.app or Xcode-beta.app in /Applications." >&2
     exit 1
 fi
 

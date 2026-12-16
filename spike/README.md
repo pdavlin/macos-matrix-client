@@ -26,9 +26,9 @@ without a human at the window. `GATE.md` is the run procedure and the recorded b
 ### Build and run
 
 ```
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer swift build --package-path spike/TimelineSpike
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer swift test  --package-path spike/TimelineSpike
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer swift run   --package-path spike/TimelineSpike TimelineSpikeApp
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build --package-path spike/TimelineSpike
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test  --package-path spike/TimelineSpike
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift run   --package-path spike/TimelineSpike TimelineSpikeApp
 ```
 
 The GUI cannot be verified headlessly. `swift build` and `swift test` are the automated

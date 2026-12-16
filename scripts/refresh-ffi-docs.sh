@@ -8,7 +8,13 @@
 
 set -euo pipefail
 
-DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
+if [[ -z "${DEVELOPER_DIR:-}" ]]; then
+  if [[ -d "/Applications/Xcode.app" ]]; then
+    DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+  else
+    DEVELOPER_DIR="/Applications/Xcode-beta.app/Contents/Developer"
+  fi
+fi
 export DEVELOPER_DIR
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"

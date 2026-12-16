@@ -39,12 +39,12 @@ public enum TimelineRow {
     /// mutation from one that has to be re-measured (MATRIX-63).
     case message(
         uniqueId: String,
-        event: EventTimelineItem,
+        event: any EventTimelineItem,
         kind: MessageRowKind,
         heightFingerprint: TimelineRowHeightFingerprint
     )
     /// Any event that is not message-like, with its display name.
-    case state(uniqueId: String, event: EventTimelineItem, name: String)
+    case state(uniqueId: String, event: any EventTimelineItem, name: String)
     /// A non-event row (day divider, read marker, timeline start).
     case virtual(uniqueId: String, item: VirtualTimelineItem)
     /// Who is currently typing, rendered at the newest end (D-3).

@@ -5,8 +5,8 @@
 # then for scheme MactrixiOS (generic iOS Simulator, code signing off).
 # Resolves DEVELOPER_DIR in this order:
 #   1. an existing DEVELOPER_DIR in the environment (respected as-is)
-#   2. /Applications/Xcode-beta.app
-#   3. /Applications/Xcode.app
+#   2. /Applications/Xcode.app
+#   3. /Applications/Xcode-beta.app
 # Fails with a clear message if none of the above is usable.
 #
 # If xcbeautify is installed (checked via `command -v`), xcodebuild output is
@@ -24,13 +24,13 @@ repo_root="$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || dirna
 
 if [[ -n "${DEVELOPER_DIR:-}" ]]; then
     : # respect the caller's DEVELOPER_DIR
-elif [[ -d "/Applications/Xcode-beta.app" ]]; then
-    export DEVELOPER_DIR="/Applications/Xcode-beta.app/Contents/Developer"
 elif [[ -d "/Applications/Xcode.app" ]]; then
     export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+elif [[ -d "/Applications/Xcode-beta.app" ]]; then
+    export DEVELOPER_DIR="/Applications/Xcode-beta.app/Contents/Developer"
 else
     echo "error: no usable Xcode found. Set DEVELOPER_DIR, or install" >&2
-    echo "Xcode-beta.app or Xcode.app in /Applications." >&2
+    echo "Xcode.app or Xcode-beta.app in /Applications." >&2
     exit 1
 fi
 

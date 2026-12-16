@@ -93,7 +93,7 @@ Re-run the export if the Xcode version changes or the skill content is
 suspected stale:
 
 ```
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer \
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   xcrun agent skills export --output-dir <scratch-dir> --replace-existing
 ```
 

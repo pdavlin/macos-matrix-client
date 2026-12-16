@@ -45,7 +45,7 @@ scripts/test.sh    # unit and snapshot tests
 scripts/lint.sh    # SwiftFormat --lint and SwiftLint
 ```
 
-Each script finds `DEVELOPER_DIR` itself (Xcode-beta.app, else Xcode.app)
+Each script finds `DEVELOPER_DIR` itself (Xcode.app, else Xcode-beta.app)
 unless you set it.
 
 ## License

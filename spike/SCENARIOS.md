@@ -14,9 +14,9 @@ Standalone SPM package, no matrix-rust-sdk, synthetic data only.
 
 ```
 cd spike/TimelineSpike
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer swift build
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer swift test
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer swift run TimelineSpikeApp
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift run TimelineSpikeApp
 ```
 
 The report is written to the process working directory, so run the app from the directory

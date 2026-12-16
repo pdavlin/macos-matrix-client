@@ -15,7 +15,11 @@
 //   the same content as the local certificate.
 // It never revokes a certificate that this runner did not make.
 //
-// Environment: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH (the .p8 file).
+// Environment: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH (the .p8 file), and
+// ARCHIVE_OUTCOME (the outcome of the archive step). When the archive step
+// succeeded, a keychain with no such identity is an error: the certificate
+// exists, and the tool did not find it. After a failed, cancelled, or skipped
+// archive there can be no certificate, so that is not an error.
 // The result goes to stdout and to $GITHUB_STEP_SUMMARY. The tool never
 // prints the key, a token, or a request header.
 //
@@ -235,12 +239,15 @@ func findRemoteCertificate(_ client: Client, _ local: LocalCertificate) async th
 
 func run() async throws {
     report("### Run signing certificate (MATRIX-289)")
+    let env = ProcessInfo.processInfo.environment
     let locals = try localDevelopmentCertificates()
     if locals.isEmpty {
+        if env["ARCHIVE_OUTCOME"] == "success" {
+            throw ScriptError.failed("The archive succeeded, but the runner keychain has no Apple Development identity. Nothing revoked.")
+        }
         report("- No Apple Development identity is in the runner keychain. Nothing to revoke.")
         return
     }
-    let env = ProcessInfo.processInfo.environment
     func value(_ name: String) throws -> String {
         guard let value = env[name], !value.isEmpty else { throw ScriptError.missingEnvironment(name) }
         return value

@@ -7,7 +7,7 @@ cp -R design/icon/AppIcon.icon/ Mactrix/AppIcon.icon/
 cp -R design/icon/AppIcon.icon/ MactrixiOS/AppIcon.icon/
 ```
 
-Open a `.icon` in Icon Composer (`/Applications/Xcode-beta.app/Contents/Applications/Icon Composer.app`) to edit it. `concepts/` keeps the concepts from MATRIX-233. `AppIcon.icon` is `concepts/voices-b-paper.icon`.
+Open a `.icon` in Icon Composer (`/Applications/Xcode.app/Contents/Applications/Icon Composer.app`) to edit it. `concepts/` keeps the concepts from MATRIX-233. `AppIcon.icon` is `concepts/voices-b-paper.icon`.
 
 ## Renders
 
@@ -28,4 +28,4 @@ A name is `AppIcon` or a folder name in `concepts/` without `.icon`. The sheets 
 | round 3 | `round-1-canon round-2-note round-3-wheel round-4-staff round-5-voices` |
 | round 4 | the six `voices-*` names above |
 
-`DEVELOPER_DIR` selects the Xcode that has Icon Composer (default `/Applications/Xcode-beta.app/Contents/Developer`).
+`DEVELOPER_DIR` selects the Xcode that has Icon Composer (default `/Applications/Xcode.app/Contents/Developer`).
