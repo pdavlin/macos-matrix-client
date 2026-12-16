@@ -22,6 +22,8 @@ struct RoomListView<Item: RoomListItem>: View {
     /// The chat ID that shows a room ID: the room's merged chat, else the
     /// room (`MergedChatSelection.selection(showing:document:)`).
     var chatShowing: @MainActor (String) -> String = { $0 }
+    /// Whether an empty list shows the placeholder rows (MATRIX-297) and not
+    /// the filter's empty state.
     let isLoading: Bool
     let imageLoader: (any UI.ImageLoader)?
     let selection: Binding<String?>?
@@ -30,17 +32,20 @@ struct RoomListView<Item: RoomListItem>: View {
     /// Loads the next page of rooms. Called when the last row shows.
     var loadMore: (@MainActor () -> Void)?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         let sections = RoomListSections.make(chats: chats)
+        let showsPlaceholder = isLoading && searchResults == nil && sections.isEmpty
 
         Group {
             if let selection {
                 List(selection: selection) {
-                    content(sections)
+                    content(sections, showsPlaceholder: showsPlaceholder)
                 }
             } else {
                 List {
-                    content(sections)
+                    content(sections, showsPlaceholder: showsPlaceholder)
                 }
             }
         }
@@ -50,20 +55,24 @@ struct RoomListView<Item: RoomListItem>: View {
                     ContentUnavailableView.search
                         .accessibilityIdentifier("roomSearchEmpty")
                 }
-            } else if sections.isEmpty {
-                RoomListEmptyState(isLoading: isLoading, filter: filter)
+            } else if sections.isEmpty, !isLoading {
+                RoomListEmptyState(filter: filter)
             }
         }
+        .scrollDisabled(showsPlaceholder)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsPlaceholder)
     }
 
     @ViewBuilder
-    private func content(_ sections: [RoomListSection<Item>]) -> some View {
+    private func content(_ sections: [RoomListSection<Item>], showsPlaceholder: Bool) -> some View {
         if let searchResults {
             ForEach(searchResults) { room in
                 NavigationLink(value: chatShowing(ChatListSearch.roomToOpen(room))) {
                     RoomSearchRow(room: room, imageLoader: imageLoader)
                 }
             }
+        } else if showsPlaceholder {
+            RoomListPlaceholder()
         } else {
             rows(sections)
         }
@@ -212,38 +221,28 @@ struct RoomSearchRow: View {
 }
 
 struct RoomListEmptyState: View {
-    let isLoading: Bool
     var filter: ChatListFilter = .inbox
 
     var body: some View {
-        if isLoading {
-            ContentUnavailableView {
-                ProgressView()
-            } description: {
-                Text("Loading rooms")
-            }
-            .accessibilityIdentifier("roomListLoading")
-        } else {
-            switch filter {
-            case .unread:
-                // MATRIX-290.
-                empty("No Unread Chats", description: "Chats with unread messages appear here.")
-            case .lowPriority:
-                empty("No Low Priority Chats", description: "Chats marked as low priority appear here.")
-            case .archived:
-                // MATRIX-248: the phone shows the Mac's inbox state; it
-                // has no Archive action of its own.
-                empty("No Archived Chats", description: "Chats you archive on your Mac appear here.")
-            case .snoozed:
-                empty("No Snoozed Chats", description: "Chats you snooze on your Mac appear here.")
-            case .inbox, .unanswered, .drafts, .people, .groups:
-                ContentUnavailableView(
-                    "No Rooms",
-                    systemImage: "bubble.left.and.bubble.right",
-                    description: Text("Rooms and direct messages appear here.")
-                )
-                .accessibilityIdentifier("roomListEmpty")
-            }
+        switch filter {
+        case .unread:
+            // MATRIX-290.
+            empty("No Unread Chats", description: "Chats with unread messages appear here.")
+        case .lowPriority:
+            empty("No Low Priority Chats", description: "Chats marked as low priority appear here.")
+        case .archived:
+            // MATRIX-248: the phone shows the Mac's inbox state; it
+            // has no Archive action of its own.
+            empty("No Archived Chats", description: "Chats you archive on your Mac appear here.")
+        case .snoozed:
+            empty("No Snoozed Chats", description: "Chats you snooze on your Mac appear here.")
+        case .inbox, .unanswered, .drafts, .people, .groups:
+            ContentUnavailableView(
+                "No Rooms",
+                systemImage: "bubble.left.and.bubble.right",
+                description: Text("Rooms and direct messages appear here.")
+            )
+            .accessibilityIdentifier("roomListEmpty")
         }
     }
 

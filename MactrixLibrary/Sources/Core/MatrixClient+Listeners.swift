@@ -183,6 +183,9 @@ extension MatrixClient {
         }
         Logger.matrixClient.info("room list state: \(name, privacy: .public) rooms=\(self.rooms.count, privacy: .public)")
         roomListServiceState = state
+        if state == .running {
+            roomListHasRun = true
+        }
         // MATRIX-171, MATRIX-186: an empty space graph counts only
         // after a sync (`running`).
         roomAccounts.note(roomListState: evidence)

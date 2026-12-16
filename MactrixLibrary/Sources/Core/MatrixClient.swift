@@ -129,6 +129,9 @@ public class MatrixClient {
 
     public var roomListService: RoomListService?
     public var roomListServiceState: RoomListServiceState?
+    /// MATRIX-297: whether the room list reported `running` at least once.
+    /// After that, an empty list means "no rooms", also while sync restarts.
+    public internal(set) var roomListHasRun = false
     public var showRoomSyncIndicator: RoomListServiceSyncIndicator?
     public var ignoredUserIds: [String] = []
 

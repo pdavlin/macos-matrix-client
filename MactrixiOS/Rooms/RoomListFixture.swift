@@ -12,6 +12,13 @@ extension View {
     /// - `-RoomListFixtureDrawer`: opens the drawer at launch.
     /// - `-RoomListFixtureFilter`: opens the filter choices at launch.
     /// - `-RoomListFixtureSync`: shows the sync line (Offline).
+    /// - `-RoomListFixtureLoading`: shows the placeholder rows (MATRIX-297).
+    /// - `-RoomListFixtureLaunch`: plays a launch with a saved session: the
+    ///   restore, the first load, then the rows (MATRIX-297).
+    /// - `-RoomListFixtureSlow`: with `-RoomListFixtureLaunch`, the restore
+    ///   and the first load take 7 seconds each, so "Connecting…" shows
+    ///   after 5 seconds and stays until the rows.
+    /// - `-RoomListFixtureSplit`: shows the iPad split view, not the stack.
     @ViewBuilder
     func roomListFixtureOverride() -> some View {
         #if DEBUG
@@ -50,6 +57,21 @@ extension View {
     }
 
     private struct RoomListFixtureScreen: View {
+        /// The steps of `-RoomListFixtureLaunch`.
+        private enum Step {
+            case restoring, loading, loaded
+
+            @MainActor static var first: Step {
+                if RoomListFixtureScreen.isLaunched("-RoomListFixtureLaunch") { return .restoring }
+                return RoomListFixtureScreen.isLaunched("-RoomListFixtureLoading") ? .loading : .loaded
+            }
+        }
+
+        @State private var step = Step.first
+        /// The start of the launch, above the two shells as in
+        /// `SessionGate`.
+        @State private var firstLoad = FirstLoadClock()
+
         @State private var filter = ChatListFilter.inbox
         @State private var railSelection = ChatListRailFilter.inbox
 
@@ -71,15 +93,54 @@ extension View {
         ]
 
         var body: some View {
-            RoomNavigationShell(
-                rooms: Self.rooms,
-                chats: SampleRoomListItem.chats(Self.rooms),
-                isLoading: false,
+            Group {
+                if step == .restoring {
+                    RestoringRoomNavigation(usesStack: Self.usesStack)
+                } else {
+                    shell
+                }
+            }
+            .environment(\.firstLoadStart, firstLoad.start)
+            .onAppear { firstLoad.show(step == .restoring ? .restoring : .signedIn) }
+            .task {
+                guard step == .restoring else { return }
+                let stepTime = Duration.seconds(Self.isLaunched("-RoomListFixtureSlow") ? 7 : 2)
+                do {
+                    try await Task.sleep(for: stepTime)
+                    step = .loading
+                    try await Task.sleep(for: stepTime)
+                    step = .loaded
+                } catch {
+                    // Cancelled: the view went away.
+                }
+            }
+        }
+
+        private static var usesStack: Bool {
+            !isLaunched("-RoomListFixtureSplit")
+        }
+
+        private var sync: RoomListSync? {
+            if Self.isLaunched("-RoomListFixtureSync") {
+                RoomListSync(line: .offline) {}
+            } else if Self.isLaunched("-RoomListFixtureLaunch") {
+                RoomListSync(line: .hidden, isFirstLoad: step != .loaded) {}
+            } else {
+                nil
+            }
+        }
+
+        private var shell: some View {
+            let rooms = step == .loaded ? Self.rooms : []
+            return RoomNavigationShell(
+                rooms: rooms,
+                chats: SampleRoomListItem.chats(rooms),
+                isLoading: step == .loading,
                 imageLoader: nil,
-                usesStack: true,
+                usesStack: Self.usesStack,
                 filter: $filter,
                 search: RoomListSearch(results: { _ in nil }, setActive: { _ in }),
-                sync: Self.isLaunched("-RoomListFixtureSync") ? RoomListSync(line: .offline) {} : nil,
+                sync: sync,
                 rail: RoomListRail(
                     spaces: [
                         ChatListRailSpace(id: "!devobsessed", name: "DevObsessed", badge: .count(2)),

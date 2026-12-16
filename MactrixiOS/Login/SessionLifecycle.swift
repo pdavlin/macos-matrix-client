@@ -22,7 +22,9 @@ import Utils
 @MainActor @Observable
 final class SessionLifecycle {
     enum Phase: Equatable {
-        /// The keychain restore has not finished.
+        /// The keychain has a saved session, and its restore has not
+        /// finished. MATRIX-297: with no saved session, the phase is
+        /// `signedOut` from the first frame.
         case restoring
         case signedOut
         case signedIn
@@ -32,6 +34,7 @@ final class SessionLifecycle {
 
     private(set) var hasFinishedRestore = false
 
+    @ObservationIgnored private let checkSavedSession: @MainActor () -> Bool
     @ObservationIgnored private let restore: @MainActor () async throws -> MatrixClient?
     @ObservationIgnored private let startSync: @MainActor (MatrixClient) async throws -> Void
     @ObservationIgnored private let stopSync: @MainActor (MatrixClient) async -> Void
@@ -41,6 +44,10 @@ final class SessionLifecycle {
     @ObservationIgnored private var scenes = SceneSyncLifecycle()
     /// MATRIX-242: the last sync start or stop. The next one waits for it.
     @ObservationIgnored private var lastSyncStep: Task<Void, Never>?
+    /// MATRIX-297: whether the launch has a session to restore. Read one
+    /// time, when the first view asks for the phase: a background launch
+    /// with no scene does not need it.
+    @ObservationIgnored private lazy var hasSavedSession = checkSavedSession()
     /// MATRIX-286: the launch restore, once it started.
     @ObservationIgnored private var restoreTask: Task<Void, Never>?
 
@@ -57,6 +64,8 @@ final class SessionLifecycle {
     private static let settleAfterStop = Duration.milliseconds(500)
 
     /// - Parameters:
+    ///   - hasSavedSession: whether `restore` has a session to load. The
+    ///     default reads the keychain through `MatrixClient.hasSavedSession`.
     ///   - restore: loads the saved session. The default reads the keychain
     ///     through `MatrixClient.attemptRestore`, the same call the Mac app uses.
     ///   - startSync: starts the sync loop of a new client, or restarts it.
@@ -65,12 +74,14 @@ final class SessionLifecycle {
     ///     APNs pusher (MATRIX-89). It does not start sync.
     init(
         appState: AppState,
+        hasSavedSession: @escaping @MainActor () -> Bool = { MatrixClient.hasSavedSession() },
         restore: @escaping @MainActor () async throws -> MatrixClient? = { try await MatrixClient.attemptRestore() },
         startSync: @escaping @MainActor (MatrixClient) async throws -> Void = { try await $0.startSync() },
         stopSync: @escaping @MainActor (MatrixClient) async -> Void = { await $0.stopSync() },
         registerForPush: @escaping @MainActor (MatrixClient) async -> Void = { await PushRegistration.shared.sessionDidStart($0) }
     ) {
         self.appState = appState
+        checkSavedSession = hasSavedSession
         self.restore = restore
         self.startSync = startSync
         self.stopSync = stopSync
@@ -79,7 +90,7 @@ final class SessionLifecycle {
 
     var phase: Phase {
         if appState.matrixClient != nil { return .signedIn }
-        return hasFinishedRestore ? .signedOut : .restoring
+        return !hasFinishedRestore && hasSavedSession ? .restoring : .signedOut
     }
 
     /// Restores the saved session once per launch. A failed restore shows the

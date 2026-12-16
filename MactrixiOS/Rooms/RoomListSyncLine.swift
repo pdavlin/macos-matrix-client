@@ -7,8 +7,40 @@ import SwiftUI
 struct RoomListSync {
     /// The shared rule of the Mac sidebar's line (MATRIX-237).
     let line: SyncStatusLine
+    /// MATRIX-297: whether the room list did not load yet in this launch.
+    var isFirstLoad = false
+    /// Whether sync ran in this launch (`MatrixClient.syncHasRun`).
+    var syncHasRun = false
     /// Starts sync again: the MATRIX-237 restart path.
     let retry: @MainActor () async -> Void
+
+    /// How long the first load shows no line.
+    static let firstLoadGrace = Duration.seconds(5)
+
+    /// Whether a first load that began to show at `start` passed the grace.
+    static func firstLoadIsLong(start: ContinuousClock.Instant, now: ContinuousClock.Instant) -> Bool {
+        start.duration(to: now) >= firstLoadGrace
+    }
+
+    /// The line to show. MATRIX-297: a normal launch has no loader text, so
+    /// the first load shows no line until `firstLoadGrace` ended, then
+    /// "Connecting…", so a slow launch tells why the rows do not come.
+    ///
+    /// Until then the client's line does not help: it is `stopped` before
+    /// the sync service exists, and `hidden` while the service runs, also
+    /// when each of its requests fails. No network, a failed start, and a
+    /// sync that ran and stopped show at once, with Retry.
+    func shownLine(firstLoadIsLong: Bool) -> SyncStatusLine {
+        guard isFirstLoad else { return line }
+        switch line {
+        case .stopped where syncHasRun:
+            return line
+        case .connecting, .stopped, .hidden:
+            return firstLoadIsLong ? .connecting : .hidden
+        case .offline, .error, .signedOut:
+            return line
+        }
+    }
 }
 
 /// What the line shows for each `SyncStatusLine`: the text and the symbol of
@@ -47,14 +79,24 @@ struct RoomListSyncLineContent {
 ///
 /// Navigation chrome, not a row: the shell puts it in the list's bottom
 /// safe-area inset, so the rows scroll under it. It draws nothing while sync
-/// runs.
+/// runs, and nothing for a first load of normal length (MATRIX-297).
 struct RoomListSyncLine: View {
     let sync: RoomListSync
 
     @State private var isRetrying = false
 
     var body: some View {
-        if let content = RoomListSyncLineContent(sync.line) {
+        FirstLoadGrace(isFirstLoad: sync.isFirstLoad) { firstLoadIsLong in
+            // A stack, so the timer also runs while there is no line.
+            VStack(spacing: 0) {
+                line(firstLoadIsLong: firstLoadIsLong)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func line(firstLoadIsLong: Bool) -> some View {
+        if let content = RoomListSyncLineContent(sync.shownLine(firstLoadIsLong: firstLoadIsLong)) {
             HStack(spacing: 12) {
                 Label {
                     Text(content.title)

@@ -280,6 +280,11 @@ Tooling
 - On iPhone the drawer button and the filter button are at the bottom
   left, in the system bottom toolbar beside the search field. Settings is
   at the top right. The iPad toolbar does not change (MATRIX-296).
+- A launch with a saved session shows the chat list's bars and gray
+  placeholder rows from the first frame, then the rows, with no loader
+  text and no spinner. With no saved session, the sign-in screen shows at
+  once. After 5 seconds without a loaded list, the sync line shows
+  "Connecting…" (MATRIX-297).
 - A merged chat opens as one merged timeline of every member room, with
   the source notes, day dividers, read marker, and back-pagination of the
   Mac. Each message acts on its own member room. The composer shows the

@@ -1,7 +1,8 @@
 import Core
 import SwiftUI
 
-/// Shows the sign-in screen, the launch restore, or the signed-in content.
+/// Shows the sign-in screen, the chat list's shape while the launch restores
+/// the saved session (MATRIX-297), or the signed-in content.
 ///
 /// The signed-in content gets the verification and recovery sheets, and
 /// the verification and recovery banner to place.
@@ -14,6 +15,10 @@ struct SessionGate<SignedIn: View>: View {
     @ViewBuilder let signedIn: (SessionSecurityBanner) -> SignedIn
 
     @State private var security: SessionSecurityModel
+    /// MATRIX-297: above the two shells, so one load has one start.
+    @State private var firstLoad = FirstLoadClock()
+
+    @Environment(\.scenePhase) private var scenePhase
 
     init(session: SessionLifecycle, @ViewBuilder signedIn: @escaping (SessionSecurityBanner) -> SignedIn) {
         self.session = session
@@ -25,8 +30,7 @@ struct SessionGate<SignedIn: View>: View {
         Group {
             switch session.phase {
             case .restoring:
-                ProgressView("Restoring session…")
-                    .accessibilityIdentifier("restoringSession")
+                RestoringRoomNavigation()
             case .signedOut:
                 LoginView(model: LoginViewModel(service: .live { client in
                     await session.attach(client)
@@ -36,11 +40,20 @@ struct SessionGate<SignedIn: View>: View {
                     .sessionSecuritySheets(model: security)
             }
         }
+        .environment(\.firstLoadStart, firstLoad.start)
+        .onChange(of: shownPhase, initial: true) {
+            firstLoad.show(shownPhase)
+        }
         .task { await session.restoreOnLaunch() }
         .onChange(of: session.appState.matrixClient?.authenticationFailed) { _, failed in
             if failed == true {
                 Task { await session.handleAuthenticationFailure() }
             }
         }
+    }
+
+    /// The phase on screen, or nil while the scene is in the background.
+    private var shownPhase: SessionLifecycle.Phase? {
+        scenePhase == .background ? nil : session.phase
     }
 }

@@ -102,20 +102,45 @@ public extension MatrixClient {
         return HomeserverLogin(storeID: storeID, storePassphrase: storePassphrase, unauthenticatedClient: client, loginDetails: details)
     }
 
-    static func attemptRestore() async throws -> MatrixClient? {
-        // MATRIX-213: an XCTest host restores no saved session unless the
-        // test injected the dev account. Without dev credentials it does not
-        // read the keychain at all.
-        let policy = SessionRestorePolicy.current
+    /// The saved session that this launch may restore, or nil.
+    ///
+    /// MATRIX-213: an XCTest host restores no saved session unless the test
+    /// injected the dev account. Without dev credentials it does not read the
+    /// keychain at all.
+    static func savedSession(
+        policy: SessionRestorePolicy = .current,
+        load: () throws -> UserSession? = { try UserSession.loadUserFromKeychain() }
+    ) throws -> UserSession? {
         if policy == .noSession {
             Logger.matrixClient.info("XCTest host without dev credentials: no saved session is restored")
             return nil
         }
-        guard let userSession = try UserSession.loadUserFromKeychain() else { return nil }
+        guard let userSession = try load() else { return nil }
         guard policy.allowsRestore(of: userSession.userID) else {
             Logger.matrixClient.error("XCTest host: the saved session is not the injected dev account; it is not restored")
             return nil
         }
+        return userSession
+    }
+
+    /// Whether `attemptRestore()` has a session to restore (MATRIX-297). One
+    /// keychain read (2 to 4 ms), so the iOS app can ask before its first
+    /// frame. False when the read fails: the restore reads the same item, so
+    /// it fails too and ends at the sign-in screen.
+    static func hasSavedSession(
+        policy: SessionRestorePolicy = .current,
+        load: () throws -> UserSession? = { try UserSession.loadUserFromKeychain() }
+    ) -> Bool {
+        do {
+            return try savedSession(policy: policy, load: load) != nil
+        } catch {
+            Logger.matrixClient.error("failed to read the saved session: \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
+    static func attemptRestore() async throws -> MatrixClient? {
+        guard let userSession = try savedSession() else { return nil }
 
         // Probe the store BEFORE building the client. `ClientBuilder` creates
         // the store directory, so once the client exists the directory is

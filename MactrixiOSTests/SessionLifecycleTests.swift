@@ -17,9 +17,61 @@ final class SessionLifecycleTests: XCTestCase {
     }
 
     func testPhaseIsRestoringBeforeTheRestoreRuns() {
-        let lifecycle = SessionLifecycle(appState: AppState(), restore: { nil }, startSync: { _ in })
+        let lifecycle = SessionLifecycle(appState: AppState(), hasSavedSession: { true }, restore: { nil }, startSync: { _ in })
 
         XCTAssertEqual(lifecycle.phase, .restoring)
+    }
+
+    /// MATRIX-297: with no saved session, the sign-in screen shows from the
+    /// first frame, before the restore runs.
+    func testNoSavedSessionIsSignedOutBeforeTheRestoreRuns() {
+        let lifecycle = SessionLifecycle(appState: AppState(), hasSavedSession: { false }, restore: { nil }, startSync: { _ in })
+
+        XCTAssertEqual(lifecycle.phase, .signedOut)
+    }
+
+    /// MATRIX-297: the default check goes through `SessionRestorePolicy`.
+    /// This test host has no dev account, so it has no saved session.
+    func testATestHostIsSignedOutBeforeTheRestoreRuns() throws {
+        try XCTSkipUnless(SessionRestorePolicy.current == .noSession, "this test host has the dev account")
+        let lifecycle = SessionLifecycle(appState: AppState())
+
+        XCTAssertEqual(lifecycle.phase, .signedOut)
+    }
+
+    func testASavedSessionThatDoesNotRestoreEndsSignedOut() async {
+        let lifecycle = SessionLifecycle(
+            appState: AppState(),
+            hasSavedSession: { true },
+            restore: { throw TestError() },
+            startSync: { _ in }
+        )
+        XCTAssertEqual(lifecycle.phase, .restoring)
+
+        await lifecycle.restoreOnLaunch()
+
+        XCTAssertEqual(lifecycle.phase, .signedOut)
+    }
+
+    /// MATRIX-297: the views read the phase often; the keychain is read one
+    /// time, and not before a view asks.
+    func testTheSavedSessionIsCheckedOneTime() {
+        let checks = Counter()
+        let lifecycle = SessionLifecycle(
+            appState: AppState(),
+            hasSavedSession: {
+                checks.value += 1
+                return true
+            },
+            restore: { nil },
+            startSync: { _ in }
+        )
+        XCTAssertEqual(checks.value, 0)
+
+        _ = lifecycle.phase
+        _ = lifecycle.phase
+
+        XCTAssertEqual(checks.value, 1)
     }
 
     func testNoSavedSessionEndsSignedOut() async {

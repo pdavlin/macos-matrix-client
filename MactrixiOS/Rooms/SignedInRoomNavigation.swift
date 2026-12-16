@@ -93,7 +93,10 @@ struct SignedInRoomNavigation: View {
         RoomNavigationShell(
             rooms: matrixClient.rooms,
             chats: chats,
-            isLoading: RoomListLoading.isLoading(matrixClient.roomListServiceState),
+            isLoading: RoomListLoading.showsPlaceholder(
+                matrixClient.roomListServiceState,
+                hasRun: matrixClient.roomListHasRun
+            ),
             imageLoader: imageLoader,
             filter: filter,
             search: RoomListSearch(
@@ -104,7 +107,12 @@ struct SignedInRoomNavigation: View {
             ),
             loadMore: matrixClient.loadMoreRooms,
             roomOutsideList: roomOutsideList,
-            sync: RoomListSync(line: matrixClient.syncStatusLine, retry: retrySync),
+            sync: RoomListSync(
+                line: matrixClient.syncStatusLine,
+                isFirstLoad: !matrixClient.roomListHasRun,
+                syncHasRun: matrixClient.syncHasRun,
+                retry: retrySync
+            ),
             openRequest: linkNavigator.roomRequest,
             banner: banner,
             rail: rail,
@@ -316,6 +324,21 @@ enum RoomListLoading {
         case .initial, .settingUp, .recovering, nil:
             true
         }
+    }
+
+    /// Whether an empty list shows the placeholder rows (MATRIX-297): until
+    /// the room list ran one time. Else the filter's empty state shows.
+    ///
+    /// `error` and `terminated` load too. When sync restarts, the SDK
+    /// reports that sync runs at once, and the room list keeps its old state
+    /// until the first good response. The sync line tells why a load is long
+    /// (`RoomListSync.shownLine`).
+    ///
+    /// - Parameter hasRun: whether the room list ran before
+    ///   (`MatrixClient.roomListHasRun`). Its empty list is then a result,
+    ///   also while sync restarts.
+    static func showsPlaceholder(_ state: RoomListServiceState?, hasRun: Bool) -> Bool {
+        !hasRun && state != .running
     }
 }
 
