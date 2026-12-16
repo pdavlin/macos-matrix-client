@@ -37,6 +37,11 @@ import UIKit
 /// app model until this scene is active, the session's store knows the
 /// room, and the merged chats are read (`NotificationOpenRoute`).
 ///
+/// MATRIX-298: while the app is open, a message push shows as a banner in the
+/// app and not as a notification. The shell holds its scene's banner
+/// (`InAppMessageScene`), and each screen draws it (`inAppMessages(on:)`). A
+/// tap takes the notification tap's path, in the scene that the user tapped.
+///
 /// MATRIX-277: the rail drawer (iPhone) and the rail menu (iPad) pick the
 /// Inbox, a space, or a label, as the Mac rail does. The choice and the
 /// list filter combine through the Mac sidebar's rules: the rail chooses a
@@ -55,6 +60,7 @@ struct SignedInRoomNavigation: View {
     let retrySync: @MainActor () async -> Void
 
     @State private var linkNavigator: MatrixLinkNavigator
+    @State private var inAppMessages = InAppMessageScene()
 
     init(
         matrixClient: MatrixClient,
@@ -119,8 +125,8 @@ struct SignedInRoomNavigation: View {
             mergedChats: mergedChats(imageLoader: imageLoader)
         ) { sidebarRoom in
             LiveRoomScreen(sidebarRoom: sidebarRoom, imageLoader: imageLoader)
-                .reportsOpenChat(.room(sidebarRoom.id), to: matrixClient.notifications)
         }
+        .environment(\.inAppMessageScene, inAppMessages)
         .environment(\.matrixLinkNavigator, linkNavigator)
         .environment(\.openURL, linkNavigator.openURLAction)
         .onChange(of: sentURL, initial: true) {
@@ -130,8 +136,15 @@ struct SignedInRoomNavigation: View {
         }
         // MATRIX-287: a notification tap, decided again when what it waits
         // for changes.
-        .onChange(of: notificationOpen.pending, initial: true) {
+        .onChange(of: notificationOpen.tapID, initial: true) {
             openNotification()
+        }
+        .onChange(of: inAppMessages.opened.tapID) {
+            openNotification()
+        }
+        // MATRIX-298: the tapped room is new, and sync has not brought it.
+        .task(id: inAppMessages.opened.roomWaitID) {
+            await waitForTappedRoom()
         }
         .onChange(of: RoomListLoading.isLoading(matrixClient.roomListServiceState)) {
             openNotification()
@@ -153,6 +166,9 @@ struct SignedInRoomNavigation: View {
         .task(id: matrixClient.railChatIds.count) {
             matrixClient.loadRoomAccounts(matrixClient.rooms.map(\.id) + matrixClient.railChatIds.sorted())
         }
+        .onChange(of: scenePhase, initial: true) {
+            inAppMessages.phase = scenePhase.inAppMessagePhase
+        }
         .onChange(of: scenePhase) {
             guard scenePhase == .active else { return }
             applyFilter()
@@ -172,7 +188,11 @@ struct SignedInRoomNavigation: View {
         .task(id: isSearching) {
             await updateDirectory()
         }
+        .onAppear {
+            matrixClient.notifications.inAppMessages.add(inAppMessages)
+        }
         .onDisappear {
+            matrixClient.notifications.inAppMessages.remove(inAppMessages)
             self.directory?.stop()
         }
     }
@@ -195,10 +215,7 @@ struct SignedInRoomNavigation: View {
                 )
             },
             detail: { [matrixClient] mergeId in
-                AnyView(
-                    MergedChatScreen(mergeId: mergeId, imageLoader: imageLoader)
-                        .reportsOpenChat(.merged(mergeId), to: matrixClient.notifications)
-                )
+                AnyView(MergedChatScreen(mergeId: mergeId, imageLoader: imageLoader))
             }
         )
     }
@@ -254,26 +271,60 @@ struct SignedInRoomNavigation: View {
         matrixClient.setChatListFilter(ChatListFilter.iosChoice(restoring: storedFilter), labelRooms: narrowingRoomIds)
     }
 
-    /// Opens the waiting notification tap (MATRIX-287): its chat, or
-    /// nothing for a room the account does not know. Only an active scene
+    /// Opens the waiting notification tap (MATRIX-287): its chat, or the
+    /// room list for a room the account does not know. Only an active scene
     /// takes the tap: the tap brings one forward. With two active scenes
-    /// (iPad), the first scene that decides takes it.
+    /// (iPad), the first one takes it.
+    ///
+    /// MATRIX-298: the tap then waits in the scene, as a tap on the scene's
+    /// in-app banner does, and never takes the user out of a chat later.
     private func openNotification() {
         guard scenePhase == .active else { return }
-        let merges = matrixClient.mergedChats
-        let route = notificationOpen.take { target in
-            NotificationOpenRoute.make(
-                target: target,
-                knowsRoom: knowsRoom(target.roomId),
-                hasReadMergedChats: merges?.hasRead ?? false,
-                isRoomListLoaded: !RoomListLoading.isLoading(matrixClient.roomListServiceState),
-                document: merges?.document ?? MergedChatDocument()
-            )
+        if let target = notificationOpen.pending {
+            notificationOpen.drop()
+            inAppMessages.opened.receive(target)
         }
+        open(inAppMessages.takeTap { route(for: $0) })
+    }
+
+    /// Opens the tapped room when the session knows it, for a short time
+    /// (MATRIX-298). The SDK's store can have a room that the list does not
+    /// show, so this asks and does not observe the list.
+    private func waitForTappedRoom() async {
+        guard let tapID = inAppMessages.opened.roomWaitID else { return }
+        let end = ContinuousClock.now + NotificationOpenInbox.roomWait
+        while ContinuousClock.now < end {
+            do {
+                try await Task.sleep(for: .seconds(1))
+            } catch {
+                // Cancelled: the room opened, or the tap went.
+                return
+            }
+            openNotification()
+        }
+        inAppMessages.opened.endRoomWait(of: tapID)
+    }
+
+    /// What the tap on a notification for `target` opens now.
+    private func route(for target: NotificationTarget) -> NotificationOpenRoute {
+        let merges = matrixClient.mergedChats
+        return NotificationOpenRoute.make(
+            target: target,
+            knowsRoom: knowsRoom(target.roomId),
+            hasReadMergedChats: merges?.hasRead ?? false,
+            isRoomListLoaded: !RoomListLoading.isLoading(matrixClient.roomListServiceState),
+            document: merges?.document ?? MergedChatDocument(),
+            screen: inAppMessages.screen
+        )
+    }
+
+    private func open(_ route: NotificationOpenRoute?) {
         guard let route else { return }
         Logger.roomList.info("notification tap: \(String(describing: route), privacy: .private)")
-        if case let .open(chat, focus) = route {
-            linkNavigator.open(chat, focus: focus)
+        switch route {
+        case let .open(chat, focus): linkNavigator.open(chat, focus: focus)
+        case .roomList: linkNavigator.openRoomList()
+        case .wait: break
         }
     }
 
@@ -342,12 +393,14 @@ enum RoomListLoading {
     }
 }
 
-private extension View {
-    /// MATRIX-284: tells the notification delegate that this chat is on
-    /// screen, so a push for it shows no banner while the app is in the
-    /// foreground.
-    func reportsOpenChat(_ chat: ChatSelection, to notifications: MatrixNotifications) -> some View {
-        onAppear { notifications.chatDidAppear(chat) }
-            .onDisappear { notifications.chatDidDisappear(chat) }
+private extension ScenePhase {
+    /// The phase as the in-app banner's rule reads it (MATRIX-298).
+    var inAppMessagePhase: InAppMessageScene.Phase {
+        switch self {
+        case .active: .active
+        case .inactive: .inactive
+        case .background: .background
+        @unknown default: .inactive
+        }
     }
 }

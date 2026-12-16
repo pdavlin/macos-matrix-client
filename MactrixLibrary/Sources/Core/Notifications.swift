@@ -28,11 +28,15 @@ import Utils
     /// as a notification (`NotificationPresentation`).
     @ObservationIgnored public weak var keyWindow: WindowState?
 
-    /// MATRIX-284: the chats that the iOS app's scenes show. A push for one
-    /// of them does not show while the app is in the foreground
-    /// (`NotificationPresentation.shows(roomId:isReminder:openChats:document:)`).
-    /// The Mac does not read it.
-    @ObservationIgnored public private(set) var openChats = OpenChats()
+    /// MATRIX-298: the scenes of the iOS app, each with its screen and its
+    /// in-app banner. A message push that arrives while the app is open
+    /// goes to them and not to the system. The Mac does not use it.
+    @ObservationIgnored public let inAppMessages = InAppMessageCenter()
+
+    /// MATRIX-298: the chat-list row of the chat that shows a room: the
+    /// merged chat's, or the room's. The in-app banner draws its name and
+    /// avatar. `startSync()` sets it.
+    @ObservationIgnored public var chatRow: @MainActor (String) -> ChatListRowModel? = { _ in nil }
 
     /// MATRIX-77: rooms whose every label is muted. Mactrix shows no
     /// notification for them; push rules and other clients are untouched.
@@ -150,37 +154,77 @@ extension MatrixNotifications: @MainActor UNUserNotificationCenterDelegate {
             return shows ? [.banner, .list, .sound] : []
         }
     #else
-        /// MATRIX-284: what iOS shows for a push that arrives while the app
-        /// is in the foreground. Without this method iOS shows nothing. A
-        /// message for a chat on screen does not show; every other push
-        /// shows.
+        /// MATRIX-298: what iOS shows for a push that arrives while the app
+        /// is in the foreground. A message push shows nothing in the
+        /// system: each active scene shows the in-app banner or not
+        /// (`NotificationPresentation.foreground`). This push is the only
+        /// source of the banner; sync makes none.
+        ///
+        /// The content is the one that the Notification Service Extension
+        /// wrote: the title is the chat, the subtitle the sender in a
+        /// group, the body the text, and `userInfo` the target. It has no
+        /// picture: the avatar comes from the chat's row.
         public func userNotificationCenter(
             _: UNUserNotificationCenter,
             willPresent notification: UNNotification
         ) async -> UNNotificationPresentationOptions {
-            let userInfo = notification.request.content.userInfo
-            let shows = NotificationPresentation.shows(
-                roomId: userInfo[Self.roomIDUserInfoKey] as? String,
-                isReminder: userInfo[Self.reminderUserInfoKey] as? Bool ?? false,
-                openChats: openChats.chats,
-                document: mergedChats()
+            let content = notification.request.content
+            let push = await foregroundPush(content)
+            let document = mergedChats()
+            let presentation = inAppMessages.presentation(of: push, document: document)
+            Logger.notification.info(
+                "foreground push for \(push.target?.roomId ?? "<no room id>"): \(String(describing: presentation), privacy: .public)"
             )
-            return shows ? [.banner, .list, .sound] : []
+            switch presentation {
+            case .system:
+                return [.banner, .list, .sound]
+            case .systemListOnly:
+                return [.list]
+            case .app:
+                if let message = inAppMessage(content, for: push) {
+                    inAppMessages.show(message, for: push, document: document)
+                }
+                return []
+            }
         }
     #endif
 }
 
-public extension MatrixNotifications {
-    /// MATRIX-284: a chat screen of the iOS app appeared.
-    func chatDidAppear(_ chat: ChatSelection) {
-        openChats.opened(chat)
-    }
+#if !os(macOS)
+    extension MatrixNotifications {
+        /// The facts of a push that decide where it shows. A push that the
+        /// extension could not rewrite has Sygnal's room and event only. The
+        /// low priority tag and the label mute are read here too: such a
+        /// push, and a change that the extension does not know yet, have no
+        /// passive level.
+        func foregroundPush(_ content: UNNotificationContent) async -> ForegroundPush {
+            let target = NotificationTarget(userInfo: content.userInfo)
+                ?? PushNotificationPayload(userInfo: content.userInfo).map { NotificationTarget(roomId: $0.roomID, eventId: $0.eventID) }
+            var isQuiet = content.interruptionLevel == .passive
+            if let target, !isQuiet {
+                isQuiet = labelMutedRoomIds.contains(target.roomId)
+                if !isQuiet { isQuiet = await isLowPriority(target.roomId) }
+            }
+            return ForegroundPush(
+                target: target,
+                isReminder: content.userInfo[Self.reminderUserInfoKey] as? Bool ?? false,
+                isQuiet: isQuiet
+            )
+        }
 
-    /// MATRIX-284: a chat screen of the iOS app disappeared.
-    func chatDidDisappear(_ chat: ChatSelection) {
-        openChats.closed(chat)
+        /// The in-app banner of a push. A chat that the account does not
+        /// know yet has the push's title as its name.
+        func inAppMessage(_ content: UNNotificationContent, for push: ForegroundPush) -> InAppMessage? {
+            guard let target = push.target else { return nil }
+            return InAppMessage(
+                target: target,
+                chat: chatRow(target.roomId) ?? ChatListRowModel(id: target.roomId, title: content.title, isDirect: true),
+                sender: content.subtitle,
+                text: content.body
+            )
+        }
     }
-}
+#endif
 
 extension MatrixNotifications {
     /// The notification categories of this platform. No action has the

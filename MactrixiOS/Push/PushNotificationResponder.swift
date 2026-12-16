@@ -19,6 +19,9 @@ import UserNotifications
 /// and a signed-in scene opens it (`SignedInRoomNavigation`), also when the
 /// tap launched the app. The tap brings a scene forward, and that scene's
 /// launch screen restores the session.
+///
+/// MATRIX-298: while the app is open, a message push shows as a banner in
+/// the app (`MatrixNotifications.inAppMessages`) and not as a notification.
 @MainActor
 final class PushNotificationResponder: NSObject {
     static let shared = PushNotificationResponder()
@@ -51,7 +54,7 @@ extension PushNotificationResponder: @MainActor UNUserNotificationCenterDelegate
         await notifications.userNotificationCenter(center, didReceive: response)
     }
 
-    /// A push that arrives before the session exists shows.
+    /// A push that arrives before the session exists shows as a notification.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification

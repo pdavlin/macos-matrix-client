@@ -60,43 +60,4 @@ struct PushNotificationRulesTests {
         #expect(PushAvatarBudget.timeout(elapsed: .milliseconds(24900)) == nil)
         #expect(PushAvatarBudget.timeout(elapsed: .seconds(40)) == nil)
     }
-
-    // MARK: The foreground rule
-
-    private let seth = MergedChat(id: "m-seth", name: "Seth", rooms: ["!slack1", "!signal1"], avatarRoom: nil)
-
-    @Test func openRoomHidesItsPush() {
-        var open = OpenChats()
-        open.opened(.room("!a"))
-        #expect(!NotificationPresentation.shows(roomId: "!a", isReminder: false, openChats: open.chats, document: MergedChatDocument()))
-        #expect(NotificationPresentation.shows(roomId: "!b", isReminder: false, openChats: open.chats, document: MergedChatDocument()))
-    }
-
-    @Test func openMergedChatHidesItsMembersPush() {
-        let document = MergedChatDocument(merges: [seth])
-        let open: Set<ChatSelection> = [.merged("m-seth")]
-        #expect(!NotificationPresentation.shows(roomId: "!signal1", isReminder: false, openChats: open, document: document))
-    }
-
-    @Test func reminderShowsInAnOpenChat() {
-        #expect(NotificationPresentation.shows(roomId: "!a", isReminder: true, openChats: [.room("!a")], document: MergedChatDocument()))
-    }
-
-    @Test func noOpenChatShowsEveryPush() {
-        #expect(NotificationPresentation.shows(roomId: "!a", isReminder: false, openChats: [], document: MergedChatDocument()))
-        #expect(NotificationPresentation.shows(roomId: nil, isReminder: false, openChats: [.room("!a")], document: MergedChatDocument()))
-    }
-
-    /// Two scenes show one chat: it stays open until both close it.
-    @Test func openChatsCountScenes() {
-        var open = OpenChats()
-        open.opened(.room("!a"))
-        open.opened(.room("!a"))
-        open.closed(.room("!a"))
-        #expect(open.chats == [.room("!a")])
-        open.closed(.room("!a"))
-        #expect(open.chats.isEmpty)
-        open.closed(.room("!a"))
-        #expect(open.chats.isEmpty)
-    }
 }

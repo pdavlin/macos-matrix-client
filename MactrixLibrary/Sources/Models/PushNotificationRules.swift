@@ -99,27 +99,3 @@ public enum PushAvatarBudget {
         return min(maximum, left)
     }
 }
-
-/// MATRIX-284: the chats that the iOS app shows on screen. Two scenes can
-/// show the same chat, so each chat has a count.
-public struct OpenChats: Equatable, Sendable {
-    private var counts: [ChatSelection: Int] = [:]
-
-    public init() {}
-
-    /// The chats on screen.
-    public var chats: Set<ChatSelection> {
-        Set(counts.keys)
-    }
-
-    /// A screen of `chat` appeared.
-    public mutating func opened(_ chat: ChatSelection) {
-        counts[chat, default: 0] += 1
-    }
-
-    /// A screen of `chat` disappeared.
-    public mutating func closed(_ chat: ChatSelection) {
-        guard let count = counts[chat] else { return }
-        counts[chat] = count > 1 ? count - 1 : nil
-    }
-}

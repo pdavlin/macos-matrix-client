@@ -21,33 +21,14 @@ extension View {
 }
 
 #if DEBUG
-    /// The container and composer on a scripted feed: sender runs, day
-    /// dividers, a read marker, back-pagination, and a stream of arrivals,
-    /// reaction re-tallies, and edits that exercise the drain and the anchor.
-    /// The newest rows show the MATRIX-86 surfaces: a failed send, an HTML
-    /// body, a reply, and an image. `-TimelineFixtureReply` opens the
-    /// composer's reply preview at launch.
-    struct TimelineFixtureScreen: View {
-        @State private var feed = TimelineFixtureFeed(
-            opensReply: ProcessInfo.processInfo.arguments.contains("-TimelineFixtureReply")
-        )
-
-        var body: some View {
-            NavigationStack {
-                TimelineFixtureConversation(feed: feed)
-                    .navigationTitle("Timeline fixture")
-                    .navigationBarTitleDisplayMode(.inline)
-            }
-            .task { await feed.run() }
-        }
-    }
-
     /// The timeline container and composer over a fixture feed: the fixture
     /// twin of a live room's detail screen. The fixture screen shows it at
     /// launch; the room navigation tests open it as a room's detail
     /// (MATRIX-102).
     struct TimelineFixtureConversation: View {
         let feed: TimelineFixtureFeed
+        /// Raised to put the keyboard focus in the composer.
+        var focusRequest = 0
 
         var body: some View {
             ConversationLayout {
@@ -61,7 +42,7 @@ extension View {
                     fallbackActions: feed
                 )
             } composer: {
-                ComposerBar(target: feed, placeholder: "Message fixture")
+                ComposerBar(target: feed, placeholder: "Message fixture", focusRequest: focusRequest)
             }
         }
     }

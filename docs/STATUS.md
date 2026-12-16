@@ -263,8 +263,16 @@ Tooling
   picture, and for a group the group's name and picture. A Low Priority or
   label-muted chat's push goes to the Notification Center list only, with
   no banner and no sound. APNs and the extension post every banner; the
-  sync listener posts none on iOS. A push for the chat on screen shows
-  nothing while the app is open.
+  sync listener posts none on iOS.
+- While the app is open, a message push shows no iOS banner, makes no
+  sound, and does not go to Notification Center (MATRIX-298). Over another
+  chat, a thread, Settings, or the media viewer, the app shows its own
+  banner at the top for 4 seconds: the avatar, the chat, the sender in a
+  group, and up to two lines. A tap opens the chat, a swipe up removes it.
+  On the chat list only the row changes, or the banner shows when the
+  visible list does not have the chat (a filter, a space, a label, search,
+  the drawer). Under a sheet, a picker, or a menu, the newest message waits
+  until it closes. A snooze end or a reminder shows as a notification.
 - The app builds as Round.app (MATRIX-240). iOS stops sync in the
   background and shows the sync line (MATRIX-242).
 - The app icon badge counts unread chats. The inbox activity rule runs on
@@ -304,7 +312,8 @@ Tooling
 | MATRIX-130 | One day of use with no SIGBUS in `SidebarRoom.updateRoom` |
 | MATRIX-146 | Smoke: a DM, a group, and a merged chat notification show the avatars; allow the Communication Notifications prompt if macOS shows it |
 | MATRIX-294 | Smoke on the Mac: a DM text, a group text, a merged chat text, and an image each show the message text in the banner; Reply from the banner still works |
-| MATRIX-284 | Smoke on the phone (TestFlight): a DM push shows the sender's picture and a group push the group's name and picture; a label-muted chat's push shows no banner; a push for the open chat shows no banner while other chats' pushes do |
+| MATRIX-284 | Smoke on the phone (TestFlight): a DM push shows the sender's picture and a group push the group's name and picture; with Round closed, a label-muted chat's push shows no banner. With Round open, no push shows an iOS banner (MATRIX-298) |
+| MATRIX-298 | Smoke on the phone (TestFlight): with a chat open, another person writes in a different chat: the in-app banner shows, with no iOS banner and no sound; a tap opens the chat; a swipe up removes the banner. On the chat list only the row changes; with a filter that leaves the chat out, the banner shows. With the photo picker open, the banner comes after the picker closes. With Round closed, pushes come as before |
 | MATRIX-266 | Smoke on the running app: the main window columns stop at a maximum width and the window does not grow |
 | MATRIX-237 | Smoke on the running app: the sidebar sync line shows the state of the sync that runs |
 | MATRIX-171 | Smoke on the running app: space data survives an offline launch, and the own service image follows a new Slack login |

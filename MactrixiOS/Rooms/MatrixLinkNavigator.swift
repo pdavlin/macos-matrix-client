@@ -97,6 +97,13 @@ final class MatrixLinkNavigator {
         roomRequest = RoomOpenRequest(roomID: chat.itemId)
     }
 
+    /// MATRIX-298: shows the room list, for a tap on a message of a room
+    /// that the account does not know yet.
+    func openRoomList() {
+        pendingFocus = nil
+        roomRequest = RoomOpenRequest(roomID: nil)
+    }
+
     /// Takes the pending event when its room is `roomId`. The request is
     /// then gone.
     func takeFocus(inRoom roomId: String) -> MatrixLinkEventFocus? {
@@ -116,7 +123,8 @@ final class MatrixLinkNavigator {
 /// request is new, so a second link to the same room opens it again.
 struct RoomOpenRequest: Equatable {
     let id = UUID()
-    let roomID: String
+    /// Nil: the shell closes the open room and shows the list (MATRIX-298).
+    let roomID: String?
 }
 
 /// How the shell opens a room for a Matrix link (MATRIX-257).

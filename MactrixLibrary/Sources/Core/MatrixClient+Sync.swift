@@ -135,6 +135,8 @@ public extension MatrixClient {
         dockBadge.mergedChats = { [weak self] in self?.mergedChats?.document ?? MergedChatDocument() }
         // MATRIX-272: a Low Priority room shows no message notification.
         notifications.isLowPriority = { [weak self] roomId in await self?.isLowPriority(roomId: roomId) ?? false }
+        // MATRIX-298: the name and avatar of the iOS in-app banner.
+        notifications.chatRow = { [weak self] roomId in self?.chatRow(showing: roomId) }
         // MATRIX-221: Reply, Mark as Read, and Remind in 1 Hour on a
         // notification.
         notifications.actionPerformer = LiveNotificationActions(client: self)

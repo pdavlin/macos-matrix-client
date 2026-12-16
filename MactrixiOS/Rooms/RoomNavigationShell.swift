@@ -73,6 +73,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     @State private var drawer: ChatListRailDrawer
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.inAppMessageScene) private var inAppMessages
 
     /// - Parameters:
     ///   - chats: The list's rows. Nil: one row per room of `rooms`.
@@ -141,6 +142,12 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                         )
                     }
                 }
+                // MATRIX-298: the drawer covers the list's banner place.
+                .overlay {
+                    if drawer.isShown {
+                        Color.clear.inAppMessages(at: .drawer)
+                    }
+                }
                 // Only at the root of the stack: with a room open, the
                 // edge swipe is the system Back gesture.
                 .gesture(
@@ -173,6 +180,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                             systemImage: "bubble.left.and.bubble.right",
                             description: Text("Select a room or direct message.")
                         )
+                        .inAppMessages(at: .emptyDetail)
                     }
                 }
             }
@@ -180,18 +188,34 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         .sheet(isPresented: $showsSettings) {
             SettingsView()
         }
+        .onChange(of: openChat, initial: true) {
+            inAppMessages?.showChat(openChat)
+        }
         .onChange(of: openRequest) {
             guard let openRequest else { return }
             open(openRequest.roomID)
         }
     }
 
+    /// The chat that the shell shows, for the in-app banner's rule
+    /// (MATRIX-298). Nil: the list only.
+    private var openChat: ChatSelection? {
+        (usesStack ? path.last : selection).map { mergedChats?.selection($0) ?? .room($0) }
+    }
+
     /// Opens a room for a Matrix link (MATRIX-257): its merged chat when it
     /// is a member (MATRIX-280). The search field closes, so the chat shows
-    /// over the list.
-    private func open(_ roomID: String) {
+    /// over the list. Settings closes too (MATRIX-298). With nil, the list
+    /// shows.
+    private func open(_ roomID: String?) {
+        showsSettings = false
         isSearchPresented = false
         drawer.close()
+        guard let roomID else {
+            path = []
+            selection = nil
+            return
+        }
         let chatID = mergedChats?.chatShowing(roomID) ?? roomID
         if usesStack {
             path = RoomLinkOpening.path(path, opening: chatID)
@@ -202,10 +226,11 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
 
     private func roomList(selection: Binding<String?>?) -> some View {
         let shownFilter = filter?.wrappedValue ?? .inbox
+        let searchResults = search?.results(query)
         return searchable(
             RoomListView(
                 chats: chats,
-                searchResults: search?.results(query),
+                searchResults: searchResults,
                 chatShowing: { [mergedChats] roomID in mergedChats?.chatShowing(roomID) ?? roomID },
                 isLoading: isLoading,
                 imageLoader: imageLoader,
@@ -213,6 +238,12 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                 filter: shownFilter,
                 loadMore: loadMore
             )
+            // MATRIX-298: which chats the list shows, for the in-app
+            // banner's rule, and the banner's place.
+            .onChange(of: ListedChats(rowIDs: Set(chats.map(\.id)), showsSearchResults: searchResults != nil), initial: true) { _, list in
+                inAppMessages?.showList(rowIds: list.rowIDs, showsSearchResults: list.showsSearchResults)
+            }
+            .inAppMessages(on: .chatList)
             // MATRIX-242: chrome under the rows, not a row. No spacing, so
             // the hidden line takes no space.
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -257,6 +288,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                 .searchable(text: $query, isPresented: $isSearchPresented, prompt: "Search chats")
                 .onChange(of: isSearchPresented) {
                     search.setActive(isSearchPresented)
+                    inAppMessages?.showSearch(isSearchPresented)
                 }
             #if DEBUG
                 .roomListFixtureLaunchAction("-RoomListFixtureSearch") { isSearchPresented = true }
@@ -277,6 +309,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
             }
         }
         .environment(\.closeRoom, closeAction(for: chatID))
+        .inAppMessages(on: .chat(mergedChats?.selection(chatID) ?? .room(chatID)))
     }
 
     /// Closes `roomID` if it is still the open room: pops it off the iPhone
@@ -289,6 +322,12 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
             selection.wrappedValue = RoomClosing.selection(selection.wrappedValue, closing: roomID)
         }
     }
+}
+
+/// What the chat list shows, for the in-app banner's rule (MATRIX-298).
+private struct ListedChats: Equatable {
+    let rowIDs: Set<String>
+    let showsSearchResults: Bool
 }
 
 /// Which list item an open room's detail shows.

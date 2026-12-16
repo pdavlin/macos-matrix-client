@@ -108,6 +108,14 @@ public extension MatrixClient {
         )
     }
 
+    /// The chat-list row of the chat that shows `roomId` (MATRIX-298): the
+    /// merged chat's row when the room is a member, else the room's own.
+    func chatRow(showing roomId: String) -> ChatListRowModel? {
+        guard let merge = mergedChats?.document.merge(containing: roomId) else { return chatListRow(forRoomId: roomId) }
+        let members = merge.rooms.compactMap { chatListRow(forRoomId: $0) }.map { ChatListEntry(row: $0) }
+        return ChatListMerging.entry(for: merge, members: members)?.row ?? chatListRow(forRoomId: roomId)
+    }
+
     /// What tells each member chat of a merged chat apart, by room ID
     /// (`MergedMemberIdentity.detail`, "Slack • DevObsessed"), for the Merge
     /// Chats sheet and the merged chat's inspector.

@@ -1,4 +1,5 @@
 import Core
+import Models
 import OSLog
 import SwiftUI
 
@@ -40,6 +41,7 @@ struct SettingsView: View {
                 notificationsSection
                 signOutSection
             }
+            .inAppMessages(on: .settings)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -37,6 +37,7 @@ struct ThreadScreen: View {
                 Color(.systemBackground)
             }
         }
+        .inAppMessages(on: .thread(roomId: room.id, rootEventId: request.rootEventId))
         .navigationTitle(ThreadPanelHeaderText.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

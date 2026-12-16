@@ -1,4 +1,4 @@
-import Models
+@testable import Models
 import Testing
 
 /// MATRIX-287: what a tap on an iOS notification opens.
@@ -14,14 +14,16 @@ struct NotificationOpenRouteTests {
         knowsRoom: Bool = true,
         hasReadMergedChats: Bool = true,
         isRoomListLoaded: Bool = true,
-        document: MergedChatDocument = merged
+        document: MergedChatDocument = merged,
+        screen: ForegroundScreen = .chatList
     ) -> NotificationOpenRoute {
         NotificationOpenRoute.make(
             target: target,
             knowsRoom: knowsRoom,
             hasReadMergedChats: hasReadMergedChats,
             isRoomListLoaded: isRoomListLoaded,
-            document: document
+            document: document,
+            screen: screen
         )
     }
 
@@ -66,6 +68,30 @@ struct NotificationOpenRouteTests {
         #expect(Self.route(target) == .open(.room(Self.roomId), focus: nil))
     }
 
+    // MARK: A thread on screen (MATRIX-298)
+
+    /// The chat is open under the thread, so the route names the message:
+    /// the chat scrolls to it and closes the thread.
+    @Test func messageOfTheChatUnderAnOpenThreadLeavesTheThread() {
+        let target = NotificationTarget(roomId: Self.roomId, eventId: "$message")
+        let focus = MatrixLinkEventFocus(roomId: Self.roomId, eventId: "$message")
+        let screen = ForegroundScreen.thread(roomId: Self.roomId, rootEventId: "$root")
+        #expect(Self.route(target, screen: screen) == .open(.room(Self.roomId), focus: focus))
+    }
+
+    @Test func messageOfAMergedChatUnderAnOpenThreadLeavesTheThread() {
+        let target = NotificationTarget(roomId: Self.memberRoomId, eventId: "$message")
+        let focus = MatrixLinkEventFocus(roomId: Self.memberRoomId, eventId: "$message")
+        let screen = ForegroundScreen.thread(roomId: Self.memberRoomId, rootEventId: "$root")
+        #expect(Self.route(target, screen: screen) == .open(.merged("m-seth"), focus: focus))
+    }
+
+    @Test func messageOfAnotherChatOpensThatChatFromAThread() {
+        let target = NotificationTarget(roomId: Self.roomId, eventId: "$message")
+        let screen = ForegroundScreen.thread(roomId: "!other:davlin.io", rootEventId: "$root")
+        #expect(Self.route(target, screen: screen) == .open(.room(Self.roomId), focus: nil))
+    }
+
     // MARK: Unknown rooms
 
     @Test func unknownRoomStaysOnTheRoomListAfterTheListLoaded() {
@@ -102,7 +128,7 @@ struct NotificationOpenRouteTests {
 
     @Test func emptyInboxGivesNoRoute() {
         var inbox = NotificationOpenInbox()
-        #expect(inbox.take { _ in .roomList } == nil)
+        #expect(inbox.take(isListOnScreen: true) { _ in .roomList } == nil)
     }
 
     @Test func tapBeforeTheSessionIsReadyWaitsUntilTheRoomIsKnown() {
@@ -113,21 +139,88 @@ struct NotificationOpenRouteTests {
         #expect(inbox.pending == target)
 
         // The session exists, the room list loads, the room is not known.
-        let early = inbox.take { Self.route($0, knowsRoom: false, hasReadMergedChats: false, isRoomListLoaded: false) }
+        let early = inbox.take(isListOnScreen: true) {
+            Self.route($0, knowsRoom: false, hasReadMergedChats: false, isRoomListLoaded: false)
+        }
         #expect(early == .wait)
         #expect(inbox.pending == target)
 
         // The merged chats are read and the store has the room.
-        let ready = inbox.take { Self.route($0, knowsRoom: true, hasReadMergedChats: true, isRoomListLoaded: false) }
+        let ready = inbox.take(isListOnScreen: true) { Self.route($0, knowsRoom: true, hasReadMergedChats: true, isRoomListLoaded: false) }
         #expect(ready == .open(.room(Self.roomId), focus: nil))
         #expect(inbox.pending == nil)
-        #expect(inbox.take { Self.route($0) } == nil)
+        #expect(inbox.take(isListOnScreen: true) { Self.route($0) } == nil)
     }
 
-    @Test func roomListDecisionClearsTheTap() {
+    /// MATRIX-298: sync can bring the room a moment after the push.
+    @Test func roomListDecisionWaitsForTheRoom() {
+        let target = NotificationTarget(roomId: Self.roomId)
         var inbox = NotificationOpenInbox()
-        inbox.receive(NotificationTarget(roomId: "!gone:davlin.io"))
-        #expect(inbox.take { Self.route($0, knowsRoom: false) } == .roomList)
+        inbox.receive(target)
+        #expect(inbox.take(isListOnScreen: true) { Self.route($0, knowsRoom: false) } == .roomList)
+        #expect(inbox.roomWaitID == inbox.tapID)
+        // The app goes to the list one time.
+        #expect(inbox.take(isListOnScreen: true) { Self.route($0, knowsRoom: false) } == nil)
+        #expect(inbox.pending == target)
+        #expect(inbox.take(isListOnScreen: true) { Self.route($0) } == .open(.room(Self.roomId), focus: nil))
+        #expect(inbox.pending == nil)
+        #expect(inbox.roomWaitID == nil)
+    }
+
+    /// The app can decide the tap at once: it acts on each screen.
+    @Test func newTapActsWithAChatOnScreen() {
+        for isKnown in [true, false] {
+            var inbox = NotificationOpenInbox()
+            inbox.receive(NotificationTarget(roomId: Self.roomId))
+            let route = inbox.take(isListOnScreen: false) { Self.route($0, knowsRoom: isKnown) }
+            #expect(route == (isKnown ? .open(.room(Self.roomId), focus: nil) : .roomList))
+        }
+    }
+
+    /// The app decides the tap later: it goes when the list is not on screen.
+    @Test(arguments: [NotificationOpenRoute.open(.room(Self.roomId), focus: nil), .roomList])
+    func lateTapActsOnlyOnTheList(route: NotificationOpenRoute) {
+        for isListOnScreen in [true, false] {
+            var inbox = NotificationOpenInbox()
+            inbox.receive(NotificationTarget(roomId: Self.roomId))
+            #expect(inbox.take(isListOnScreen: false) { _ in .wait } == .wait)
+            #expect(inbox.take(isListOnScreen: false) { _ in .wait } == .wait)
+            #expect(inbox.take(isListOnScreen: isListOnScreen) { _ in route } == (isListOnScreen ? route : nil))
+            if !isListOnScreen { #expect(inbox.pending == nil) }
+        }
+    }
+
+    /// The app goes to the list, and Settings takes time to close.
+    @Test func tapStaysOnItsWayToTheList() {
+        var inbox = NotificationOpenInbox()
+        inbox.receive(NotificationTarget(roomId: Self.roomId))
+        #expect(inbox.take(isListOnScreen: false) { _ in .roomList } == .roomList)
+        #expect(inbox.take(isListOnScreen: false) { Self.route($0) } == nil)
+        #expect(inbox.pending != nil)
+        inbox.reachedList()
+        #expect(inbox.take(isListOnScreen: false) { Self.route($0) } == nil)
+        #expect(inbox.pending == nil)
+    }
+
+    /// Each tap has its own wait, also two taps on one notification.
+    @Test(arguments: [Self.roomId, "!other:davlin.io"])
+    func secondTapStartsItsOwnWait(secondRoomId: String) throws {
+        var inbox = NotificationOpenInbox()
+        inbox.receive(NotificationTarget(roomId: Self.roomId))
+        _ = inbox.take(isListOnScreen: true) { Self.route($0, knowsRoom: false) }
+        let first = try #require(inbox.roomWaitID)
+
+        inbox.receive(NotificationTarget(roomId: secondRoomId))
+        #expect(inbox.tapID != first)
+        #expect(inbox.roomWaitID == nil)
+        #expect(inbox.take(isListOnScreen: true) { Self.route($0, knowsRoom: false) } == .roomList)
+        let second = try #require(inbox.roomWaitID)
+        #expect(second != first)
+
+        // The end of the first wait does not take the second tap.
+        inbox.endRoomWait(of: first)
+        #expect(inbox.pending?.roomId == secondRoomId)
+        inbox.endRoomWait(of: second)
         #expect(inbox.pending == nil)
     }
 
@@ -135,6 +228,6 @@ struct NotificationOpenRouteTests {
         var inbox = NotificationOpenInbox()
         inbox.receive(NotificationTarget(roomId: "!old:davlin.io"))
         inbox.receive(NotificationTarget(roomId: Self.roomId))
-        #expect(inbox.take { Self.route($0) } == .open(.room(Self.roomId), focus: nil))
+        #expect(inbox.take(isListOnScreen: true) { Self.route($0) } == .open(.room(Self.roomId), focus: nil))
     }
 }

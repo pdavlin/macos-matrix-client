@@ -19,6 +19,9 @@ extension View {
     ///   and the first load take 7 seconds each, so "Connecting…" shows
     ///   after 5 seconds and stays until the rows.
     /// - `-RoomListFixtureSplit`: shows the iPad split view, not the stack.
+    /// - `-RoomListFixtureUnread`: filters the list to the unread chats.
+    /// - `-RoomListFixtureBanner`: shows the in-app banner of a message in a
+    ///   chat that the list does not have (`InAppMessageFixture`).
     @ViewBuilder
     func roomListFixtureOverride() -> some View {
         #if DEBUG
@@ -72,7 +75,7 @@ extension View {
         /// `SessionGate`.
         @State private var firstLoad = FirstLoadClock()
 
-        @State private var filter = ChatListFilter.inbox
+        @State private var filter: ChatListFilter = RoomListFixtureScreen.isLaunched("-RoomListFixtureUnread") ? .unread : .inbox
         @State private var railSelection = ChatListRailFilter.inbox
 
         static func isLaunched(_ argument: String) -> Bool {
@@ -100,6 +103,7 @@ extension View {
                     shell
                 }
             }
+            .modifier(InAppMessageFixture(prefix: "-RoomListFixture"))
             .environment(\.firstLoadStart, firstLoad.start)
             .onAppear { firstLoad.show(step == .restoring ? .restoring : .signedIn) }
             .task {
@@ -131,7 +135,7 @@ extension View {
         }
 
         private var shell: some View {
-            let rooms = step == .loaded ? Self.rooms : []
+            let rooms = step == .loaded ? Self.rooms.filter { filter != .unread || $0.unreadMessages > 0 } : []
             return RoomNavigationShell(
                 rooms: rooms,
                 chats: SampleRoomListItem.chats(rooms),

@@ -40,6 +40,9 @@ struct MediaViewerScreen: View {
         NavigationStack {
             QuickLookPreview(url: item.url)
                 .ignoresSafeArea(edges: .bottom)
+                // MATRIX-298: the in-app banner follows the rule of the chat
+                // under the viewer, and a tap closes the viewer.
+                .inAppMessagesOverMediaViewer { dismiss() }
                 .navigationTitle(item.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
