@@ -26,13 +26,26 @@ final class SessionLifecycle {
         /// finished. MATRIX-297: with no saved session, the phase is
         /// `signedOut` from the first frame.
         case restoring
+        /// MATRIX-304: the restore failed on this device (the keychain or
+        /// the store). The session is still saved, so this is not a
+        /// sign-out: the chat list's shape stays, with Retry.
+        case restoreFailed
         case signedOut
         case signedIn
     }
 
     let appState: AppState
 
+    /// Whether the launch restore has its answer: a client, or no session to
+    /// use. A failed restore is not an answer (MATRIX-304).
     private(set) var hasFinishedRestore = false
+    /// MATRIX-304: whether the last restore failed. It stays true while a
+    /// new try runs, so the screen does not change until the try has a
+    /// result.
+    private(set) var restoreFailed = false
+    /// MATRIX-304: whether the user chose to sign in after a failed restore.
+    /// The sign-in screen then has Back, and no restore runs.
+    private(set) var signsInAgain = false
 
     @ObservationIgnored private let checkSavedSession: @MainActor () -> Bool
     @ObservationIgnored private let restore: @MainActor () async throws -> MatrixClient?
@@ -48,8 +61,8 @@ final class SessionLifecycle {
     /// time, when the first view asks for the phase: a background launch
     /// with no scene does not need it.
     @ObservationIgnored private lazy var hasSavedSession = checkSavedSession()
-    /// MATRIX-286: the launch restore, once it started.
-    @ObservationIgnored private var restoreTask: Task<Void, Never>?
+    /// MATRIX-286: the restore that runs now.
+    private var restoreTask: Task<Void, Never>?
 
     private static let subsystem = Bundle.main.bundleIdentifier ?? "io.davlin.matrixclient.ios"
     private static let logger = Logger(subsystem: subsystem, category: "session")
@@ -90,37 +103,84 @@ final class SessionLifecycle {
 
     var phase: Phase {
         if appState.matrixClient != nil { return .signedIn }
-        return !hasFinishedRestore && hasSavedSession ? .restoring : .signedOut
+        if hasFinishedRestore || signsInAgain { return .signedOut }
+        if restoreFailed { return .restoreFailed }
+        return hasSavedSession ? .restoring : .signedOut
     }
 
-    /// Restores the saved session once per launch. A failed restore shows the
-    /// sign-in screen. The keychain item is kept, as on the Mac.
+    /// Whether a restore runs now. With `restoreFailed`, the line shows it.
+    var isRestoring: Bool { restoreTask != nil }
+
+    /// Restores the saved session once per launch. With no session to use,
+    /// the sign-in screen shows.
+    ///
+    /// MATRIX-304: a throw is a local failure, not a sign-out
+    /// (`MatrixClient.attemptRestore`). The next call tries again: Retry, a
+    /// scene that becomes active, Back on the sign-in screen, or the next
+    /// notification action.
     ///
     /// MATRIX-286: the launch screen and a notification action (a background
-    /// launch) can both ask. A second call waits for the first restore, so
-    /// only one client restores.
+    /// launch) can both ask. A second call waits for the restore that runs,
+    /// so only one client restores.
     func restoreOnLaunch() async {
-        if let restoreTask {
-            await restoreTask.value
-            return
+        await startRestore().value
+    }
+
+    /// The restore that runs, or a new one.
+    @discardableResult
+    private func startRestore() -> Task<Void, Never> {
+        if let restoreTask { return restoreTask }
+        let task = Task {
+            await restoreOnce()
+            restoreTask = nil
         }
-        let task = Task { await restoreOnce() }
         restoreTask = task
-        await task.value
+        return task
     }
 
     private func restoreOnce() async {
-        guard !hasFinishedRestore else { return }
-        defer { hasFinishedRestore = true }
-        guard appState.matrixClient == nil else { return }
+        // One try or one sign-in at a time: a restore removes the stores of
+        // other sessions, and its client saves its tokens in the keychain.
+        guard !hasFinishedRestore, !signsInAgain else { return }
+        guard appState.matrixClient == nil else {
+            hasFinishedRestore = true
+            return
+        }
 
         do {
-            if let client = try await restore() {
+            let client = try await restore()
+            restoreFailed = false
+            hasFinishedRestore = true
+            if let client {
                 await attach(client)
             }
         } catch {
             Self.logger.error("failed to restore session: \(String(describing: error), privacy: .public)")
+            restoreFailed = true
         }
+    }
+
+    /// MATRIX-304: shows the sign-in screen after a failed restore. It is
+    /// the way out when the saved session never opens, for example with a
+    /// damaged store. It deletes nothing: the saved session stays until a
+    /// sign-in replaces it, and `goBackToRestore()` tries it again.
+    ///
+    /// It waits for a try that runs, and uses its session when it opens.
+    func signInAgain() async {
+        while let restoreTask {
+            await restoreTask.value
+        }
+        guard phase == .restoreFailed else { return }
+        Self.logger.info("the user signs in again after a failed restore")
+        signsInAgain = true
+    }
+
+    /// MATRIX-304: Back on the sign-in screen that `signInAgain()` showed. It
+    /// runs the restore again. Do not call it while a sign-in runs.
+    func goBackToRestore() async {
+        guard signsInAgain, appState.matrixClient == nil else { return }
+        signsInAgain = false
+        await restoreOnLaunch()
     }
 
     /// Makes a client the app's session, starts its sync loop, and registers
@@ -131,6 +191,10 @@ final class SessionLifecycle {
     /// start here. It starts when a scene becomes active.
     func attach(_ client: MatrixClient) async {
         appState.matrixClient = client
+        // MATRIX-304: a new sign-in replaced the session that did not open.
+        hasFinishedRestore = true
+        restoreFailed = false
+        signsInAgain = false
         if scenes.allowsSync {
             await enqueueSyncStep { await self.start(client) }.value
         } else {
@@ -149,8 +213,15 @@ final class SessionLifecycle {
 
     /// MATRIX-242: records a change of one scene, and stops or starts sync
     /// when the change asks for it. `SceneSyncObserver` calls this.
+    ///
+    /// MATRIX-304: a failed restore runs again when a scene becomes active.
+    /// In a background launch before the first unlock after a restart, the
+    /// keychain item is locked. When the user opens the app, it is not.
     func scene(_ scene: String, did change: SceneSyncLifecycle.Change) {
         let action = scenes.scene(scene, did: change)
+        if change == .entered(.active), phase == .restoreFailed {
+            startRestore()
+        }
         guard let action, let client = appState.matrixClient else { return }
         switch action {
         case .stopForBackground:
@@ -166,10 +237,19 @@ final class SessionLifecycle {
 
     /// MATRIX-242: the Retry button of the chat list's sync line. The
     /// MATRIX-237 restart path, as the Mac sidebar's "Restart sync".
+    ///
+    /// MATRIX-304: while the SDK reports that sync runs, a start does
+    /// nothing. The line then has Retry because the requests get no answer,
+    /// so this stops them first.
     func retrySync() async {
         guard let client = appState.matrixClient else { return }
         Self.syncLogger.info("sync lifecycle: retry")
-        await enqueueSyncStep { await self.start(client) }.value
+        await enqueueSyncStep {
+            if self.isCurrent(client), client.syncStatusLine == .hidden {
+                await self.stopSync(client)
+            }
+            await self.start(client)
+        }.value
     }
 
     /// Stops sync inside a UIKit background task, so iOS lets the stop end
@@ -204,9 +284,9 @@ final class SessionLifecycle {
     }
 
     /// Whether `client` is still the session. A step that waited can find
-    /// it signed out: `MatrixClient.reset()` makes its SDK client nil.
+    /// it signed out.
     private func isCurrent(_ client: MatrixClient) -> Bool {
-        appState.matrixClient === client && client.client != nil && !client.authenticationFailed
+        appState.matrixClient === client && !client.sessionHasEnded
     }
 
     /// Runs `step` after the last sync step ends.

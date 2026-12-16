@@ -1,4 +1,5 @@
 @testable import Core
+import Foundation
 import MatrixRustSDK
 import Testing
 import Utils
@@ -35,11 +36,22 @@ struct SavedSessionTests {
         #expect(!MatrixClient.hasSavedSession(policy: .anySession) { nil })
     }
 
-    @Test func aFailedReadHasNoSavedSession() {
-        #expect(!MatrixClient.hasSavedSession(policy: .anySession) { throw ReadError() })
+    /// MATRIX-304: a locked keychain does not say that there is no session.
+    /// The restore throws, so its caller keeps the session and tries again.
+    @Test func aFailedReadIsNotASignOut() {
+        #expect(MatrixClient.hasSavedSession(policy: .anySession) { throw ReadError() })
         #expect(throws: ReadError.self) {
             try MatrixClient.savedSession(policy: .anySession) { throw ReadError() }
         }
+    }
+
+    /// MATRIX-304: no later read can decode the item, so the user signs in.
+    @Test func anItemThatDoesNotDecodeIsNoSavedSession() throws {
+        let load = { try JSONDecoder().decode(UserSession.self, from: Data("{}".utf8)) }
+
+        #expect(throws: DecodingError.self) { try load() }
+        #expect(!MatrixClient.hasSavedSession(policy: .anySession, load: load))
+        #expect(try MatrixClient.savedSession(policy: .anySession, load: load) == nil)
     }
 
     @Test func aTestHostWithoutDevCredentialsDoesNotReadTheKeychain() {

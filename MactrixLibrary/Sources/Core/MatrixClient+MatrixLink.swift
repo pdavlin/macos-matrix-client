@@ -83,6 +83,8 @@ public extension MatrixClient {
     /// (`loadOrFetchEvent`), and the DM with a user (`getDmRoom`, as the
     /// New Chat screen finds it). A failed call counts as "not known".
     func matrixLinkFacts(_ link: MatrixLink) async -> MatrixLinkFacts {
+        // One client for all the waits: a sign-out sets `client` to nil.
+        guard let client else { return MatrixLinkFacts() }
         switch link {
         case let .user(userId):
             let directRoomId: String?
@@ -94,7 +96,7 @@ public extension MatrixClient {
             }
             return MatrixLinkFacts(directRoomId: directRoomId)
         case let .room(address, eventId, _):
-            guard let roomId = await roomId(of: address) else { return MatrixLinkFacts() }
+            guard let roomId = await Self.roomId(of: address, client: client) else { return MatrixLinkFacts() }
             guard let room = try? client.getRoom(roomId: roomId), room.membership() == .joined else {
                 return MatrixLinkFacts(roomId: roomId)
             }
@@ -110,7 +112,7 @@ public extension MatrixClient {
         }
     }
 
-    private func roomId(of address: MatrixRoomAddress) async -> String? {
+    private static func roomId(of address: MatrixRoomAddress, client: ClientProtocol) async -> String? {
         switch address {
         case let .id(roomId):
             return roomId

@@ -82,18 +82,34 @@ public final class InboxStateModel {
     /// Re-reads the inbox states from the SDK's local store, then applies
     /// the activity rule to every room with a state.
     public func refresh() async {
+        guard await read() else { return }
+        await checkActivity()
+    }
+
+    /// Re-reads the inbox states from the SDK's local store. It waits for no
+    /// server request (MATRIX-304).
+    ///
+    /// - Returns: false when the read failed.
+    @discardableResult
+    func read() async -> Bool {
         let result: InboxStateReadResult
         do {
             result = try await InboxStateDocument.read(client.accountData(eventType: InboxStateDocument.eventType))
         } catch {
             Logger.inbox.error("failed to read inbox states: \(String(describing: error), privacy: .public)")
-            return
+            return false
         }
         if let accepted = echoGate.accept(result) {
             adopt(accepted)
         } else {
             Logger.inbox.debug("inbox states read is older than the last write; keeping the written document")
         }
+        return true
+    }
+
+    /// Applies the activity rule to every room with a state. It can write to
+    /// the server, after the writes that wait before it.
+    func checkActivity() async {
         await checkActivity(roomIds: Array(document.rooms.keys))
     }
 

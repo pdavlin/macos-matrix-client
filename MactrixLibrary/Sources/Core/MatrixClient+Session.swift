@@ -34,11 +34,45 @@ public extension MatrixClient {
     /// generic text. Set it to true again when the SDK fixes #6735.
     static let sdkThreadSubscriptions = false
 
+    /// Where a new client gets its homeserver URL (MATRIX-304).
+    enum Homeserver: Equatable, Sendable {
+        /// A sign-in: the user typed a server name or a URL. `build()` asks
+        /// the server for its `.well-known` file and its versions, and fails
+        /// when the server does not answer.
+        case discovered(serverNameOrURL: String)
+        /// A saved session: it has the URL that its sign-in found. `build()`
+        /// makes no request, so it works with no network.
+        case known(url: String)
+    }
+
+    /// A builder with the homeserver and the sliding sync version, and no
+    /// store.
+    ///
+    /// A saved session needs no version check: a sign-in fails on a server
+    /// without native sliding sync, so each saved session has it
+    /// (`UserSession.session`).
+    ///
+    /// The `.known` client still finds the server's `.well-known` file when
+    /// an SDK call needs it: the SDK then reads it from the server name of
+    /// the user ID.
+    static func builder(for homeserver: Homeserver) -> ClientBuilder {
+        switch homeserver {
+        case let .discovered(serverNameOrURL):
+            ClientBuilder()
+                .serverNameOrHomeserverUrl(serverNameOrUrl: serverNameOrURL)
+                .slidingSyncVersionBuilder(versionBuilder: .discoverNative)
+        case let .known(url):
+            ClientBuilder()
+                .homeserverUrl(url: url)
+                .slidingSyncVersionBuilder(versionBuilder: .native)
+        }
+    }
+
     /// The builder of every client. On iOS it sets the cross-process lock of
     /// `process` (MATRIX-96). A multi-process client must have a session
     /// delegate, or `build()` fails.
     static func clientBuilder(
-        homeServer: String,
+        homeserver: Homeserver,
         storeId: String,
         storePassphrase: String,
         process: ClientProcess = .app
@@ -50,10 +84,8 @@ public extension MatrixClient {
         .passphrase(passphrase: storePassphrase)
         .poolMaxSize(poolMaxSize: Self.storePoolMaxSize)
 
-        let builder = ClientBuilder()
-            .serverNameOrHomeserverUrl(serverNameOrUrl: homeServer)
+        let builder = Self.builder(for: homeserver)
             .sqliteStore(config: sqliteConfig)
-            .slidingSyncVersionBuilder(versionBuilder: .discoverNative)
             .threadsEnabled(enabled: true, threadSubscriptions: sdkThreadSubscriptions)
             .autoEnableCrossSigning(autoEnableCrossSigning: true)
             .userAgent(userAgent: ClientIdentity.current.userAgent)
@@ -86,23 +118,33 @@ public extension MatrixClient {
 
     static func loginDetails(homeServer: String) async throws -> HomeserverLogin {
         let storeID = UUID().uuidString
+        storesOfSignIns.insert(storeID)
         let storePassphrase = try Self.generateStorePassphrase()
 
         // This client becomes the app's client after sign-in, on the Mac and
         // on iOS. The delegate saves the tokens that this client refreshes
         // (MATRIX-97). Without it, the next launch restores stale tokens. On
         // iOS, the multi-process client also fails to build without it.
-        let client = try await Self.clientBuilder(homeServer: homeServer, storeId: storeID, storePassphrase: storePassphrase)
-            .setSessionDelegate(
-                sessionDelegate: MatrixClientSessionDelegate(storeID: storeID, storePassphrase: storePassphrase)
-            )
-            .build()
+        let client = try await Self.clientBuilder(
+            homeserver: .discovered(serverNameOrURL: homeServer),
+            storeId: storeID,
+            storePassphrase: storePassphrase
+        )
+        .setSessionDelegate(
+            sessionDelegate: MatrixClientSessionDelegate(storeID: storeID, storePassphrase: storePassphrase)
+        )
+        .build()
 
         let details = await client.homeserverLoginDetails()
         return HomeserverLogin(storeID: storeID, storePassphrase: storePassphrase, unauthenticatedClient: client, loginDetails: details)
     }
 
     /// The saved session that this launch may restore, or nil.
+    ///
+    /// MATRIX-304: nil ends at the sign-in screen, and a throw does not. An
+    /// item that cannot be decoded is nil: no later try can use it. A failed
+    /// keychain read throws, because a later read can work: before the first
+    /// unlock after a restart, the item is locked.
     ///
     /// MATRIX-213: an XCTest host restores no saved session unless the test
     /// injected the dev account. Without dev credentials it does not read the
@@ -115,7 +157,14 @@ public extension MatrixClient {
             Logger.matrixClient.info("XCTest host without dev credentials: no saved session is restored")
             return nil
         }
-        guard let userSession = try load() else { return nil }
+        let userSession: UserSession?
+        do {
+            userSession = try load()
+        } catch let error as DecodingError {
+            Logger.matrixClient.error("the saved session cannot be decoded: \(String(describing: error), privacy: .private)")
+            return nil
+        }
+        guard let userSession else { return nil }
         guard policy.allowsRestore(of: userSession.userID) else {
             Logger.matrixClient.error("XCTest host: the saved session is not the injected dev account; it is not restored")
             return nil
@@ -125,8 +174,8 @@ public extension MatrixClient {
 
     /// Whether `attemptRestore()` has a session to restore (MATRIX-297). One
     /// keychain read (2 to 4 ms), so the iOS app can ask before its first
-    /// frame. False when the read fails: the restore reads the same item, so
-    /// it fails too and ends at the sign-in screen.
+    /// frame. True when the read fails (MATRIX-304): the keychain did not
+    /// say that there is no session, so the sign-in screen must not show.
     static func hasSavedSession(
         policy: SessionRestorePolicy = .current,
         load: () throws -> UserSession? = { try UserSession.loadUserFromKeychain() }
@@ -135,10 +184,17 @@ public extension MatrixClient {
             return try savedSession(policy: policy, load: load) != nil
         } catch {
             Logger.matrixClient.error("failed to read the saved session: \(String(describing: error), privacy: .public)")
-            return false
+            return true
         }
     }
 
+    /// Restores the saved session, or returns nil when there is none to use.
+    ///
+    /// MATRIX-304: it asks the server nothing, so it needs no network, and a
+    /// throw is a local failure (the keychain, or the store). It says nothing
+    /// about the token: only the server rejects a token, and the SDK reports
+    /// that while sync runs (`didReceiveAuthError`). So a caller must keep
+    /// the session after a throw, and can try again.
     static func attemptRestore() async throws -> MatrixClient? {
         guard let userSession = try savedSession() else { return nil }
 
@@ -146,9 +202,17 @@ public extension MatrixClient {
         // the store directory, so once the client exists the directory is
         // always present and proves nothing about whether the session's crypto
         // state was ever there.
-        let storePreexisted = FileManager.default.fileExists(
+        //
+        // MATRIX-304: a restore can run again after a failed one. The failed
+        // one can have created the directory, so a store that was missing
+        // stays missing for this process.
+        let storeExists = FileManager.default.fileExists(
             atPath: URL.sessionData(for: userSession.storeID).path(percentEncoded: false)
         )
+        if !storeExists {
+            storesMissingAtRestore.insert(userSession.storeID)
+        }
+        let storePreexisted = !storesMissingAtRestore.contains(userSession.storeID)
 
         let matrixClient = try await MatrixClient(userSession: userSession)
 
@@ -183,13 +247,16 @@ public extension MatrixClient {
     /// sibling of the live store is an orphan, and no login flow is in
     /// progress. Never call this with a store the SDK just created — see
     /// `attemptRestore`.
-    static func removeOrphanedStores(keeping storeID: String) {
-        let parents = [
-            URL.sessionData(for: storeID).deletingLastPathComponent(),
-            URL.sessionCaches(for: storeID).deletingLastPathComponent(),
-        ]
+    ///
+    /// MATRIX-304: a restore can run again after a failed one, so a sign-in
+    /// can have made a store by then. That store stays (`storesOfSignIns`).
+    static func removeOrphanedStores(
+        keeping storeID: String,
+        in parents: [URL] = [SessionStorageLocation.roots.data, SessionStorageLocation.roots.caches]
+    ) {
+        let kept = storesOfSignIns.union([storeID])
         for parent in parents {
-            for orphan in SessionStores.orphanedDirectories(in: parent, keeping: storeID) {
+            for orphan in SessionStores.orphanedDirectories(in: parent, keeping: kept) {
                 do {
                     try FileManager.default.removeItem(at: orphan)
                     Logger.matrixClient.info("removed orphaned session store \(orphan.lastPathComponent)")

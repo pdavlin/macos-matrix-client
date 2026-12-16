@@ -3,6 +3,7 @@ import Models
 import Observation
 import OSLog
 import UserNotifications
+import Utils
 
 /// Asks macOS for permission to post notifications, once per launch, and
 /// reads the permission (MATRIX-215).
@@ -74,6 +75,8 @@ import UserNotifications
     }
 
     private func performRequest() async {
+        // A test host with no dev account must not show the prompt.
+        guard SessionRestorePolicy.current != .noSession else { return }
         do {
             let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
             if !granted {

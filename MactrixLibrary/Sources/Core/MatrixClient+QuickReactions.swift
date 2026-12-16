@@ -43,11 +43,10 @@ public extension MatrixClient {
 
     /// The store, with the SDK's account data calls as its transport, as
     /// the labels use them.
-    internal func makeReactionUsageStore() -> ReactionUsageStore {
-        let sdkClient: ClientProtocol = client
-        return ReactionUsageStore(transport: ReactionUsageStore.Transport(
-            read: { try await sdkClient.accountData(eventType: ReactionUsageDocument.eventType) },
-            write: { content in try await sdkClient.setAccountData(eventType: ReactionUsageDocument.eventType, content: content) },
+    internal static func makeReactionUsageStore(client: ClientProtocol) -> ReactionUsageStore {
+        ReactionUsageStore(transport: ReactionUsageStore.Transport(
+            read: { try await client.accountData(eventType: ReactionUsageDocument.eventType) },
+            write: { content in try await client.setAccountData(eventType: ReactionUsageDocument.eventType, content: content) },
             report: { line in Logger.matrixClient.error("\(line, privacy: .public)") }
         ))
     }

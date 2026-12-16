@@ -17,7 +17,7 @@ struct FirstLoadClock: Equatable {
     ///   is in the background.
     mutating func show(_ phase: SessionLifecycle.Phase?, at now: ContinuousClock.Instant = .now) {
         switch phase {
-        case .restoring, .signedIn:
+        case .restoring, .restoreFailed, .signedIn:
             if start == nil { start = now }
         case .signedOut, nil:
             start = nil

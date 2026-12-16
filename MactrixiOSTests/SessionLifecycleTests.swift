@@ -1,12 +1,12 @@
-import Core
+@testable import Core
 @testable import MactrixiOS
 import Utils
 import XCTest
 
 /// MATRIX-83: launch restore and the signed-out route.
 ///
-/// A signed-in `MatrixClient` needs a homeserver, so these tests cover the
-/// paths that end signed out. The dev-account smoke covers the signed-in path.
+/// Most of these tests cover the paths that end signed out. The dev-account
+/// smoke covers a session that syncs.
 @MainActor
 final class SessionLifecycleTests: XCTestCase {
     private struct TestError: Error {}
@@ -39,7 +39,8 @@ final class SessionLifecycleTests: XCTestCase {
         XCTAssertEqual(lifecycle.phase, .signedOut)
     }
 
-    func testASavedSessionThatDoesNotRestoreEndsSignedOut() async {
+    /// MATRIX-304: a failed restore is not a sign-out.
+    func testAFailedRestoreDoesNotShowTheSignIn() async {
         let lifecycle = SessionLifecycle(
             appState: AppState(),
             hasSavedSession: { true },
@@ -50,7 +51,175 @@ final class SessionLifecycleTests: XCTestCase {
 
         await lifecycle.restoreOnLaunch()
 
+        XCTAssertEqual(lifecycle.phase, .restoreFailed)
+    }
+
+    /// MATRIX-304: Retry, and a scene that becomes active, run the restore
+    /// again. The screen does not change until the new try has a result.
+    func testAFailedRestoreRunsAgainWhenASceneBecomesActive() async {
+        let calls = Counter()
+        let (gate, openGate) = AsyncStream<Void>.makeStream()
+        let lifecycle = SessionLifecycle(
+            appState: AppState(),
+            hasSavedSession: { true },
+            restore: {
+                calls.value += 1
+                if calls.value == 1 { throw TestError() }
+                for await _ in gate {}
+                return nil
+            },
+            startSync: { _ in }
+        )
+        // A background launch before the first unlock: the read fails.
+        await lifecycle.restoreOnLaunch()
+
+        // A scene change starts a restore at once, or not at all.
+        lifecycle.scene("scene", did: .entered(.inactive))
+        XCTAssertFalse(lifecycle.isRestoring)
+
+        lifecycle.scene("scene", did: .entered(.active))
+        XCTAssertTrue(lifecycle.isRestoring)
+        XCTAssertEqual(lifecycle.phase, .restoreFailed)
+
+        // The launch screen asks too: it waits for the same try.
+        openGate.finish()
+        await lifecycle.restoreOnLaunch()
+        XCTAssertFalse(lifecycle.isRestoring)
+        XCTAssertEqual(calls.value, 2)
         XCTAssertEqual(lifecycle.phase, .signedOut)
+
+        lifecycle.scene("scene", did: .entered(.active))
+        XCTAssertFalse(lifecycle.isRestoring)
+        XCTAssertEqual(calls.value, 2)
+    }
+
+    /// MATRIX-304: the way out when the saved session never opens. Nothing
+    /// restores behind the sign-in screen, and Back tries the session again.
+    func testSignInAgainAfterAFailedRestoreShowsTheSignInWithBack() async {
+        let calls = Counter()
+        let lifecycle = SessionLifecycle(
+            appState: AppState(),
+            hasSavedSession: { true },
+            restore: {
+                calls.value += 1
+                throw TestError()
+            },
+            startSync: { _ in }
+        )
+        await lifecycle.signInAgain()
+        XCTAssertEqual(lifecycle.phase, .restoring)
+        await lifecycle.restoreOnLaunch()
+
+        await lifecycle.signInAgain()
+        XCTAssertEqual(lifecycle.phase, .signedOut)
+        XCTAssertTrue(lifecycle.signsInAgain)
+
+        lifecycle.scene("scene", did: .entered(.active))
+        XCTAssertFalse(lifecycle.isRestoring)
+        await lifecycle.restoreOnLaunch()
+        XCTAssertEqual(calls.value, 1)
+        XCTAssertEqual(lifecycle.phase, .signedOut)
+
+        await lifecycle.goBackToRestore()
+        XCTAssertEqual(calls.value, 2)
+        XCTAssertFalse(lifecycle.signsInAgain)
+        XCTAssertEqual(lifecycle.phase, .restoreFailed)
+    }
+
+    func testBackOpensTheSavedSessionWhenItCanBeRead() async throws {
+        let client = try await makeClient()
+        let calls = Counter()
+        let lifecycle = SessionLifecycle(
+            appState: AppState(),
+            hasSavedSession: { true },
+            restore: {
+                calls.value += 1
+                if calls.value == 1 { throw TestError() }
+                return client
+            },
+            startSync: { _ in },
+            registerForPush: { _ in }
+        )
+        await lifecycle.restoreOnLaunch()
+        await lifecycle.signInAgain()
+
+        await lifecycle.goBackToRestore()
+
+        XCTAssertEqual(lifecycle.phase, .signedIn)
+        XCTAssertTrue(lifecycle.appState.matrixClient === client)
+    }
+
+    /// MATRIX-304: a try that succeeds behind the sign-in screen would remove
+    /// the store of the new sign-in. Sign In waits for the try, and uses the
+    /// session that it opens.
+    func testSignInAgainWaitsForTheTryThatRuns() async throws {
+        let client = try await makeClient()
+        let calls = Counter()
+        let (gate, openGate) = AsyncStream<Void>.makeStream()
+        let lifecycle = SessionLifecycle(
+            appState: AppState(),
+            hasSavedSession: { true },
+            restore: {
+                calls.value += 1
+                if calls.value == 1 { throw TestError() }
+                for await _ in gate {}
+                return client
+            },
+            startSync: { _ in },
+            registerForPush: { _ in }
+        )
+        await lifecycle.restoreOnLaunch()
+        lifecycle.scene("scene", did: .entered(.active))
+
+        let signIn = Task { await lifecycle.signInAgain() }
+        while calls.value == 1 { await Task.yield() }
+        XCTAssertTrue(lifecycle.isRestoring)
+        XCTAssertEqual(lifecycle.phase, .restoreFailed)
+
+        openGate.finish()
+        await signIn.value
+        XCTAssertEqual(lifecycle.phase, .signedIn)
+        XCTAssertFalse(lifecycle.signsInAgain)
+        XCTAssertTrue(lifecycle.appState.matrixClient === client)
+    }
+
+    /// MATRIX-304: after the new sign-in, a later sign-out has no Back.
+    func testASignInAfterAFailedRestoreEndsTheChoice() async throws {
+        let client = try await makeClient()
+        let lifecycle = SessionLifecycle(
+            appState: AppState(),
+            hasSavedSession: { true },
+            restore: { throw TestError() },
+            startSync: { _ in },
+            registerForPush: { _ in }
+        )
+        await lifecycle.restoreOnLaunch()
+        await lifecycle.signInAgain()
+
+        await lifecycle.attach(client)
+        XCTAssertEqual(lifecycle.phase, .signedIn)
+
+        lifecycle.appState.matrixClient = nil
+        XCTAssertEqual(lifecycle.phase, .signedOut)
+        XCTAssertFalse(lifecycle.signsInAgain)
+    }
+
+    /// MATRIX-304: a restore never removes the store of a sign-in of this
+    /// process. The sign-in here does not end: no server answers.
+    func testARestoreKeepsTheStoreOfASignIn() async throws {
+        let before = MatrixClient.storesOfSignIns
+        _ = try? await MatrixClient.loginDetails(homeServer: "http://127.0.0.1:1")
+        let signInStore = try XCTUnwrap(MatrixClient.storesOfSignIns.subtracting(before).first)
+        let parent = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        for store in [signInStore, "restored", "orphan"] {
+            try FileManager.default.createDirectory(at: parent.appending(component: store), withIntermediateDirectories: true)
+        }
+
+        MatrixClient.removeOrphanedStores(keeping: "restored", in: [parent])
+
+        let stores = try FileManager.default.contentsOfDirectory(atPath: parent.path(percentEncoded: false))
+        XCTAssertEqual(Set(stores), [signInStore, "restored"])
     }
 
     /// MATRIX-297: the views read the phase often; the keychain is read one
@@ -81,14 +250,6 @@ final class SessionLifecycleTests: XCTestCase {
 
         XCTAssertEqual(lifecycle.phase, .signedOut)
         XCTAssertNil(lifecycle.appState.matrixClient)
-    }
-
-    func testFailedRestoreEndsSignedOut() async {
-        let lifecycle = SessionLifecycle(appState: AppState(), restore: { throw TestError() }, startSync: { _ in })
-
-        await lifecycle.restoreOnLaunch()
-
-        XCTAssertEqual(lifecycle.phase, .signedOut)
     }
 
     func testRestoreRunsOncePerLaunch() async {
@@ -137,6 +298,38 @@ final class SessionLifecycleTests: XCTestCase {
 
         XCTAssertEqual(syncCalls.value, 0)
         XCTAssertEqual(lifecycle.phase, .signedOut)
+    }
+
+    /// MATRIX-304: a start does nothing while the SDK reports that sync runs,
+    /// so Retry stops sync first. In the other states it only starts.
+    func testRetryStopsSyncThatRuns() async throws {
+        let client = try await makeClient()
+        var steps: [String] = []
+        let lifecycle = SessionLifecycle(
+            appState: AppState(),
+            restore: { client },
+            startSync: { _ in steps.append("start") },
+            stopSync: { _ in steps.append("stop") },
+            registerForPush: { _ in }
+        )
+        await lifecycle.restoreOnLaunch()
+        XCTAssertEqual(lifecycle.phase, .signedIn)
+        XCTAssertEqual(steps, ["start"])
+
+        client.applySyncState(.offline)
+        await lifecycle.retrySync()
+        XCTAssertEqual(steps, ["start", "start"])
+
+        client.applySyncState(.running)
+        await lifecycle.retrySync()
+        XCTAssertEqual(steps, ["start", "start", "stop", "start"])
+    }
+
+    /// A client with no store, no session, and no request
+    /// (`MatrixClient.Homeserver`).
+    private func makeClient() async throws -> MatrixClient {
+        let sdkClient = try await MatrixClient.builder(for: .known(url: "http://127.0.0.1:1")).build()
+        return await MatrixClient(storeID: "test", storePassphrase: "", client: sdkClient)
     }
 
     func testRootViewModelOwnsTheLifecycleOfItsAppState() {

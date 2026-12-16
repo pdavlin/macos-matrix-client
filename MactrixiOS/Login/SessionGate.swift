@@ -29,12 +29,26 @@ struct SessionGate<SignedIn: View>: View {
     var body: some View {
         Group {
             switch session.phase {
-            case .restoring:
-                RestoringRoomNavigation()
+            case .restoring, .restoreFailed:
+                // One branch, so the list does not change when a restore
+                // fails or runs again.
+                RestoringRoomNavigation(isFailed: session.phase == .restoreFailed)
+                    .overlay(alignment: .bottom) {
+                        if session.phase == .restoreFailed {
+                            RestoreFailedLine(
+                                isTrying: session.isRestoring,
+                                retry: { Task { await session.restoreOnLaunch() } },
+                                signIn: { Task { await session.signInAgain() } }
+                            )
+                        }
+                    }
             case .signedOut:
-                LoginView(model: LoginViewModel(service: .live { client in
-                    await session.attach(client)
-                }))
+                LoginView(
+                    model: LoginViewModel(service: .live { client in
+                        await session.attach(client)
+                    }),
+                    goBack: session.signsInAgain ? { Task { await session.goBackToRestore() } } : nil
+                )
             case .signedIn:
                 signedIn(SessionSecurityBanner(model: security))
                     .sessionSecuritySheets(model: security)

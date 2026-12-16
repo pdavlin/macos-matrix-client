@@ -99,7 +99,7 @@ public extension MatrixClient {
             row.account = roomAccounts.account(of: roomId, network: row.network)
             return row
         }
-        guard let room = try? client.getRoom(roomId: roomId) else { return nil }
+        guard let room = try? client?.getRoom(roomId: roomId) else { return nil }
         return ChatListRowModel(
             id: roomId,
             title: room.displayName() ?? roomId,
@@ -151,6 +151,8 @@ public extension MatrixClient {
     ///   - muted: true to mute.
     ///   - roomIds: the rooms.
     func setMuted(_ muted: Bool, roomIds: [String]) async {
+        // One client for all the waits: a sign-out sets `client` to nil.
+        guard let client else { return }
         let settings = await client.getNotificationSettings()
         for roomId in roomIds {
             do {
@@ -187,6 +189,8 @@ public extension MatrixClient {
     ///   - favourite: true to set the tag.
     ///   - roomIds: the rooms.
     func setFavourite(_ favourite: Bool, roomIds: [String]) async {
+        // One client for all the waits: a sign-out sets `client` to nil.
+        guard let client else { return }
         for roomId in roomIds {
             do {
                 guard let room = try client.getRoom(roomId: roomId) else { continue }
@@ -207,6 +211,8 @@ public extension MatrixClient {
     ///
     /// - Parameter roomIds: the rooms.
     func markAsRead(roomIds: [String]) async {
+        // One client for all the waits: a sign-out sets `client` to nil.
+        guard let client else { return }
         for roomId in roomIds {
             do {
                 guard let room = try client.getRoom(roomId: roomId) else { continue }

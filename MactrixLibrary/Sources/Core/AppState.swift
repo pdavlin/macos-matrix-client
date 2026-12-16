@@ -15,6 +15,9 @@ public final class AppState {
     /// The one restore at launch. Every window that asks shares it.
     @ObservationIgnored private var sessionRestoreTask: Task<Void, Never>?
 
+    /// MATRIX-304: the sign-out that runs now.
+    @ObservationIgnored private var resetTask: Task<Void, Never>?
+
     public init() {}
 
     /// Restores the saved session and starts sync, once per app run.
@@ -57,12 +60,29 @@ public final class AppState {
         }
     }
 
+    /// Signs out and lets the client go.
+    ///
+    /// MATRIX-304: calls at the same time share one sign-out. When the
+    /// homeserver rejects the token, each Mac window calls this, and the user
+    /// can sign out at that time. A second sign-out that ended later could
+    /// also remove the session of a new sign-in.
     public func reset() async throws {
+        if let resetTask {
+            await resetTask.value
+            return
+        }
+        let task = Task { await performReset() }
+        resetTask = task
+        await task.value
+    }
+
+    private func performReset() async {
         do {
             try await matrixClient?.reset()
         } catch {
             Logger.viewCycle.error("Failed to reset matrix client: \(error)")
         }
         matrixClient = nil
+        resetTask = nil
     }
 }

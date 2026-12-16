@@ -36,9 +36,7 @@ final class LiveNotificationActions: NotificationActionPerformer {
     }
 
     func markAsRead(roomIds: [String]) async {
-        // After a sign-out the SDK client is gone.
-        guard let client, client.client != nil else { return }
-        await client.markAsRead(roomIds: roomIds)
+        await client?.markAsRead(roomIds: roomIds)
     }
 
     func remind(roomIds: [String], at date: Date) async {

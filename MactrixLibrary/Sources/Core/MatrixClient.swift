@@ -20,9 +20,26 @@ public class MatrixClient {
 
     public var spaceService: LiveSpaceService? // optional, not IUO: reset() nils it before AppState detaches the client (MATRIX-51)
 
+    /// MATRIX-304: the stores that did not exist when a restore of this
+    /// process began. See `attemptRestore()`.
+    static var storesMissingAtRestore: Set<String> = []
+    /// MATRIX-304: the stores that a sign-in of this process made. A restore
+    /// never removes one as an orphan, also when the sign-in did not end. The
+    /// next launch does.
+    static var storesOfSignIns: Set<String> = []
+
     /// Internal, not private: `reset()` in `MatrixClient+Sync.swift` cancels it.
     var clientDelegateHandle: TaskHandle?
     public var authenticationFailed: Bool = false
+    /// MATRIX-304: whether `reset()` was called. It sets `client` to nil only
+    /// at its end.
+    var resetHasBegun = false
+    /// MATRIX-304: whether this session is over: the homeserver rejected the
+    /// token, or a sign-out began. Nothing may start for it.
+    public var sessionHasEnded: Bool { resetHasBegun || authenticationFailed || client == nil }
+    /// `reset()` deletes the saved session with it. A test replaces it, so
+    /// that it does not clear a real keychain.
+    @ObservationIgnored var removeSavedSession: () throws -> Void = { try AppKeychain().removeAll() }
 
     public let notifications: MatrixNotifications = .init()
 
@@ -58,9 +75,13 @@ public class MatrixClient {
         storePassphrase = userSession.storePassphrase
         restoreSpaceLaunchCache()
 
-        client = try await Self.clientBuilder(homeServer: userSession.homeserverURL, storeId: storeID, storePassphrase: storePassphrase)
-            .setSessionDelegate(sessionDelegate: self)
-            .build()
+        client = try await Self.clientBuilder(
+            homeserver: .known(url: userSession.homeserverURL),
+            storeId: storeID,
+            storePassphrase: storePassphrase
+        )
+        .setSessionDelegate(sessionDelegate: self)
+        .build()
 
         spaceService = await LiveSpaceService(spaceService: client.spaceService())
         followJoinedSpaces()

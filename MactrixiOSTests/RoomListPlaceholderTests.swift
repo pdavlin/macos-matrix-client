@@ -68,6 +68,17 @@ final class RoomListPlaceholderTests: XCTestCase {
         XCTAssertEqual(sync.shownLine(firstLoadIsLong: true), .stopped)
     }
 
+    /// MATRIX-304: a server that does not answer keeps the SDK `running`, so
+    /// "Connecting…" has Retry. It has none before sync starts: the shell of
+    /// the restore takes no touch, and there is nothing to restart.
+    func testALongFirstLoadHasRetryWhileSyncRuns() {
+        XCTAssertTrue(RoomListSync(line: .hidden, isFirstLoad: true) {}.canRetryConnecting(firstLoadIsLong: true))
+
+        XCTAssertFalse(RoomListSync(line: .hidden, isFirstLoad: true) {}.canRetryConnecting(firstLoadIsLong: false))
+        XCTAssertFalse(RoomListSync(line: .connecting, isFirstLoad: true) {}.canRetryConnecting(firstLoadIsLong: true))
+        XCTAssertFalse(RoomListSync(line: .hidden) {}.canRetryConnecting(firstLoadIsLong: true))
+    }
+
     func testAfterTheFirstLoadEveryLineShows() {
         for line in [SyncStatusLine.stopped, .connecting, .offline, .error, .hidden] {
             XCTAssertEqual(RoomListSync(line: line) {}.shownLine(firstLoadIsLong: false), line)

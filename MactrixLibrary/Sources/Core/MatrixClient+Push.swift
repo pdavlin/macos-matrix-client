@@ -49,7 +49,7 @@ public extension MatrixClient {
 
         let sessionDelegate = MatrixClientSessionDelegate(storeID: userSession.storeID, storePassphrase: userSession.storePassphrase)
         let client = try await clientBuilder(
-            homeServer: userSession.homeserverURL,
+            homeserver: .known(url: userSession.homeserverURL),
             storeId: userSession.storeID,
             storePassphrase: userSession.storePassphrase,
             process: .notificationServiceExtension

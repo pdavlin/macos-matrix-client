@@ -1,14 +1,14 @@
 import Foundation
 
 public enum SessionStores {
-    /// Returns the subdirectories of `parent` whose name is not `keptID`.
+    /// Returns the subdirectories of `parent` whose name is not in `keptIDs`.
     ///
     /// Every login attempt creates a fresh store directory named by a random
     /// store ID; attempts that never complete leave theirs behind. Once a
     /// session is restored, any sibling of its store directory is an orphan.
     public static func orphanedDirectories(
         in parent: URL,
-        keeping keptID: String,
+        keeping keptIDs: Set<String>,
         fileManager: FileManager = .default
     ) -> [URL] {
         let contents = (try? fileManager.contentsOfDirectory(
@@ -18,7 +18,7 @@ public enum SessionStores {
         )) ?? []
 
         return contents.filter { url in
-            guard url.lastPathComponent != keptID else { return false }
+            guard !keptIDs.contains(url.lastPathComponent) else { return false }
             return (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
         }
     }

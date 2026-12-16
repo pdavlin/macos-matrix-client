@@ -41,6 +41,15 @@ struct RoomListSync {
             return line
         }
     }
+
+    /// MATRIX-304: whether "Connecting…" has Retry: in a long first load
+    /// while the SDK reports that sync runs. A server that takes the requests
+    /// and does not answer keeps the SDK in that state: it does not report
+    /// "offline", and it sends the next request only after the last one timed
+    /// out (60 seconds).
+    func canRetryConnecting(firstLoadIsLong: Bool) -> Bool {
+        isFirstLoad && firstLoadIsLong && line == .hidden
+    }
 }
 
 /// What the line shows for each `SyncStatusLine`: the text and the symbol of
@@ -106,7 +115,7 @@ struct RoomListSyncLine: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
 
-                if content.showsRetry {
+                if content.showsRetry || sync.canRetryConnecting(firstLoadIsLong: firstLoadIsLong) {
                     Button("Retry") {
                         Task {
                             isRetrying = true

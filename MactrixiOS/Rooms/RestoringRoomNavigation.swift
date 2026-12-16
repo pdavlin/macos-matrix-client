@@ -12,10 +12,13 @@ import UIKit
 /// not `disabled`, which would dim them and then flash. VoiceOver reads one
 /// element, "Loading chats", with the sync line's text as its value.
 ///
-/// The client build asks the server, so on a bad network the restore can
-/// take long. The sync line then shows "Connecting…", as it does for a long
-/// first load (`RoomListSync.firstLoadGrace`).
+/// The restore asks the server nothing (MATRIX-304), so it is short. When a
+/// store needs more time, the sync line shows "Connecting…" after
+/// `RoomListSync.firstLoadGrace`, as for a long first load.
 struct RestoringRoomNavigation: View {
+    /// MATRIX-304: whether the restore failed. `SessionGate` then shows
+    /// `RestoreFailedLine` over this view in place of the sync line.
+    var isFailed = false
     var usesStack = RoomNavigationLayout.usesStack(for: UIDevice.current.userInterfaceIdiom)
 
     /// The key of `SignedInRoomNavigation`, for the title of the same list.
@@ -24,7 +27,7 @@ struct RestoringRoomNavigation: View {
     private static let sync = RoomListSync(line: .connecting, isFirstLoad: true) {}
 
     var body: some View {
-        FirstLoadGrace(isFirstLoad: true) { firstLoadIsLong in
+        FirstLoadGrace(isFirstLoad: !isFailed) { firstLoadIsLong in
             RoomNavigationShell(
                 rooms: [SidebarRoom](),
                 isLoading: true,
@@ -32,7 +35,7 @@ struct RestoringRoomNavigation: View {
                 usesStack: usesStack,
                 filter: .constant(ChatListFilter.iosChoice(restoring: storedFilter)),
                 search: RoomListSearch(results: { _ in nil }, setActive: { _ in }),
-                sync: Self.sync,
+                sync: isFailed ? nil : Self.sync,
                 rail: RoomListRail(spaces: [], labels: [], labelBadges: [:], selection: .constant(.inbox), name: nil)
             ) { _ in
                 EmptyView()
@@ -42,6 +45,8 @@ struct RestoringRoomNavigation: View {
             .accessibilityLabel("Loading chats")
             .accessibilityValue(Self.accessibilityValue(firstLoadIsLong: firstLoadIsLong))
             .accessibilityIdentifier("restoringSession")
+            // Nothing loads after a failure: VoiceOver reads the line only.
+            .accessibilityHidden(isFailed)
         }
     }
 

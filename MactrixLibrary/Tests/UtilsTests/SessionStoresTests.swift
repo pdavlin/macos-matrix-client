@@ -21,7 +21,7 @@ struct SessionStoresTests {
             )
         }
 
-        let orphans = SessionStores.orphanedDirectories(in: parent, keeping: kept)
+        let orphans = SessionStores.orphanedDirectories(in: parent, keeping: [kept])
 
         #expect(Set(orphans.map(\.lastPathComponent)) == ["ORPHAN-A", "ORPHAN-B"])
     }
@@ -32,7 +32,7 @@ struct SessionStoresTests {
 
         try Data("not a store".utf8).write(to: parent.appending(component: "stray-file"))
 
-        let orphans = SessionStores.orphanedDirectories(in: parent, keeping: "LIVE-STORE-ID")
+        let orphans = SessionStores.orphanedDirectories(in: parent, keeping: ["LIVE-STORE-ID"])
 
         #expect(orphans.isEmpty)
     }
@@ -41,7 +41,7 @@ struct SessionStoresTests {
         let missing = FileManager.default.temporaryDirectory
             .appending(component: "SessionStoresTests-missing-\(UUID().uuidString)")
 
-        let orphans = SessionStores.orphanedDirectories(in: missing, keeping: "LIVE-STORE-ID")
+        let orphans = SessionStores.orphanedDirectories(in: missing, keeping: ["LIVE-STORE-ID"])
 
         #expect(orphans.isEmpty)
     }

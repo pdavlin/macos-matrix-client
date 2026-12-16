@@ -292,7 +292,11 @@ Tooling
   placeholder rows from the first frame, then the rows, with no loader
   text and no spinner. With no saved session, the sign-in screen shows at
   once. After 5 seconds without a loaded list, the sync line shows
-  "Connecting…" (MATRIX-297).
+  "Connecting…" (MATRIX-297) with Retry (MATRIX-304).
+- A launch with no network shows the stored chats and "Offline" on both
+  platforms. Sync starts again when the network returns. On iOS, a saved
+  session that does not open shows "Could not open chats" with Retry and
+  Sign In, and the sign-in screen then has Back (MATRIX-304).
 - A merged chat opens as one merged timeline of every member room, with
   the source notes, day dividers, read marker, and back-pagination of the
   Mac. Each message acts on its own member room. The composer shows the

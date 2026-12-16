@@ -116,12 +116,23 @@ public final class ScheduledMessagesModel {
     /// Re-reads the registry from the SDK's local store, then removes the
     /// entries the server has sent.
     public func refresh() async {
+        guard await read() else { return }
+        await removeSent()
+    }
+
+    /// Re-reads the registry from the SDK's local store. It waits for no
+    /// server request (MATRIX-304): the cleanup timer removes the entries
+    /// that the server has sent.
+    ///
+    /// - Returns: whether the model took the read document.
+    @discardableResult
+    func read() async -> Bool {
         let result: ScheduledMessageReadResult
         do {
             result = try await ScheduledMessageDocument.read(transport.readRegistry())
         } catch {
             Logger.scheduled.error("failed to read scheduled messages: \(String(describing: error), privacy: .public)")
-            return
+            return false
         }
         let parsed: ScheduledMessageDocument? = if case let .parsed(document) = result {
             document
@@ -130,10 +141,10 @@ public final class ScheduledMessagesModel {
         }
         guard echoGate.accept(parsed) else {
             Logger.scheduled.debug("scheduled messages read is older than the last write; keeping the written document")
-            return
+            return false
         }
         adopt(result)
-        await removeSent()
+        return true
     }
 
     private func adopt(_ result: ScheduledMessageReadResult) {

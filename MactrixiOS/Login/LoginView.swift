@@ -6,6 +6,9 @@ import SwiftUI
 /// or a password.
 struct LoginView: View {
     @State private var model: LoginViewModel
+    /// MATRIX-304: goes back to the saved session that did not open. Nil
+    /// when there is none.
+    private let goBack: (() -> Void)?
 
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
@@ -15,8 +18,9 @@ struct LoginView: View {
         case homeserver, username, password
     }
 
-    init(model: LoginViewModel) {
+    init(model: LoginViewModel, goBack: (() -> Void)? = nil) {
         _model = State(initialValue: model)
+        self.goBack = goBack
     }
 
     var body: some View {
@@ -51,6 +55,15 @@ struct LoginView: View {
             .disabled(model.isLoading)
             .navigationTitle("Sign In")
             .toolbar {
+                if let goBack {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Back", systemImage: "chevron.backward", action: goBack)
+                            .labelStyle(.titleAndIcon)
+                            // A sign-in that runs must end first.
+                            .disabled(model.isLoading)
+                            .accessibilityIdentifier("loginBackButton")
+                    }
+                }
                 if model.isLoading {
                     ToolbarItem(placement: .topBarTrailing) {
                         ProgressView()
