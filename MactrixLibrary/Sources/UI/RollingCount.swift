@@ -49,11 +49,11 @@ extension View {
 
 /// The display cap of an unread badge (MATRIX-193). Counts above `cap` show
 /// as "99+".
-enum UnreadCountCap {
+public enum UnreadCountCap {
     static let cap = 99
 
     /// The badge text: the count, or "99+" above the cap.
-    static func text(_ count: Int) -> String {
+    public static func text(_ count: Int) -> String {
         count > cap ? "\(cap)+" : "\(count)"
     }
 

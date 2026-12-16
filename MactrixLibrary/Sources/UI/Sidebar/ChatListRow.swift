@@ -96,27 +96,9 @@ public struct ChatListRow: View {
         }
     }
 
-    /// The preview, or MATRIX-207's inbox note, MATRIX-224's typing state,
-    /// or the draft in its place (`ChatListRowModel.previewLine`). All take
-    /// the preview's secondary style, not the accent color: the accent is
-    /// the selected row's background, so accent text is not readable. The
-    /// typing state is italic, and the "Draft:" prefix is semibold.
-    private var previewText: Text {
-        switch model.previewLine {
-        case let .inboxNote(note):
-            Text("\(Image(systemName: "moon.zzz.fill")) \(note)")
-        case let .typing(text):
-            Text(text).italic()
-        case let .draft(draft):
-            Text("\(Text(ChatListPreviewLine.draftPrefix).fontWeight(.semibold)) \(draft)")
-        case let .preview(preview):
-            Text(preview ?? "")
-        }
-    }
-
     private var previewLine: some View {
         HStack(alignment: .top, spacing: 4) {
-            previewText
+            model.previewLine.text
                 .font(.system(size: ChatListToken.previewFontSize))
                 .foregroundStyle(secondaryStyle)
                 // Reserve both lines so every row has the same height and the
@@ -160,6 +142,28 @@ public struct ChatListRow: View {
         .accessibilityLabel(model.accessibilityLabel)
         .accessibilityValue(model.previewLine.spokenText)
         .modifier(ChatListRowAccessibilityAction(action: primaryAction))
+    }
+}
+
+public extension ChatListPreviewLine {
+    /// The preview, or MATRIX-207's inbox note, MATRIX-224's typing state,
+    /// or the draft in its place (`ChatListRowModel.previewLine`). All take
+    /// the preview's secondary style, not the accent color: the accent is
+    /// the selected row's background, so accent text is not readable. The
+    /// typing state is italic, and the "Draft:" prefix is semibold.
+    ///
+    /// MATRIX-305: public, for the rows of the iOS chat list.
+    var text: Text {
+        switch self {
+        case let .inboxNote(note):
+            Text("\(Image(systemName: "moon.zzz.fill")) \(note)")
+        case let .typing(text):
+            Text(text).italic()
+        case let .draft(draft):
+            Text("\(Text(Self.draftPrefix).fontWeight(.semibold)) \(draft)")
+        case let .preview(preview):
+            Text(preview ?? "")
+        }
     }
 }
 

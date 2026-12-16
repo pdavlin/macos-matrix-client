@@ -15,6 +15,10 @@ protocol RoomListItem: Identifiable where ID == String {
     var isDirect: Bool { get }
     var isSpace: Bool { get }
     var isMuted: Bool { get }
+    /// The room has the low priority tag (MATRIX-273, 305).
+    var isLowPriority: Bool { get }
+    /// The account is invited to the room and did not answer (MATRIX-305).
+    var isInvite: Bool { get }
 
     /// MATRIX-278: a row of this room shows. The first call in the session
     /// loads the members of a group without a room avatar and with too few
@@ -52,6 +56,17 @@ extension SidebarRoom: RoomListItem {
     var isMuted: Bool {
         RoomMuteState.isMuted(roomInfo?.cachedUserDefinedNotificationMode)
     }
+
+    var isLowPriority: Bool {
+        roomInfo?.isLowPriority == true
+    }
+
+    var isInvite: Bool {
+        // Read for Observation only, as `LiveRoomScreen` does: the SDK sends
+        // a room info update on a membership change.
+        _ = roomInfo
+        return room.membership() == .invited
+    }
 }
 
 /// Maps the room's user-defined notification mode to the muted indicator.
@@ -70,19 +85,19 @@ enum RoomMuteState {
 /// merged row opens the merged chat, with the merged timeline of every
 /// member room (`MergedChatScreen`).
 ///
-/// MATRIX-268: a room carries its row's inbox note ("Snoozed until …" on
-/// the Snoozed list, `VisibleChatList.withInboxNotes`), and a merged chat
-/// carries it in its row model.
-///
 /// MATRIX-278: a room carries the shared list's row model, so its avatar
 /// follows the Mac's rule (`ChatListAvatarChoice`: the room avatar, the
-/// DM's hero, the group's cluster, else initials). A merged chat carries
-/// its present member rooms, whose rows load the cluster members.
+/// DM's hero, the group's cluster, else initials). So do the preview, the
+/// time, the unread state, and the inbox note ("Snoozed until …",
+/// MATRIX-268) that the row shows (MATRIX-305). A merged chat carries its
+/// present member rooms, whose rows load the cluster members.
 enum RoomListChat<Item: RoomListItem>: Identifiable {
     case room(Item, row: ChatListRowModel? = nil)
     case merged(MergedChatListEntry, members: [Item] = [])
 
-    /// The room ID, or the merged chat's ID.
+    /// The room ID, or the merged chat's ID: the chat that a tap opens. The
+    /// navigation shell shows a merged chat's ID as the merged chat
+    /// (`RoomListMergedChats`, MATRIX-280). The same as `model.id`.
     var id: String {
         switch self {
         case let .room(room, _): room.id
@@ -90,21 +105,19 @@ enum RoomListChat<Item: RoomListItem>: Identifiable {
         }
     }
 
-    /// The note the row shows under its name, or nil for none.
-    var inboxNote: String? {
-        switch self {
-        case let .room(_, row): row?.inboxNote
-        case let .merged(merged, _): merged.row.inboxNote
-        }
-    }
-
-    /// The row model the avatar draws (MATRIX-278): the shared list's row,
-    /// or for a room without one, a row from the item's name, avatar, and
-    /// direct flag.
-    @MainActor var avatarRow: ChatListRowModel {
+    /// What the row or the tile draws (MATRIX-278, 305): the shared list's
+    /// row, or for a room without one, a row from the item's name, avatar,
+    /// direct flag, and mute.
+    @MainActor var model: ChatListRowModel {
         switch self {
         case let .room(room, row):
-            row ?? ChatListRowModel(id: room.id, title: room.title, avatarUrl: room.avatarUrl, isDirect: room.isDirect)
+            row ?? ChatListRowModel(
+                id: room.id,
+                title: room.title,
+                avatarUrl: room.avatarUrl,
+                isDirect: room.isDirect,
+                unread: ChatListUnread(isMuted: room.isMuted)
+            )
         case let .merged(merged, _):
             merged.row
         }
@@ -119,13 +132,6 @@ enum RoomListChat<Item: RoomListItem>: Identifiable {
         }
     }
 
-    /// The chat a tap opens (MATRIX-280): the room ID, or the merged
-    /// chat's ID. The navigation shell shows a merged chat's ID as the
-    /// merged chat (`RoomListMergedChats`).
-    var chatToOpen: String {
-        id
-    }
-
     /// A merged chat is a favourite when any present member is one.
     @MainActor var isFavourite: Bool {
         switch self {
@@ -134,17 +140,18 @@ enum RoomListChat<Item: RoomListItem>: Identifiable {
         }
     }
 
-    /// A merged chat is direct when the member it takes its avatar from is.
-    @MainActor var isDirect: Bool {
-        switch self {
-        case let .room(room, _): room.isDirect
-        case let .merged(merged, _): merged.row.isDirect
-        }
-    }
-
     @MainActor var isSpace: Bool {
         switch self {
         case let .room(room, _): room.isSpace
+        case .merged: false
+        }
+    }
+
+    /// An invite that the account did not answer (MATRIX-305). A merged
+    /// chat is never one.
+    @MainActor var isInvite: Bool {
+        switch self {
+        case let .room(room, _): room.isInvite
         case .merged: false
         }
     }
@@ -172,66 +179,5 @@ enum RoomListChats {
                 return RoomListChat<Item>.merged(merged, members: merged.memberRoomIds.compactMap { roomsByID[$0] })
             }
         }
-    }
-}
-
-/// A titled group of chats. The order inside a section is the SDK room list
-/// order, which the room list service sorts by recency.
-struct RoomListSection<Item: RoomListItem>: Identifiable {
-    enum Kind: String, CaseIterable {
-        case favorites
-        case directs
-        case rooms
-
-        var title: String {
-            switch self {
-            case .favorites: "Favorites"
-            case .directs: "Direct Messages"
-            case .rooms: "Rooms"
-            }
-        }
-    }
-
-    let kind: Kind
-    let chats: [RoomListChat<Item>]
-
-    var id: Kind { kind }
-}
-
-/// The Mac sidebar's grouping rules: favorites first, then DMs, then rooms.
-/// Spaces stay out of the iOS list (the E-APP-05 fence covers M1 only).
-/// Empty sections are left out.
-enum RoomListSections {
-    /// The sections of plain rooms, with no merged chats.
-    @MainActor
-    static func make<Item: RoomListItem>(from items: [Item]) -> [RoomListSection<Item>] {
-        make(chats: items.map { RoomListChat<Item>.room($0) })
-    }
-
-    /// MATRIX-248: the sections of the list's rows. A merged chat is a
-    /// favourite when any present member is one, and direct when its
-    /// avatar member is.
-    @MainActor
-    static func make<Item: RoomListItem>(chats: [RoomListChat<Item>]) -> [RoomListSection<Item>] {
-        let visible = chats.filter { !$0.isSpace }
-        let favorites = visible.filter(\.isFavourite)
-        let directs = visible.filter { $0.isDirect && !$0.isFavourite }
-        let rooms = visible.filter { !$0.isDirect && !$0.isFavourite }
-
-        return [
-            RoomListSection(kind: .favorites, chats: favorites),
-            RoomListSection(kind: .directs, chats: directs),
-            RoomListSection(kind: .rooms, chats: rooms),
-        ]
-        .filter { !$0.chats.isEmpty }
-    }
-
-    /// The chat on the list's last row (MATRIX-247): a room ID, or a merged
-    /// chat's ID. When it shows, the user has seen every loaded room, and
-    /// the list loads the next page. Each section keeps the SDK order, so a
-    /// new page adds rooms to the sections and moves this row down.
-    @MainActor
-    static func lastRoomID(in sections: [RoomListSection<some RoomListItem>]) -> String? {
-        sections.last?.chats.last?.id
     }
 }

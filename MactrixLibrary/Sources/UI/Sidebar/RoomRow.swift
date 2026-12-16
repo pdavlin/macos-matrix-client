@@ -33,77 +33,24 @@ struct MockError: LocalizedError {
      } */
 }
 
-/// A list row's title, with an optional second line under it: one line
-/// when `note` is nil. MATRIX-268: the iOS Snoozed list shows "Snoozed
-/// until …" there, in the style of the iOS search row's mark.
-public struct RoomRowTitle: View {
-    let title: String
-    let note: String?
-
-    public init(title: String, note: String?) {
-        self.title = title
-        self.note = note
-    }
-
-    public var body: some View {
-        if let note {
-            VStack(alignment: .leading, spacing: 2) {
-                titleText
-                Text(note)
-                    .font(.caption)
-                    .fontWeight(.regular)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-        } else {
-            titleText
-        }
-    }
-
-    private var titleText: some View {
-        Text(title)
-            .lineLimit(1)
-            .truncationMode(.tail)
-    }
-}
-
 public struct RoomRow: View {
     let title: String
     let avatarUrl: String?
     let roomInfo: RoomInfo?
     let imageLoader: ImageLoader?
     let joinRoom: (() async throws -> Void)?
-    let note: String?
-    let avatar: ChatListRowModel?
 
     @State private var joining: Bool = false
     @State private var error: Error?
     @State private var isErrorVisible: Bool = false
     @ScaledMetric(relativeTo: .body) private var roomAvatarSize: CGFloat = 22.0
 
-    /// - Parameters:
-    ///   - note: a second line under the title, or nil for one line. The
-    ///     iOS Snoozed list shows "Snoozed until …" here (MATRIX-268).
-    ///   - avatar: the chat-list row whose avatar the row draws, with the
-    ///     Mac's rule (`ChatListAvatar`, MATRIX-278), or nil for the room
-    ///     avatar with a glyph placeholder.
-    public init(
-        title: String,
-        avatarUrl: String?,
-        roomInfo: RoomInfo?,
-        imageLoader: ImageLoader?,
-        joinRoom: (() async throws -> Void)?,
-        note: String? = nil,
-        avatar: ChatListRowModel? = nil
-    ) {
+    public init(title: String, avatarUrl: String?, roomInfo: RoomInfo?, imageLoader: ImageLoader?, joinRoom: (() async throws -> Void)?) {
         self.title = title
         self.avatarUrl = avatarUrl
         self.roomInfo = roomInfo
         self.imageLoader = imageLoader
         self.joinRoom = joinRoom
-        self.note = note
-        self.avatar = avatar
     }
 
     var placeholderImageName: String {
@@ -119,22 +66,20 @@ public struct RoomRow: View {
     var label: some View {
         Label(
             title: {
-                RoomRowTitle(title: title, note: note)
+                Text(title)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             },
             icon: {
-                if let avatar {
-                    ChatListAvatar(model: avatar, size: roomAvatarSize, imageLoader: imageLoader)
-                } else {
-                    UI.AvatarImage(avatarUrl: avatarUrl, imageLoader: imageLoader) {
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(.clear)
-                            .overlay {
-                                Image(systemName: placeholderImageName)
-                            }
-                    }
-                    .frame(width: roomAvatarSize, height: roomAvatarSize)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                UI.AvatarImage(avatarUrl: avatarUrl, imageLoader: imageLoader) {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(.clear)
+                        .overlay {
+                            Image(systemName: placeholderImageName)
+                        }
                 }
+                .frame(width: roomAvatarSize, height: roomAvatarSize)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
             }
         )
         .fontWeight(isUnread ? .bold : .regular)

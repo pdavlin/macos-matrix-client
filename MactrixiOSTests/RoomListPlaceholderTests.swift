@@ -13,6 +13,14 @@ import XCTest
 final class RoomListPlaceholderTests: XCTestCase {
     private typealias Item = SampleRoomListItem
 
+    /// The host app's count, for the tests that change it.
+    private let storedFavouriteCount = UserDefaults.standard.object(forKey: RoomListFavouriteMemory.key)
+
+    override func tearDown() async throws {
+        UserDefaults.standard.set(storedFavouriteCount, forKey: RoomListFavouriteMemory.key)
+        try await super.tearDown()
+    }
+
     // MARK: When the placeholder shows
 
     /// Every state but `running` loads while the room list never ran. The
@@ -186,25 +194,63 @@ final class RoomListPlaceholderTests: XCTestCase {
 
     // MARK: Metrics
 
-    /// The first placeholder row is where the first real row is, with the
-    /// same size, at the default and the largest text size.
-    func testThePlaceholderRowsHaveTheMetricsOfTheRealRows() throws {
-        for size in [DynamicTypeSize.large, .accessibility5] {
-            let placeholder = try firstRowFrame(rooms: [], isLoading: true, typeSize: size)
-            let real = try firstRowFrame(rooms: [Item(id: "!a", title: "Sam")], isLoading: false, typeSize: size)
+    /// The placeholder has the grid and the rows where the loaded list has
+    /// them, with the same size: no favourites, one row of tiles, and two
+    /// (MATRIX-305). At an accessibility size the favourites are rows.
+    func testThePlaceholderHasTheMetricsOfTheRealList() throws {
+        for size in [DynamicTypeSize.large, .xxxLarge] {
+            for favourites in [0, 1, 4, 5] {
+                let real = try frames(rooms: Self.rooms(favourites: favourites), isLoading: false, typeSize: size)
+                // The list keeps its count for the next launch.
+                XCTAssertEqual(RoomListFavouriteMemory.count, favourites)
+                let placeholder = try frames(rooms: [], isLoading: true, typeSize: size)
 
-            XCTAssertEqual(placeholder.minX, real.minX, accuracy: 0.5, "\(size)")
-            XCTAssertEqual(placeholder.minY, real.minY, accuracy: 0.5, "\(size)")
-            XCTAssertEqual(placeholder.width, real.width, accuracy: 0.5, "\(size)")
-            XCTAssertEqual(placeholder.height, real.height, accuracy: 0.5, "\(size)")
+                for (index, frames) in zip(placeholder, real).prefix(3).enumerated() {
+                    XCTAssertEqual(frames.0.minX, frames.1.minX, accuracy: 0.5, "\(size) \(favourites) \(index)")
+                    XCTAssertEqual(frames.0.minY, frames.1.minY, accuracy: 0.5, "\(size) \(favourites) \(index)")
+                    XCTAssertEqual(frames.0.width, frames.1.width, accuracy: 0.5, "\(size) \(favourites) \(index)")
+                    XCTAssertEqual(frames.0.height, frames.1.height, accuracy: 0.5, "\(size) \(favourites) \(index)")
+                }
+            }
         }
     }
 
-    private func firstRowFrame(rooms: [Item], isLoading: Bool, typeSize: DynamicTypeSize) throws -> CGRect {
+    /// At an accessibility size the height of a row follows its text, so
+    /// only the first row's place is the same.
+    func testThePlaceholderHasNoGridAtAnAccessibilitySize() throws {
+        let real = try frames(rooms: Self.rooms(favourites: 4), isLoading: false, typeSize: .accessibility5)
+        let placeholder = try frames(rooms: [], isLoading: true, typeSize: .accessibility5)
+
+        XCTAssertEqual(placeholder[0].origin, real[0].origin)
+        XCTAssertGreaterThan(placeholder[0].height, 200)
+    }
+
+    /// Before the first load on a device, the placeholder has one full row
+    /// of tiles.
+    func testTheFavouriteCountBeforeTheFirstLoad() {
+        UserDefaults.standard.removeObject(forKey: RoomListFavouriteMemory.key)
+        XCTAssertEqual(RoomListFavouriteMemory.count, 4)
+    }
+
+    /// An empty list is a filter with no chats, or a list that still loads:
+    /// it does not tell how many favourites there are.
+    func testAnEmptyListKeepsTheFavouriteCount() throws {
+        RoomListFavouriteMemory.count = 7
+
+        _ = try host(shell(rooms: [], isLoading: false), waitsForRow: false)
+
+        XCTAssertEqual(RoomListFavouriteMemory.count, 7)
+    }
+
+    private static func rooms(favourites: Int) -> [Item] {
+        (0 ..< 12).map { Item(id: "!\($0)", title: "Sam \($0)", isFavourite: $0 < favourites) }
+    }
+
+    /// The frames of the cells on the screen, top to bottom.
+    private func frames(rooms: [Item], isLoading: Bool, typeSize: DynamicTypeSize) throws -> [CGRect] {
         let window = try host(shell(rooms: rooms, isLoading: isLoading).dynamicTypeSize(typeSize))
         let list = try XCTUnwrap(Self.view(UICollectionView.self, in: window))
-        let row = try XCTUnwrap(Self.firstRow(in: list))
-        return row.convert(row.bounds, to: nil)
+        return list.visibleCells.map { $0.convert($0.bounds, to: nil) }.sorted { $0.minY < $1.minY }
     }
 
     // MARK: - Hosting
@@ -216,7 +262,7 @@ final class RoomListPlaceholderTests: XCTestCase {
     }
 
     /// Shows `view` in a window until its list has a row and settles.
-    private func host(_ view: some View) throws -> UIWindow {
+    private func host(_ view: some View, waitsForRow: Bool = true) throws -> UIWindow {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
@@ -227,15 +273,14 @@ final class RoomListPlaceholderTests: XCTestCase {
         }
 
         let deadline = Date.now.addingTimeInterval(10)
-        while Self.view(UICollectionView.self, in: window).flatMap(Self.firstRow) == nil, Date.now < deadline {
+        while waitsForRow, Self.view(UICollectionView.self, in: window).flatMap(Self.firstRow) == nil, Date.now < deadline {
             RunLoop.main.run(until: Date.now.addingTimeInterval(0.05))
         }
         RunLoop.main.run(until: Date.now.addingTimeInterval(0.3))
         return window
     }
 
-    /// The top cell of the list: the first row. The section header is not a
-    /// cell.
+    /// The top cell of the list: the grid, or the first row.
     private static func firstRow(in list: UICollectionView) -> UICollectionViewCell? {
         list.visibleCells.min { $0.frame.minY < $1.frame.minY }
     }

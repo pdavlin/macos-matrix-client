@@ -7,15 +7,28 @@
         let id: String
         let title: String
         let avatarUrl: String?
-        let isFavourite: Bool
+        var isFavourite: Bool
         let isDirect: Bool
         let isSpace: Bool
-        let isMuted: Bool
-        let unreadMessages: UInt64
-        let unreadNotifications: UInt64
-        let unreadMentions: UInt64
+        var isMuted: Bool
+        var unreadMessages: UInt64
+        var unreadNotifications: UInt64
+        var unreadMentions: UInt64
         /// MATRIX-278: the visible heroes, for the DM avatar and the cluster.
         let heroes: [ChatListHero]
+
+        // MATRIX-305: what the rows of the pinned grid list show.
+
+        /// The text of the latest message, with the sender before it.
+        var preview: String?
+        /// The time of the latest message, as the row shows it. A fixed
+        /// text, so a screenshot does not follow the clock.
+        var timestamp: String?
+        var network: ChatListNetwork?
+        var isMarkedUnread = false
+        var hasSendFailure = false
+        var isLowPriority = false
+        var isInvite = false
 
         init(
             id: String,
@@ -60,18 +73,23 @@
                     title: title,
                     avatarUrl: avatarUrl,
                     isDirect: isDirect,
+                    preview: preview,
+                    timestamp: timestamp,
                     unread: ChatListUnread(
                         numUnreadMessages: unreadMessages,
                         numUnreadNotifications: unreadNotifications,
                         numUnreadMentions: unreadMentions,
-                        isMarkedUnread: false,
+                        isMarkedUnread: isMarkedUnread,
                         isMuted: isMuted
                     ),
+                    hasSendFailure: hasSendFailure,
+                    network: network,
                     heroes: heroes,
                     otherMemberCount: heroes.count
                 ),
                 lastActivity: lastActivity,
-                isFavourite: isFavourite
+                isFavourite: isFavourite,
+                isMarkedUnread: isMarkedUnread
             )
         }
 
@@ -162,7 +180,7 @@
         var notificationCount: UInt64 { item.unreadNotifications }
         var hasRoomCall: Bool { false }
         var activeRoomCallParticipants: [String] { [] }
-        var isMarkedUnread: Bool { false }
+        var isMarkedUnread: Bool { item.isMarkedUnread }
         var numUnreadMessages: UInt64 { item.unreadMessages }
         var numUnreadNotifications: UInt64 { item.unreadNotifications }
         var numUnreadMentions: UInt64 { item.unreadMentions }

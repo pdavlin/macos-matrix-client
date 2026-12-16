@@ -3,12 +3,17 @@ import SwiftUI
 import UI
 
 /// The room list: the iPhone stack root and the iPad sidebar. Rows are
-/// `NavigationLink(value:)` with the room id. In a `NavigationStack` the link
+/// `NavigationLink(value:)` with the chat ID. In a `NavigationStack` the link
 /// pushes onto the path; in a `NavigationSplitView` sidebar it sets the
 /// `selection` binding. Pass `nil` for a stack so the list is not selectable.
 ///
+/// MATRIX-305 (design C): the invites, then the favourites as a grid, then
+/// every other chat in one list by recency (`RoomListLayout`). The rows and
+/// the tiles have actions (`RoomListChatActions`). The list is opaque, with
+/// no glass.
+///
 /// MATRIX-247: while the search field holds a query, the list shows the
-/// search results in place of the sections. A result is a link with the room
+/// search results in place of the chats. A result is a link with the room
 /// id too, so a tap opens the room as a tap on a row does.
 ///
 /// MATRIX-248: a merged chat is one row. MATRIX-280: its link holds the
@@ -17,7 +22,7 @@ import UI
 /// the merged chat's ID.
 struct RoomListView<Item: RoomListItem>: View {
     let chats: [RoomListChat<Item>]
-    /// The search results, best first, or nil to show the sections.
+    /// The search results, best first, or nil to show the chats.
     var searchResults: [QuickSwitcherRoom]?
     /// The chat ID that shows a room ID: the room's merged chat, else the
     /// room (`MergedChatSelection.selection(showing:document:)`).
@@ -31,162 +36,215 @@ struct RoomListView<Item: RoomListItem>: View {
     var filter: ChatListFilter = .inbox
     /// Loads the next page of rooms. Called when the last row shows.
     var loadMore: (@MainActor () -> Void)?
+    /// The actions and the typing state of the chats.
+    var service = RoomListChatService()
+    /// Opens a chat ID, for a tile of the grid: a tile is not a link.
+    var openChat: @MainActor (String) -> Void = { _ in }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// Counts the actions, for the haptic of each one.
+    @State private var actionCount = 0
 
     var body: some View {
-        let sections = RoomListSections.make(chats: chats)
-        let showsPlaceholder = isLoading && searchResults == nil && sections.isEmpty
+        let layout = RoomListLayout(chats: chats)
+        let showsPlaceholder = isLoading && searchResults == nil && layout.isEmpty
 
         Group {
             if let selection {
                 List(selection: selection) {
-                    content(sections, showsPlaceholder: showsPlaceholder)
+                    content(layout, showsPlaceholder: showsPlaceholder)
                 }
             } else {
                 List {
-                    content(sections, showsPlaceholder: showsPlaceholder)
+                    content(layout, showsPlaceholder: showsPlaceholder)
                 }
             }
         }
+        .listStyle(.plain)
         .overlay {
             if let searchResults {
                 if searchResults.isEmpty {
                     ContentUnavailableView.search
                         .accessibilityIdentifier("roomSearchEmpty")
                 }
-            } else if sections.isEmpty, !isLoading {
+            } else if layout.isEmpty, !isLoading {
                 RoomListEmptyState(filter: filter)
             }
         }
         .scrollDisabled(showsPlaceholder)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsPlaceholder)
+        .sensoryFeedback(.impact(weight: .light), trigger: actionCount)
+        .onChange(of: layout.isEmpty ? nil : layout.favourites.count, initial: true) { _, count in
+            if let count { RoomListFavouriteMemory.count = count }
+        }
     }
 
     @ViewBuilder
-    private func content(_ sections: [RoomListSection<Item>], showsPlaceholder: Bool) -> some View {
+    private func content(_ layout: RoomListLayout<Item>, showsPlaceholder: Bool) -> some View {
         if let searchResults {
             ForEach(searchResults) { room in
                 NavigationLink(value: chatShowing(ChatListSearch.roomToOpen(room))) {
                     RoomSearchRow(room: room, imageLoader: imageLoader)
                 }
+                .navigationLinkIndicatorVisibility(.hidden)
+                .modifier(RoomListRowInsets())
             }
         } else if showsPlaceholder {
             RoomListPlaceholder()
         } else {
-            rows(sections)
-        }
-    }
-
-    private func rows(_ sections: [RoomListSection<Item>]) -> some View {
-        let lastRoomID = RoomListSections.lastRoomID(in: sections)
-        return ForEach(sections) { section in
-            Section(section.kind.title) {
-                ForEach(section.chats) { chat in
-                    NavigationLink(value: chat.chatToOpen) {
-                        switch chat {
-                        case let .room(room, _):
-                            RoomListRow(room: room, imageLoader: imageLoader, note: chat.inboxNote, avatar: chat.avatarRow)
-                        case let .merged(merged, _):
-                            MergedChatListRow(row: merged.row, imageLoader: imageLoader)
-                        }
-                    }
-                    .onAppear {
-                        chat.rowRooms.forEach { $0.chatListRowDidAppear() }
-                        if chat.id == lastRoomID { loadMore?() }
-                    }
-                    .onDisappear { chat.rowRooms.forEach { $0.chatListRowDidDisappear() } }
+            if !layout.invites.isEmpty {
+                Section("Invites") {
+                    rows(layout.invites, lastChatID: layout.lastChatID)
                 }
+                .listSectionSeparator(.hidden, edges: .top)
             }
+            Section {
+                if !RoomListGrid.showsGrid(isAccessibilitySize: typeSize.isAccessibilitySize) {
+                    rows(layout.favourites, showsFavouriteMark: true, lastChatID: layout.lastChatID)
+                } else if !layout.favourites.isEmpty {
+                    grid(layout.favourites, lastChatID: layout.lastChatID)
+                }
+                rows(layout.list, lastChatID: layout.lastChatID)
+            }
+            .listSectionSeparator(.hidden, edges: .top)
         }
     }
-}
 
-/// One room: the shared `UI.RoomRow` (avatar, bold title and badge when
-/// unread) plus a muted indicator.
-///
-/// MATRIX-268: on the Snoozed list, the row's inbox note ("Snoozed until
-/// …", the Mac row's text) shows under the name. Other rows have one line.
-///
-/// MATRIX-278: the avatar is the Mac row's (`UI.ChatListAvatar`): the room
-/// avatar, the DM's hero, the group's cluster, else initials.
-struct RoomListRow<Item: RoomListItem>: View {
-    let room: Item
-    let imageLoader: (any UI.ImageLoader)?
-    var note: String?
-    var avatar: ChatListRowModel?
-
-    var body: some View {
-        UI.RoomRow(
-            title: room.title,
-            avatarUrl: room.avatarUrl,
-            roomInfo: room.info,
-            imageLoader: imageLoader,
-            joinRoom: nil,
-            note: note,
-            avatar: avatar
-        )
-        .modifier(RoomRowMuteMark(isMuted: room.isMuted))
-        .accessibilityIdentifier("roomRow")
-    }
-}
-
-/// One merged chat (MATRIX-248), drawn as `UI.RoomRow` draws a room: the
-/// merged chat's name and avatar (MATRIX-278: the avatar member's, drawn
-/// with the Mac's rule), bold with a badge when unread, and the muted
-/// indicator.
-///
-/// The unread state is the Mac merged row's (`ChatListMerging.unread`):
-/// the counts of the members that are not muted add up, and the row is
-/// muted when every member is. The badge is gray only when the row is
-/// muted, as the Mac's count capsule.
-///
-/// MATRIX-268: on the Snoozed list, the row's inbox note shows under the
-/// name, as on a room row.
-struct MergedChatListRow: View {
-    let row: ChatListRowModel
-    let imageLoader: (any UI.ImageLoader)?
-
-    @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 22
-
-    var body: some View {
-        Label {
-            UI.RoomRowTitle(title: row.title, note: row.inboxNote)
-        } icon: {
-            UI.ChatListAvatar(model: row, size: avatarSize, imageLoader: imageLoader)
+    private func rows(
+        _ chats: [RoomListChat<Item>],
+        showsFavouriteMark: Bool = false,
+        lastChatID: String?
+    ) -> some View {
+        ForEach(chats) { chat in
+            RoomListChatRow(
+                model: chat.model,
+                actions: RoomListChatActions(chat: chat),
+                roomIDs: chat.rowRooms.map(\.id),
+                isInvite: chat.isInvite,
+                showsFavouriteMark: showsFavouriteMark,
+                imageLoader: imageLoader,
+                service: service,
+                perform: perform,
+                appearance: RoomListChatAppearance(chat: chat, loadMore: chat.id == lastChatID ? loadMore : nil)
+            )
+            .equatable()
         }
-        .fontWeight(row.unread.isUnread ? .bold : .regular)
-        .badge(Int(clamping: row.unread.count))
-        .badgeProminence(row.unread.isMuted ? .standard : .increased)
-        .listItemTint(.gray)
-        .modifier(RoomRowMuteMark(isMuted: row.unread.isMuted))
-        .accessibilityIdentifier("mergedChatRow")
+        // Not in the row: the list does not see insets in an `Equatable`
+        // view.
+        .modifier(RoomListRowInsets())
+    }
+
+    private func grid(_ favourites: [RoomListChat<Item>], lastChatID: String?) -> some View {
+        RoomListPinnedGrid(items: favourites) { chat in
+            RoomListPinnedTile(
+                model: chat.model,
+                isSelected: selection?.wrappedValue == chat.id,
+                imageLoader: imageLoader,
+                actions: RoomListChatActions(chat: chat),
+                perform: perform,
+                open: { openChat(chat.id) }
+            )
+            .equatable()
+            .modifier(RoomListChatAppearance(chat: chat, loadMore: chat.id == lastChatID ? loadMore : nil))
+        }
+    }
+
+    private func perform(_ request: RoomListActionRequest) {
+        actionCount += 1
+        service.perform(request)
     }
 }
 
-/// The muted indicator at the trailing edge of a list row.
-private struct RoomRowMuteMark: ViewModifier {
-    let isMuted: Bool
+/// The insets of the list's rows, the same for the placeholder's.
+struct RoomListRowInsets: ViewModifier {
+    func body(content: Content) -> some View {
+        content.listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+    }
+}
 
-    @ScaledMetric(relativeTo: .body) private var muteIconWidth: CGFloat = 22
+/// Tells a chat's rooms that a row or a tile of it is on the screen, for
+/// the avatar's members (MATRIX-278), and loads the next page when the last
+/// chat shows (MATRIX-247).
+struct RoomListChatAppearance: ViewModifier {
+    /// The chat is the last one, so it loads the next page.
+    let loadsMore: Bool
+    private let didAppear: @MainActor () -> Void
+    private let didDisappear: @MainActor () -> Void
+
+    /// `loadMore` is nil for a chat that is not the last one.
+    @MainActor
+    init(chat: RoomListChat<some RoomListItem>, loadMore: (@MainActor () -> Void)?) {
+        loadsMore = loadMore != nil
+        didAppear = {
+            chat.rowRooms.forEach { $0.chatListRowDidAppear() }
+            loadMore?()
+        }
+        didDisappear = { chat.rowRooms.forEach { $0.chatListRowDidDisappear() } }
+    }
 
     func body(content: Content) -> some View {
         content
-            .padding(.trailing, isMuted ? muteIconWidth : 0)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .trailing) {
-                if isMuted {
-                    Image(systemName: "bell.slash.fill")
-                        .foregroundStyle(.secondary)
-                        .imageScale(.small)
-                        .accessibilityLabel("Muted")
-                }
-            }
+            .onAppear(perform: didAppear)
+            .onDisappear(perform: didDisappear)
     }
 }
 
-/// One search result (MATRIX-247): the avatar and name as a list row draws
-/// them, and the room's alias under the name when it has one.
+/// One chat of the list: its row, as a link with the chat ID, and its
+/// actions.
+///
+/// Each room change evaluates the list, and SwiftUI then also evaluates the
+/// rows that it keeps from before, off the screen too. The row is
+/// `Equatable` on what it shows and does, so a chat that did not change
+/// costs the comparison and not its link, actions, and menu (measured for
+/// MATRIX-305 with 300 chats).
+///
+/// The row reads the typing state itself, and not the list: a typing notice
+/// evaluates the rows and not the list.
+struct RoomListChatRow: View, Equatable {
+    let model: ChatListRowModel
+    let actions: RoomListChatActions?
+    /// The chat's rooms. The row shows their typing state.
+    let roomIDs: [String]
+    let isInvite: Bool
+    let showsFavouriteMark: Bool
+    let imageLoader: (any UI.ImageLoader)?
+    let service: RoomListChatService
+    let perform: @MainActor (RoomListActionRequest) -> Void
+    let appearance: RoomListChatAppearance
+
+    /// The image loader, the service, and `perform` are left out: they are
+    /// the session's, and they stay while the list shows.
+    nonisolated static func == (lhs: RoomListChatRow, rhs: RoomListChatRow) -> Bool {
+        lhs.model == rhs.model && lhs.actions == rhs.actions && lhs.roomIDs == rhs.roomIDs
+            && lhs.isInvite == rhs.isInvite && lhs.showsFavouriteMark == rhs.showsFavouriteMark
+            && lhs.appearance.loadsMore == rhs.appearance.loadsMore
+    }
+
+    var body: some View {
+        NavigationLink(value: model.id) {
+            RoomListRow(model: typingModel, showsFavouriteMark: showsFavouriteMark, imageLoader: imageLoader)
+                .task(id: roomIDs) {
+                    guard !isInvite else { return }
+                    await service.watchTyping(roomIDs)
+                }
+        }
+        .navigationLinkIndicatorVisibility(.hidden)
+        .modifier(RoomListRowActions(actions: actions, perform: perform))
+        .accessibilityIdentifier("roomRow-\(model.id)")
+        .modifier(appearance)
+    }
+
+    private var typingModel: ChatListRowModel {
+        var model = model
+        model.typingNames = isInvite ? [] : service.typingNames(roomIDs)
+        return model
+    }
+}
+
+/// One search result (MATRIX-247): the avatar and the name with the metrics
+/// of the list's rows (MATRIX-305), and the room's alias under the name when it has one.
 ///
 /// MATRIX-248: a merged chat's result has the merged name and avatar. An
 /// archived or snoozed chat shows its ⌘K mark ("Archived", "Snoozed until
@@ -196,26 +254,28 @@ struct RoomSearchRow: View {
     let room: QuickSwitcherRoom
     let imageLoader: (any UI.ImageLoader)?
 
-    @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
-        Label {
+        HStack(spacing: 12) {
+            // MATRIX-278: the ⌘K result's avatar, image or initials.
+            UI.ChatListAvatar(model: room.avatarModel, size: RoomListRow.avatarSize(scale: scale), imageLoader: imageLoader)
             VStack(alignment: .leading, spacing: 2) {
                 Text(room.name)
                     .lineLimit(1)
                 if let subtitle = room.detail ?? room.canonicalAlias {
                     Text(subtitle)
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
             }
-        } icon: {
-            // MATRIX-278: the ⌘K result's avatar, image or initials.
-            UI.ChatListAvatar(model: room.avatarModel, size: avatarSize, imageLoader: imageLoader)
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("roomSearchResult")
     }
 }

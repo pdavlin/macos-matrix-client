@@ -18,6 +18,8 @@ extension View {
     /// - `-RoomListFixtureSlow`: with `-RoomListFixtureLaunch`, the restore
     ///   and the first load take 7 seconds each, so "Connecting…" shows
     ///   after 5 seconds and stays until the rows.
+    /// - `-RoomListFixtureInvite`: the list has an invite.
+    /// - `-RoomListFixtureLarge`: the list has 300 chats (MATRIX-305).
     /// - `-RoomListFixtureSplit`: shows the iPad split view, not the stack.
     /// - `-RoomListFixtureUnread`: filters the list to the unread chats.
     /// - `-RoomListFixtureBanner`: shows the in-app banner of a message in a
@@ -82,18 +84,7 @@ extension View {
             ProcessInfo.processInfo.arguments.contains(argument)
         }
 
-        private static let rooms: [SampleRoomListItem] = SampleRoomListItem.sethMembers + SampleRoomListItem.all + [
-            .init(id: "!x1", title: "Book club", unreadMessages: 1, unreadNotifications: 1),
-            .init(id: "!x2", title: "Jordan (iMessage)", isDirect: true),
-            .init(id: "!x3", title: "#random (Slack)", unreadMessages: 7),
-            .init(id: "!x4", title: "Climbing crew (GroupMe)"),
-            .init(id: "!x5", title: "Priya (Google Chat)", isDirect: true),
-            .init(id: "!x6", title: "Home automation"),
-            .init(id: "!x7", title: "Taylor (Signal)", isDirect: true, unreadMessages: 1, unreadNotifications: 1),
-            .init(id: "!x8", title: "#infra-alerts (Slack)", isMuted: true, unreadMessages: 22),
-            .init(id: "!x9", title: "Soccer parents"),
-            .init(id: "!x10", title: "Morgan (WhatsApp)", isDirect: true),
-        ]
+        @State private var rooms = RoomListFixtureRooms.launched
 
         var body: some View {
             Group {
@@ -134,16 +125,37 @@ extension View {
             }
         }
 
+        /// Changes the sample rooms as the homeserver would.
+        private func perform(_ request: RoomListActionRequest) {
+            for index in rooms.indices where request.roomIDs.contains(rooms[index].id) {
+                switch request.action {
+                case .markAsRead:
+                    rooms[index].unreadMessages = 0
+                    rooms[index].unreadMentions = 0
+                    rooms[index].isMarkedUnread = false
+                case .markAsUnread: rooms[index].isMarkedUnread = true
+                case .mute: rooms[index].isMuted = true
+                case .unmute: rooms[index].isMuted = false
+                case .favourite: rooms[index].isFavourite = true
+                case .unfavourite: rooms[index].isFavourite = false
+                }
+            }
+        }
+
         private var shell: some View {
-            let rooms = step == .loaded ? Self.rooms.filter { filter != .unread || $0.unreadMessages > 0 } : []
+            let rooms = step == .loaded ? rooms.filter { filter != .unread || $0.unreadMessages > 0 || $0.isMarkedUnread } : []
             return RoomNavigationShell(
                 rooms: rooms,
-                chats: SampleRoomListItem.chats(rooms),
+                chats: SampleRoomListItem.chats(rooms, merges: RoomListFixtureRooms.merges),
                 isLoading: step == .loading,
                 imageLoader: nil,
                 usesStack: Self.usesStack,
                 filter: $filter,
                 search: RoomListSearch(results: { _ in nil }, setActive: { _ in }),
+                chatService: RoomListChatService(
+                    perform: perform,
+                    typingNames: { $0.contains("!oncall") ? ["Ines"] : [] }
+                ),
                 sync: sync,
                 rail: RoomListRail(
                     spaces: [

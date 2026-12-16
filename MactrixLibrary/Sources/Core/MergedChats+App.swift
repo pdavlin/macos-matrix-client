@@ -227,4 +227,24 @@ public extension MatrixClient {
             }
         }
     }
+
+    /// Marks rooms as unread (MATRIX-305, the iOS chat list's "Mark as
+    /// Unread"): sets the SDK's marked-unread flag, as the Mac's room menu
+    /// does. Rooms the client does not know are skipped. A failure is logged
+    /// and the other rooms still change.
+    ///
+    /// - Parameter roomIds: the rooms. For a merged chat, its newest member
+    ///   only: one flag makes the merged row unread.
+    func markAsUnread(roomIds: [String]) async {
+        for roomId in roomIds {
+            do {
+                guard let room = try client.getRoom(roomId: roomId) else { continue }
+                try await room.setUnreadFlag(newValue: true)
+            } catch {
+                Logger.mergedChats.error(
+                    "failed to mark \(roomId, privacy: .public) as unread: \(String(describing: error), privacy: .public)"
+                )
+            }
+        }
+    }
 }

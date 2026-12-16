@@ -112,6 +112,7 @@ struct SignedInRoomNavigation: View {
                 setActive: { isSearching = $0 }
             ),
             loadMore: matrixClient.loadMoreRooms,
+            chatService: .live(matrixClient),
             roomOutsideList: roomOutsideList,
             sync: RoomListSync(
                 line: matrixClient.syncStatusLine,
@@ -241,17 +242,20 @@ struct SignedInRoomNavigation: View {
     }
 
     /// The list's rows: the shared chat list (the Mac sidebar's rule) for
-    /// the scene's rail selection and filter.
+    /// the scene's rail selection and filter. MATRIX-305: the times follow
+    /// the observed clock, so they change when the day changes.
     ///
     /// MATRIX-277: the Inbox leaves out the chats of labels hidden from the
     /// Inbox, as on the Mac: the drawer reaches them under their label.
     /// MATRIX-248 kept them, when the phone had no other list for them.
     private var chats: [RoomListChat<SidebarRoom>] {
+        let now = CurrentDay.shared.observedNow
         let visible = matrixClient.visibleChatList(
-            entries: matrixClient.chatListEntries(rooms: matrixClient.chatRooms),
+            entries: matrixClient.chatListEntries(rooms: matrixClient.chatRooms, now: now),
             rail: matrixClient.resolvedRailFilter(railSelection),
             filter: ChatListFilter.iosChoice(restoring: storedFilter),
-            labels: matrixClient.labels?.document ?? ChatLabelDocument()
+            labels: matrixClient.labels?.document ?? ChatLabelDocument(),
+            now: now
         )
         return RoomListChats.make(from: visible.ordered, rooms: matrixClient.rooms)
     }
@@ -364,6 +368,33 @@ struct RoomListSearch {
     let results: @MainActor (String) -> [QuickSwitcherRoom]?
     /// Called with true when the search field opens, false when it closes.
     let setActive: @MainActor (Bool) -> Void
+}
+
+extension RoomListChatService {
+    /// The client's calls (MATRIX-305): the ones the Mac's chat-list menus
+    /// make. Mark as Read sends a read receipt and clears the marked-unread
+    /// flag, for a room as for a merged chat.
+    static func live(_ client: MatrixClient) -> RoomListChatService {
+        RoomListChatService(
+            perform: { request in
+                let roomIDs = request.roomIDs
+                Task {
+                    switch request.action {
+                    case .markAsRead: await client.markAsRead(roomIds: roomIDs)
+                    case .markAsUnread: await client.markAsUnread(roomIds: roomIDs)
+                    case .mute: await client.setMuted(true, roomIds: roomIDs)
+                    case .unmute: await client.setMuted(false, roomIds: roomIDs)
+                    case .favourite: await client.setFavourite(true, roomIds: roomIDs)
+                    case .unfavourite: await client.setFavourite(false, roomIds: roomIDs)
+                    }
+                }
+            },
+            typingNames: { ChatListTypingText.names(inRooms: $0, from: client.chatListTyping.names) },
+            watchTyping: { roomIDs in
+                await client.chatListTyping.watch(client.rooms.filter { roomIDs.contains($0.id) }.map(\.room))
+            }
+        )
+    }
 }
 
 /// Whether an empty room list means "still loading" or "no rooms".

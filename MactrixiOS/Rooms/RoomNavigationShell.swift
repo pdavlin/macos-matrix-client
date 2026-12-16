@@ -46,6 +46,8 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     private let search: RoomListSearch?
     /// Loads the next page of rooms when the list's last row shows.
     private let loadMore: (@MainActor () -> Void)?
+    /// The actions and the typing state of the list's chats (MATRIX-305).
+    private let chatService: RoomListChatService
     /// The item for a room that is not in `rooms`, for a picked search
     /// result. Nil: such a room shows the placeholder.
     private let roomOutsideList: (@MainActor (String) -> Item?)?
@@ -92,6 +94,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         filter: Binding<ChatListFilter>? = nil,
         search: RoomListSearch? = nil,
         loadMore: (@MainActor () -> Void)? = nil,
+        chatService: RoomListChatService = RoomListChatService(),
         roomOutsideList: (@MainActor (String) -> Item?)? = nil,
         sync: RoomListSync? = nil,
         openRequest: RoomOpenRequest? = nil,
@@ -110,6 +113,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         self.filter = filter
         self.search = search
         self.loadMore = loadMore
+        self.chatService = chatService
         self.roomOutsideList = roomOutsideList
         self.sync = sync
         self.openRequest = openRequest
@@ -224,6 +228,16 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         }
     }
 
+    /// Opens a chat of the list that is not a link: a tile of the pinned
+    /// grid (MATRIX-305). A second tap during the push does nothing.
+    private func openFromList(_ chatID: String) {
+        if usesStack {
+            if path.isEmpty { path = [chatID] }
+        } else {
+            selection = chatID
+        }
+    }
+
     private func roomList(selection: Binding<String?>?) -> some View {
         let shownFilter = filter?.wrappedValue ?? .inbox
         let searchResults = search?.results(query)
@@ -236,7 +250,9 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                 imageLoader: imageLoader,
                 selection: selection,
                 filter: shownFilter,
-                loadMore: loadMore
+                loadMore: loadMore,
+                service: chatService,
+                openChat: openFromList
             )
             // MATRIX-298: which chats the list shows, for the in-app
             // banner's rule, and the banner's place.

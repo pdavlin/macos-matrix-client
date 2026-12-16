@@ -297,6 +297,16 @@ Tooling
   platforms. Sync starts again when the network returns. On iOS, a saved
   session that does not open shows "Could not open chats" with Retry and
   Sign In, and the sign-in screen then has Back (MATRIX-304).
+- The chat list is the pinned grid (MATRIX-305): the invites, then the
+  favourites as tiles, four in a row, then every other chat in one list by
+  recency. A row has the avatar, name, time, two preview lines, the unread
+  count, and the marks for a mention, a mute, and a failed send. It shows
+  who types. At the accessibility text sizes the favourites are rows with
+  a star. The iPad sidebar has the same list with a visible selection.
+- Chat actions on iOS (MATRIX-305): swipe right for Mark as Read or Unread
+  (also a full swipe), swipe left for Mute or Unmute, and a long press on
+  a row or a tile for the same actions and Favorite. Archive and Snooze
+  come with MATRIX-306.
 - A merged chat opens as one merged timeline of every member room, with
   the source notes, day dividers, read marker, and back-pagination of the
   Mac. Each message acts on its own member room. The composer shows the

@@ -33,6 +33,18 @@ public enum ChatListDraftText {
 
 /// The typing state of a chat-list row.
 public enum ChatListTypingText {
+    /// The people who type in a chat: the people of each of its rooms, each
+    /// one time, in room order.
+    ///
+    /// - Parameters:
+    ///   - roomIds: the chat's rooms: one room, or the present members of a
+    ///     merged chat.
+    ///   - names: the names by room ID, for the rooms where someone types.
+    public static func names(inRooms roomIds: [String], from names: [String: [String]]) -> [String] {
+        var seen = Set<String>()
+        return roomIds.flatMap { names[$0] ?? [] }.filter { seen.insert($0).inserted }
+    }
+
     /// The row text while people type, or nil when nobody types.
     ///
     /// A direct chat reads "typing…": the title names the person, as the
@@ -169,8 +181,7 @@ public extension VisibleChatList where Room == ChatListItem {
     func withTyping(_ names: [String: [String]]) -> VisibleChatList<ChatListItem> {
         guard !names.isEmpty else { return self }
         func typing(_ item: ChatListItem) -> ChatListItem {
-            var seen = Set<String>()
-            let typing = item.roomIds.flatMap { names[$0] ?? [] }.filter { seen.insert($0).inserted }
+            let typing = ChatListTypingText.names(inRooms: item.roomIds, from: names)
             guard !typing.isEmpty else { return item }
             switch item {
             case var .room(entry):

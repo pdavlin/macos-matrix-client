@@ -1,69 +1,82 @@
 @testable import MactrixiOS
 import MatrixRustSDK
 import Models
+import SwiftUI
 import XCTest
 
-/// MATRIX-84: the iOS room list groups and orders rooms like the Mac sidebar.
+/// MATRIX-305: the iOS chat list shows the invites, the favourites as a
+/// grid, and the other chats in one list by recency.
 @MainActor
 final class RoomListTests: XCTestCase {
     private typealias Item = SampleRoomListItem
 
-    func testSectionsFollowMacGroupingAndDropSpaces() {
-        let sections = RoomListSections.make(from: Item.all)
-
-        XCTAssertEqual(sections.map(\.kind), [.favorites, .directs, .rooms])
-        XCTAssertEqual(sections[0].chats.map(\.id), ["!fav"])
-        XCTAssertEqual(sections[1].chats.map(\.id), ["!dm1", "!dm2"])
-        XCTAssertEqual(sections[2].chats.map(\.id), ["!room1", "!room2"])
-        XCTAssertFalse(sections.flatMap(\.chats).contains { $0.isSpace })
+    private func layout(_ items: [Item]) -> RoomListLayout<Item> {
+        RoomListLayout(chats: items.map { .room($0) })
     }
 
-    func testSectionsKeepTheSDKRecencyOrder() {
+    func testFavouritesAreInTheGridAndEveryOtherChatIsInOneList() {
+        let layout = layout(Item.all)
+
+        XCTAssertEqual(layout.favourites.map(\.id), ["!fav"])
+        XCTAssertEqual(layout.list.map(\.id), ["!dm1", "!dm2", "!room1", "!room2"])
+        XCTAssertTrue(layout.invites.isEmpty)
+    }
+
+    /// Direct chats and rooms are not apart: the order is the SDK's.
+    func testTheListKeepsTheSDKRecencyOrder() {
         let items = [
             Item(id: "!c", title: "Newest"),
             Item(id: "!a", title: "Older", isDirect: true),
             Item(id: "!b", title: "Oldest"),
         ]
 
-        let sections = RoomListSections.make(from: items)
-
-        XCTAssertEqual(sections.map(\.kind), [.directs, .rooms])
-        XCTAssertEqual(sections[1].chats.map(\.id), ["!c", "!b"])
+        XCTAssertEqual(layout(items).list.map(\.id), ["!c", "!a", "!b"])
     }
 
-    func testFavoriteDirectMessageAppearsOnlyInFavorites() {
-        let items = [Item(id: "!dm", title: "Alex", isFavourite: true, isDirect: true)]
+    func testAFavouriteIsOnlyInTheGrid() {
+        let layout = layout([Item(id: "!dm", title: "Alex", isFavourite: true, isDirect: true)])
 
-        let sections = RoomListSections.make(from: items)
-
-        XCTAssertEqual(sections.map(\.kind), [.favorites])
+        XCTAssertEqual(layout.favourites.map(\.id), ["!dm"])
+        XCTAssertTrue(layout.list.isEmpty)
     }
 
-    /// MATRIX-247: the next page loads when the list's last row shows.
-    func testLastRowIsTheLastRoomOfTheLastSection() {
-        let sections = RoomListSections.make(from: Item.all)
-
-        XCTAssertEqual(RoomListSections.lastRoomID(in: sections), "!room2")
+    func testNoFavouritesGiveNoGrid() {
+        XCTAssertTrue(layout([Item(id: "!a", title: "Sam")]).favourites.isEmpty)
     }
 
-    func testLastRowFollowsTheSectionsNotTheSDKOrder() {
-        let items = [
-            Item(id: "!room", title: "Room"),
-            Item(id: "!dm", title: "Alex", isDirect: true),
-        ]
-
-        let sections = RoomListSections.make(from: items)
-
-        XCTAssertEqual(RoomListSections.lastRoomID(in: sections), "!room")
+    func testSpacesAreNotInTheList() {
+        XCTAssertTrue(layout([Item(id: "!s", title: "Space", isSpace: true)]).isEmpty)
+        XCTAssertTrue(layout([]).isEmpty)
     }
 
-    func testEmptyListHasNoLastRow() {
-        XCTAssertNil(RoomListSections.lastRoomID(in: RoomListSections.make(from: [Item]())))
+    /// An invite is at the top, whatever is newer, and only there.
+    func testInvitesAreAtTheTop() {
+        var invite = Item(id: "!invite", title: "Garden", isFavourite: true)
+        invite.isInvite = true
+
+        let layout = layout(Item.all + [invite])
+
+        XCTAssertEqual(layout.invites.map(\.id), ["!invite"])
+        XCTAssertEqual(layout.favourites.map(\.id), ["!fav"])
+        XCTAssertFalse(layout.list.contains { $0.id == "!invite" })
     }
 
-    func testEmptyListHasNoSections() {
-        XCTAssertTrue(RoomListSections.make(from: [Item]()).isEmpty)
-        XCTAssertTrue(RoomListSections.make(from: [Item(id: "!s", title: "Space", isSpace: true)]).isEmpty)
+    func testTheFavouritesAreRowsAtTheAccessibilitySizes() {
+        XCTAssertTrue(RoomListGrid.showsGrid(isAccessibilitySize: DynamicTypeSize.xxxLarge.isAccessibilitySize))
+        XCTAssertFalse(RoomListGrid.showsGrid(isAccessibilitySize: DynamicTypeSize.accessibility1.isAccessibilitySize))
+    }
+
+    /// MATRIX-247: the next page loads when the last chat shows: the last
+    /// row, or the last tile when every chat is a favourite.
+    func testTheLastChat() {
+        var invite = Item(id: "!invite", title: "Garden")
+        invite.isInvite = true
+        let favourite = Item(id: "!fav", title: "Family", isFavourite: true)
+
+        XCTAssertEqual(layout(Item.all).lastChatID, "!room2")
+        XCTAssertEqual(layout([invite, favourite]).lastChatID, "!fav")
+        XCTAssertEqual(layout([invite]).lastChatID, "!invite")
+        XCTAssertNil(layout([]).lastChatID)
     }
 
     // MARK: Merged chats and the inbox state (MATRIX-248)
@@ -72,13 +85,13 @@ final class RoomListTests: XCTestCase {
         Item.sethMembers + Item.all
     }
 
-    func testMergedChatIsOneRowWithTheMergedName() throws {
+    func testMergedChatIsOneRowWithTheMergedName() {
         let chats = Item.chats(sethAndOthers)
-        let directs = try XCTUnwrap(RoomListSections.make(chats: chats).first { $0.kind == .directs })
+        let list = RoomListLayout(chats: chats).list
 
-        XCTAssertEqual(directs.chats.map(\.id), ["merged-seth", "!dm1", "!dm2"])
-        guard case let .merged(merged, _) = directs.chats.first else {
-            return XCTFail("the first direct chat is not the merged chat")
+        XCTAssertEqual(list.map(\.id), ["merged-seth", "!dm1", "!dm2", "!room1", "!room2"])
+        guard case let .merged(merged, _) = list.first else {
+            return XCTFail("the first chat is not the merged chat")
         }
         XCTAssertEqual(merged.row.title, "Seth")
         XCTAssertFalse(chats.contains { $0.id == "!seth-wa" || $0.id == "!seth-signal" })
@@ -89,14 +102,14 @@ final class RoomListTests: XCTestCase {
     func testMergedRowOpensTheMergedChat() throws {
         let merged = try XCTUnwrap(Item.chats(sethAndOthers).first { $0.id == "merged-seth" })
 
-        XCTAssertEqual(merged.chatToOpen, "merged-seth")
+        XCTAssertEqual(merged.model.id, "merged-seth")
     }
 
     func testMergedRowOpensTheMergedChatWhenTheOtherMemberIsNewer() throws {
         let rooms = Array(Item.sethMembers.reversed()) + Item.all
         let merged = try XCTUnwrap(Item.chats(rooms).first { $0.id == "merged-seth" })
 
-        XCTAssertEqual(merged.chatToOpen, "merged-seth")
+        XCTAssertEqual(merged.model.id, "merged-seth")
     }
 
     func testMergedRowAddsUpItsMembersUnreadCounts() throws {
@@ -109,7 +122,7 @@ final class RoomListTests: XCTestCase {
     }
 
     func testPlainRowOpensItsOwnRoom() {
-        XCTAssertEqual(Item.chats(Item.all).map(\.chatToOpen), Item.chats(Item.all).map(\.id))
+        XCTAssertEqual(Item.chats(Item.all).map(\.model.id), Item.chats(Item.all).map(\.id))
     }
 
     func testArchivedAndSnoozedChatsLeaveTheInbox() {
@@ -134,11 +147,11 @@ final class RoomListTests: XCTestCase {
         inbox.snooze(["!seth-wa", "!seth-signal"], until: now.addingTimeInterval(24 * 3600), at: now)
 
         let snoozed = Item.chats(sethAndOthers, inbox: inbox, filter: .snoozed)
-        let notes = Dictionary(uniqueKeysWithValues: snoozed.map { ($0.id, $0.inboxNote) })
+        let notes = Dictionary(uniqueKeysWithValues: snoozed.map { ($0.id, $0.model.inboxNote) })
 
         XCTAssertEqual(notes["!dm2"], "Snoozed until 9:00\u{202F}AM")
         XCTAssertEqual(notes["merged-seth"], "Snoozed until tomorrow 8:00\u{202F}AM")
-        XCTAssertTrue(Item.chats(sethAndOthers, inbox: inbox).allSatisfy { $0.inboxNote == nil })
+        XCTAssertTrue(Item.chats(sethAndOthers, inbox: inbox).allSatisfy { $0.model.inboxNote == nil })
     }
 
     func testRowsLeaveOutRoomsTheListDoesNotHold() {
@@ -155,7 +168,7 @@ final class RoomListTests: XCTestCase {
         let chat = try XCTUnwrap(Item.chats(items, merges: MergedChatDocument()).first)
 
         XCTAssertEqual(
-            chat.avatarRow.avatarChoice,
+            chat.model.avatarChoice,
             .image(url: "mxc://example.org/justin", placeholder: .person(displayName: "Justin", userId: hero.userId))
         )
         XCTAssertEqual(chat.rowRooms.map(\.id), ["!dm"])
@@ -166,7 +179,7 @@ final class RoomListTests: XCTestCase {
     func testRoomRowWithoutASharedRowFallsBackToTheRoomAvatar() {
         let chat = RoomListChat.room(Item(id: "!g", title: "Book club", avatarUrl: "mxc://example.org/g"))
 
-        XCTAssertEqual(chat.avatarRow.avatarChoice, .image(url: "mxc://example.org/g", placeholder: .room(title: "Book club", roomId: "!g")))
+        XCTAssertEqual(chat.model.avatarChoice, .image(url: "mxc://example.org/g", placeholder: .room(title: "Book club", roomId: "!g")))
     }
 
     /// MATRIX-278: a merged row's appearance counts for each present
@@ -178,9 +191,7 @@ final class RoomListTests: XCTestCase {
     }
 
     func testLastRowCanBeAMergedChat() {
-        let sections = RoomListSections.make(chats: Item.chats(Item.sethMembers))
-
-        XCTAssertEqual(RoomListSections.lastRoomID(in: sections), "merged-seth")
+        XCTAssertEqual(RoomListLayout(chats: Item.chats(Item.sethMembers)).lastChatID, "merged-seth")
     }
 
     func testOnlyExplicitMuteShowsMuted() {
