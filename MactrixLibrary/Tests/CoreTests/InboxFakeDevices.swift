@@ -53,9 +53,15 @@ final class InboxFakeServer: @unchecked Sendable {
 /// One device's SDK client. Its reads return the local store.
 final class InboxFakeClient: Client, @unchecked Sendable {
     struct NoNetwork: Error {}
+    struct StoreIsBroken: Error {}
 
     nonisolated(unsafe) var server: InboxFakeServer!
     nonisolated(unsafe) var isOffline = false
+    /// The server takes the writes, and the answer does not come: each write
+    /// fails at the end of `silence`.
+    nonisolated(unsafe) var losesAnswers = false
+    /// Each read of the store fails.
+    nonisolated(unsafe) var isStoreBroken = false
     /// The next read of the iPad's event, the last of the three, waits for
     /// it. The events of the read are then older than the store.
     nonisolated(unsafe) var hold: AsyncStream<Void>?
@@ -78,6 +84,7 @@ final class InboxFakeClient: Client, @unchecked Sendable {
 
     @MainActor
     override func accountData(eventType: String) async throws -> String? {
+        guard !isStoreBroken else { throw StoreIsBroken() }
         let event = events[eventType]
         if eventType == InboxStateDocument.eventType(of: .mac) {
             betweenReads?()
@@ -91,10 +98,15 @@ final class InboxFakeClient: Client, @unchecked Sendable {
 
     @MainActor
     override func setAccountData(eventType: String, content: String) async throws {
+        if losesAnswers { take(eventType, content) }
         if let silence {
             for await _ in silence {}
         }
-        guard !isOffline else { throw NoNetwork() }
+        guard !isOffline, !losesAnswers else { throw NoNetwork() }
+        take(eventType, content)
+    }
+
+    private func take(_ eventType: String, _ content: String) {
         server.events[eventType] = content
         server.writes.append(eventType)
     }

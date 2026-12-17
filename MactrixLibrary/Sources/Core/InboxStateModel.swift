@@ -72,15 +72,15 @@ public final class InboxStateModel {
     @ObservationIgnored private weak var tracker: UnreadChatsTracker?
     @ObservationIgnored private var watchGeneration = 0
 
-    // MATRIX-207: the timer for the next snooze end or reminder. Used by
-    // `InboxStateModel+Due.swift`.
+    // MATRIX-207: the due timer, in `InboxStateModel+Due.swift`.
     @ObservationIgnored var dueTimer: Task<Void, Never>?
     /// The time that the timer of the iPhone and the iPad waits for.
     @ObservationIgnored var shownDueDate: Date?
-    /// The time at which the iPhone and the iPad show the states. A test sets
-    /// its own.
+    /// The clock of the due timers and the shown states. A test sets its own.
     @ObservationIgnored var shownTime: @MainActor () -> Date = { .now }
     @ObservationIgnored var dueGeneration = 0
+    /// How new the states are, for a timer that fires late (MATRIX-313).
+    @ObservationIgnored var syncedThrough = SyncedThrough()
     @ObservationIgnored var dueNotify: (@MainActor (_ title: String, _ body: String, _ roomId: String) -> Void)?
     @ObservationIgnored var wakeObserver: (any NSObjectProtocol)?
 

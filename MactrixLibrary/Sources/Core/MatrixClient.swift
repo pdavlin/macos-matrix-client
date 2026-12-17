@@ -153,6 +153,8 @@ public class MatrixClient {
 
     public var roomListService: RoomListService?
     public var roomListServiceState: RoomListServiceState?
+    /// MATRIX-313: when the request of each room list answer started.
+    @ObservationIgnored var roomListRequestTime = SyncRequestTime()
     /// MATRIX-297: whether the room list reported `running` at least once.
     /// After that, an empty list means "no rooms", also while sync restarts.
     public internal(set) var roomListHasRun = false

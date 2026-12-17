@@ -298,8 +298,10 @@ Tooling
   thread replies follow the last message, the phone can show no unread
   number or an old one until you open the chat. The end of a snooze and a due
   reminder also show the chat on the phone. Only the Mac notifies for them
-  (MATRIX-256). After a wake, the Mac can handle a due time before it reads
-  the changes of the phone (MATRIX-313).
+  (MATRIX-256). After a wake, the Mac reads the changes of the phone before it
+  handles a due time from the sleep, so that notification can come up to about
+  2 minutes after the wake. A wake in the first 5 seconds after the due time
+  can still use the old states (MATRIX-313).
 - Every chat is reachable (MATRIX-247). Thread chip, thread screen, and the
   Slack reply rule (MATRIX-245, 246).
 - Reactions work (MATRIX-249). Edit and delete own messages (MATRIX-252).

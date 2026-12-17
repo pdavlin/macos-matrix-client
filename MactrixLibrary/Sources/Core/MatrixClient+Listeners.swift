@@ -183,6 +183,7 @@ extension MatrixClient {
         }
         Logger.matrixClient.info("room list state: \(name, privacy: .public) rooms=\(self.rooms.count, privacy: .public)")
         roomListServiceState = state
+        let requestedAt = roomListRequestTime.request(ofStateAt: .now)
         if state == .running {
             roomListHasRun = true
         }
@@ -195,14 +196,14 @@ extension MatrixClient {
         // reads the store again, and a slow one must not hold the next
         // state.
         if case .running = state {
-            Task { [weak self] in await self?.refreshAfterRoomListCaughtUp() }
+            Task { [weak self] in await self?.refreshAfterRoomListCaughtUp(requestedAt: requestedAt) }
         }
     }
 
-    private func refreshAfterRoomListCaughtUp() async {
+    private func refreshAfterRoomListCaughtUp(requestedAt: Date?) async {
         await labels?.refresh()
         await mergedChats?.refresh()
-        await inbox?.refresh()
+        await inbox?.refresh(requestedAt: requestedAt)
         await bookmarks?.refresh()
         await scheduledMessages?.refresh()
         await reactionUsage?.refresh()
@@ -212,8 +213,9 @@ extension MatrixClient {
         lowPriorityMute?.reconcileAll()
         // MATRIX-207: snooze ends and reminders fire once sync has
         // caught up, so the first arm resolves what came due while
-        // the app was closed against current state. macOS only: the
-        // iOS UI is out of scope, and two devices would both post.
+        // the app was closed against current state. It starts again after
+        // each answer, for a due time that came late (MATRIX-313). macOS
+        // only: the iOS UI is out of scope, and two devices would both post.
         #if os(macOS)
             inbox?.startDueTimer { [weak self] title, body, roomId in
                 guard let notifications = self?.notifications else { return }

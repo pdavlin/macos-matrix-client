@@ -113,6 +113,7 @@ public extension MatrixClient {
         syncServiceStarted = false
         roomListService = nil
         roomListServiceState = nil
+        roomListRequestTime = SyncRequestTime()
         showRoomSyncIndicator = nil
         notificationClient = nil
         notifications.actionPerformer = nil
