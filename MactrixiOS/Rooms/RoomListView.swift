@@ -32,6 +32,10 @@ struct RoomListView<Item: RoomListItem>: View {
     let isLoading: Bool
     let imageLoader: (any UI.ImageLoader)?
     let selection: Binding<String?>?
+    /// The verification and recovery banner as the first row (MATRIX-319).
+    /// The search results do not have it: a banner can be taller than the
+    /// screen, and the results would start under it.
+    var banner: SessionSecurityBanner?
     /// The list's filter, for the empty state and the inbox actions.
     var filter: ChatListFilter = .inbox
     /// Loads the next page of rooms. Called when the last row shows.
@@ -52,15 +56,16 @@ struct RoomListView<Item: RoomListItem>: View {
     var body: some View {
         let layout = RoomListLayout(chats: chats)
         let showsPlaceholder = isLoading && searchResults == nil && layout.isEmpty
+        let banner = banner?.isEmpty == false ? banner : nil
 
         Group {
             if let selection {
                 List(selection: selection) {
-                    content(layout, showsPlaceholder: showsPlaceholder)
+                    content(layout, showsPlaceholder: showsPlaceholder, banner: banner)
                 }
             } else {
                 List {
-                    content(layout, showsPlaceholder: showsPlaceholder)
+                    content(layout, showsPlaceholder: showsPlaceholder, banner: banner)
                 }
             }
         }
@@ -72,11 +77,11 @@ struct RoomListView<Item: RoomListItem>: View {
                     ContentUnavailableView.search
                         .accessibilityIdentifier("roomSearchEmpty")
                 }
-            } else if layout.isEmpty, !isLoading {
+            } else if layout.isEmpty, !isLoading, banner == nil {
                 RoomListEmptyState(filter: filter)
             }
         }
-        .scrollDisabled(showsPlaceholder)
+        .scrollDisabled(showsPlaceholder && banner == nil)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsPlaceholder)
         .sensoryFeedback(trigger: actionRunner.outcome) { _, outcome in
             outcome?.hasFailed == true ? .error : .impact(weight: .light)
@@ -87,7 +92,31 @@ struct RoomListView<Item: RoomListItem>: View {
     }
 
     @ViewBuilder
-    private func content(_ layout: RoomListLayout<Item>, showsPlaceholder: Bool) -> some View {
+    private func content(
+        _ layout: RoomListLayout<Item>,
+        showsPlaceholder: Bool,
+        banner: SessionSecurityBanner?
+    ) -> some View {
+        if searchResults == nil, let banner {
+            Section {
+                banner
+                    // Its ideal height. With the height that the list
+                    // proposes, a button or a title can cut its text to one
+                    // line, also when the row has space for two.
+                    .fixedSize(horizontal: false, vertical: true)
+                    // The buttons with no style of their own. With the
+                    // list's default style, a tap anywhere on the row is a
+                    // tap on them.
+                    .buttonStyle(.borderless)
+                if layout.isEmpty, !isLoading {
+                    // Under the banner, and not behind it.
+                    RoomListEmptyState(filter: filter)
+                }
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listSectionSeparator(.hidden)
+        }
         if let searchResults {
             ForEach(searchResults) { room in
                 NavigationLink(value: chatShowing(ChatListSearch.roomToOpen(room))) {

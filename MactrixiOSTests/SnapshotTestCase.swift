@@ -99,13 +99,31 @@ class SnapshotTestCase: XCTestCase {
     func assertScreen(
         of view: some View,
         _ style: UIUserInterfaceStyle,
+        textSize: UIContentSizeCategory = .large,
+        scrolledToEnd: Bool = false,
         file: StaticString = #filePath,
         testName: String = #function,
         line: UInt = #line
     ) {
         let test = TestSite(file: file, testName: testName, line: line)
-        guard let window = window(showing: UIHostingController(rootView: view), style, for: test) else { return }
+        guard let window = window(showing: UIHostingController(rootView: view), style, textSize, for: test) else { return }
+        if scrolledToEnd { scrollToEnd(window) }
         compare(CGRect(origin: .zero, size: Self.screen), of: window, style, for: test)
+    }
+
+    /// Again and again, because a list measures its rows when they show.
+    private func scrollToEnd(_ window: UIWindow) {
+        var views: [UIView] = [window]
+        while let view = views.popLast() {
+            if let list = view as? UICollectionView {
+                for _ in 0 ..< 5 {
+                    RunLoop.main.run(until: Date.now.addingTimeInterval(0.1))
+                    list.contentOffset.y = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+                }
+                return
+            }
+            views += view.subviews
+        }
     }
 
     private func compare(_ part: CGRect, of window: UIWindow, _ style: UIUserInterfaceStyle, for test: TestSite) {
@@ -136,6 +154,7 @@ class SnapshotTestCase: XCTestCase {
     private func window(
         showing controller: UIViewController,
         _ style: UIUserInterfaceStyle,
+        _ textSize: UIContentSizeCategory = .large,
         for test: TestSite
     ) -> UIWindow? {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
@@ -147,7 +166,7 @@ class SnapshotTestCase: XCTestCase {
         window.frame = CGRect(origin: .zero, size: Self.screen)
         window.windowLevel = .alert
         window.overrideUserInterfaceStyle = style
-        window.traitOverrides.preferredContentSizeCategory = .large
+        window.traitOverrides.preferredContentSizeCategory = textSize
         window.rootViewController = controller
         window.isHidden = false
         window.layoutIfNeeded()

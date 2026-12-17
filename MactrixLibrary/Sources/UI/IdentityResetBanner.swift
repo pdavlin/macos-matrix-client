@@ -50,7 +50,7 @@ public struct IdentityResetBanner: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack {
+            BannerButtons {
                 Button("Re-verify…", action: onVerify)
                     .bannerProminentButton(textColor: textColor)
                 Button("Sign out", role: .destructive) {

@@ -1,5 +1,27 @@
 import SwiftUI
 
+/// The buttons of a banner: in one line, or one under the other at the
+/// accessibility text sizes, where one line cuts their text (MATRIX-319).
+/// The Mac does not have these sizes.
+public struct BannerButtons<Buttons: View>: View {
+    @ViewBuilder private let buttons: Buttons
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    public init(@ViewBuilder buttons: () -> Buttons) {
+        self.buttons = buttons()
+    }
+
+    public var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading))
+            : AnyLayout(HStackLayout())
+        layout {
+            buttons
+        }
+    }
+}
+
 public extension View {
     /// The main button of a tinted banner (MATRIX-318): the system's
     /// prominent style.

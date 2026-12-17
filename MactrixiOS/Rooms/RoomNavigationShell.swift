@@ -57,7 +57,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     /// its room: pushed on iPhone (`RoomLinkOpening`), selected on iPad.
     private let openRequest: RoomOpenRequest?
     /// The verification and recovery banner over the room list
-    /// (MATRIX-274). Nil: no banner.
+    /// (MATRIX-274), or in it (MATRIX-319). Nil: no banner.
     private let banner: SessionSecurityBanner?
     /// The rail choices (MATRIX-277). Nil: no drawer and no menu.
     private let rail: RoomListRail?
@@ -79,6 +79,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     @State private var actionRunner: RoomListActionRunner
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.inAppMessageScene) private var inAppMessages
 
     /// - Parameters:
@@ -251,6 +252,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     private func roomList(selection: Binding<String?>?) -> some View {
         let shownFilter = filter?.wrappedValue ?? .inbox
         let searchResults = search?.results(query)
+        let bannerScrolls = typeSize.isAccessibilitySize
         return searchable(
             RoomListView(
                 chats: chats,
@@ -259,6 +261,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                 isLoading: isLoading,
                 imageLoader: imageLoader,
                 selection: selection,
+                banner: bannerScrolls ? banner : nil,
                 filter: shownFilter,
                 loadMore: loadMore,
                 service: chatService,
@@ -281,11 +284,10 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
             // MATRIX-274: the banner is a bar of the list's own screen,
             // inside the navigation container, so it sits under the
             // navigation bar and pushes the rows down. Rows that scroll
-            // under it get the bar's scroll edge effect.
+            // under it get the bar's scroll edge effect. At the accessibility
+            // text sizes it is a row of the list (MATRIX-319).
             .safeAreaBar(edge: .top, spacing: 0) {
-                if let banner {
-                    banner
-                }
+                bannerScrolls ? nil : banner
             }
             .navigationTitle(shownFilter.iosListTitle(railName: rail?.name))
             .toolbar {

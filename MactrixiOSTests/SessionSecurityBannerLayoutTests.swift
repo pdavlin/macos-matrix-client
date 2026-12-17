@@ -1,5 +1,6 @@
 import Core
 @testable import MactrixiOS
+import Models
 import SwiftUI
 import UIKit
 import XCTest
@@ -13,6 +14,10 @@ import XCTest
 /// frame from the banner itself. These frame checks are the agent's eyes
 /// here: they run on every simulator, where the image snapshots
 /// (`SessionSecurityBannerSnapshotTests`) run on one runtime only.
+///
+/// MATRIX-319: at the accessibility text sizes the banner can be taller than
+/// the screen. It is then a row of the list, so the user can scroll to each
+/// button.
 @MainActor
 final class SessionSecurityBannerLayoutTests: XCTestCase {
     private typealias Item = SampleRoomListItem
@@ -73,6 +78,113 @@ final class SessionSecurityBannerLayoutTests: XCTestCase {
         try assertNoOverlap(items: [.unverified(requested: false), .recoveryKeyNeeded], usesStack: false)
     }
 
+    // MARK: - The largest text size
+
+    /// The banner is taller than this screen. It starts under the title, and
+    /// its end scrolls onto the screen, also in an empty list and while the
+    /// chats load (the list without a banner does not scroll then).
+    func testTheLargestTextScrollsToTheEndOfTheBanner() throws {
+        for (name, rooms, isLoading) in [("chats", Item.all, false), ("empty", [], false), ("loading", [], true)] {
+            let box = FrameBox()
+            let window = try hostLargestText(shell(usesStack: true, banner: banner(Self.pair, box), rooms: rooms, isLoading: isLoading))
+            let list = try XCTUnwrap(Self.views(of: UICollectionView.self, in: window).first)
+            let start = try XCTUnwrap(box.frame, name)
+            let bar = try XCTUnwrap(Self.navigationBarFrame(in: window, sidebar: false))
+
+            XCTAssertGreaterThan(start.height, window.bounds.height, name)
+            XCTAssertGreaterThanOrEqual(start.minY, bar.maxY - 0.5, name)
+            XCTAssertTrue(list.isScrollEnabled, name)
+            // In an empty list, the empty state is the row under the banner.
+            XCTAssertEqual(list.numberOfItems(inSection: 0), name == "empty" ? 2 : 1, name)
+
+            let visibleEnd = window.bounds.height - list.adjustedContentInset.bottom
+            list.contentOffset.y += start.maxY - visibleEnd
+            settle()
+            let end = try XCTUnwrap(box.frame, name)
+            XCTAssertEqual(end.height, start.height, accuracy: 0.5, name)
+            XCTAssertLessThanOrEqual(end.maxY, visibleEnd + 0.5, name)
+            XCTAssertLessThanOrEqual(list.contentOffset.y, list.contentSize.height - visibleEnd + 0.5, "\(name): past the end of the list")
+        }
+    }
+
+    /// A list gives a tap on a row to a button with the default style. That
+    /// was "Sign out" for a tap on the text of the banner.
+    func testATapOnTheTextOfTheRowIsNotATapOnAButton() throws {
+        let window = try hostLargestText(shell(usesStack: true, banner: banner([.identityReset], FrameBox())))
+        let list = try XCTUnwrap(Self.views(of: UICollectionView.self, in: window).first)
+        let row = IndexPath(item: 0, section: 0)
+
+        XCTAssertEqual(list.delegate?.collectionView?(list, shouldHighlightItemAt: row), false)
+        list.delegate?.collectionView?(list, performPrimaryActionForItemAt: row)
+        settle()
+        XCTAssertNil(window.rootViewController?.presentedViewController)
+    }
+
+    /// The app always gives a banner, most often with no items.
+    func testABannerWithNoItemsTakesNoSpace() throws {
+        let without = try hostLargestText(shell(usesStack: true, banner: nil))
+        let expected = try XCTUnwrap(Self.firstRowFrame(in: without))
+        let with = try hostLargestText(shell(usesStack: true, banner: banner([], FrameBox())))
+        XCTAssertEqual(try XCTUnwrap(Self.firstRowFrame(in: with)), expected)
+    }
+
+    /// A banner that is taller than the screen would hide the results.
+    func testTheSearchResultsDoNotHaveTheBanner() throws {
+        let box = FrameBox()
+        let result = QuickSwitcherRoom(id: "!old", name: "Book club", recencyRank: 1)
+        let search = RoomListSearch(results: { _ in [result] }, setActive: { _ in })
+        let window = try hostLargestText(shell(usesStack: true, banner: banner(Self.pair, box), search: search))
+        XCTAssertNil(box.frame)
+        XCTAssertNotNil(Self.firstRowFrame(in: window))
+    }
+
+    /// The text size changes while the app is open: the banner goes from the
+    /// bar to the list and back.
+    func testAChangeOfTheTextSizeMovesTheBanner() throws {
+        let box = FrameBox()
+        let window = try hostLargestText(shell(usesStack: true, banner: banner([.identityReset], box)))
+        let list = try XCTUnwrap(Self.views(of: UICollectionView.self, in: window).first)
+
+        for _ in 0 ..< 2 {
+            let inList = try XCTUnwrap(Self.firstRowFrame(in: window))
+            XCTAssertGreaterThan(inList.height, window.bounds.height, "The banner is the first row")
+
+            window.traitOverrides.preferredContentSizeCategory = .large
+            settle()
+            let inBar = try XCTUnwrap(box.frame)
+            XCTAssertEqual(list.adjustedContentInset.top, inBar.maxY, accuracy: 0.5, "The banner is the bar over the rows")
+
+            window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            settle()
+        }
+    }
+
+    private static let pair: [SessionSecurityItem] = [.unverified(requested: false), .recoveryKeyNeeded]
+
+    private func banner(_ items: [SessionSecurityItem], _ box: FrameBox) -> SessionSecurityBanner {
+        SessionSecurityBanner(model: SessionSecurityModel(appState: AppState()), items: items) { box.frame = $0 }
+    }
+
+    /// A small iPhone with the largest text.
+    private func hostLargestText(_ view: some View) throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 375, height: 667)
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        window.rootViewController = UIHostingController(rootView: view)
+        window.makeKeyAndVisible()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+        }
+        _ = waitUntil { Self.views(of: UICollectionView.self, in: window).first != nil }
+        settle()
+        return window
+    }
+
+    private func settle() {
+        RunLoop.main.run(until: Date.now.addingTimeInterval(0.5))
+    }
+
     // MARK: - The cause
 
     /// Measures the placement before MATRIX-274, an inset around the
@@ -129,9 +241,7 @@ final class SessionSecurityBannerLayoutTests: XCTestCase {
     // MARK: - Hosting
 
     private func host(items: [SessionSecurityItem], usesStack: Bool, placement: Placement, box: FrameBox) throws -> UIWindow {
-        let banner = SessionSecurityBanner(model: SessionSecurityModel(appState: AppState()), items: items) { frame in
-            box.frame = frame
-        }
+        let banner = banner(items, box)
         let controller: UIViewController = switch placement {
         case .shell:
             UIHostingController(rootView: shell(usesStack: usesStack, banner: banner))
@@ -159,13 +269,20 @@ final class SessionSecurityBannerLayoutTests: XCTestCase {
         return window
     }
 
-    private func shell(usesStack: Bool, banner: SessionSecurityBanner?) -> some View {
+    private func shell(
+        usesStack: Bool,
+        banner: SessionSecurityBanner?,
+        rooms: [Item] = Item.all,
+        isLoading: Bool = false,
+        search: RoomListSearch? = nil
+    ) -> some View {
         RoomNavigationShell(
-            rooms: Item.all,
-            isLoading: false,
+            rooms: rooms,
+            isLoading: isLoading,
             imageLoader: nil,
             usesStack: usesStack,
             filter: .constant(.inbox),
+            search: search,
             banner: banner
         ) { _ in
             EmptyView()

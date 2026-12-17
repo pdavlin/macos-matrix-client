@@ -6,9 +6,11 @@ import UIKit
 /// The verification and recovery prompts, as a stack of opaque cards.
 ///
 /// The room list shows it as a top bar (MATRIX-274), so rows scroll under
-/// it. The cards use solid tinted fills and no glass (hard rule 2), on the
-/// system background so rows never show through. The view is empty when
-/// nothing needs action.
+/// it. At the accessibility text sizes the cards can be taller than the
+/// screen, so there it is the first row of the list (MATRIX-319). The cards
+/// use solid tinted fills and no glass (hard rule 2), on the system
+/// background so rows never show through. The view is empty when nothing
+/// needs action.
 struct SessionSecurityBanner: View {
     let model: SessionSecurityModel
     /// The items to show in place of the model's. Tests and previews set
@@ -18,6 +20,11 @@ struct SessionSecurityBanner: View {
     var onFrameChange: ((CGRect) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var isEmpty: Bool {
+        (items ?? model.items).isEmpty
+    }
 
     var body: some View {
         let items = items ?? model.items
@@ -77,7 +84,7 @@ struct SessionSecurityBanner: View {
                     Text("Waiting for the other device…")
                 }
             } else {
-                HStack {
+                BannerButtons {
                     Button("Start Verification") { Task { await model.acceptIncomingRequest() } }
                         .bannerProminentButton(textColor: textColor(.green))
                     Button("Decline") { Task { await model.declineIncomingRequest() } }
@@ -125,7 +132,7 @@ struct SessionSecurityBanner: View {
                     Text(progress).foregroundStyle(.secondary)
                 }
             } else if let error = model.recoveryErrorMessage, !model.showingRecoveryKeyEntry {
-                Text(error).foregroundStyle(.red).lineLimit(3)
+                Text(error).foregroundStyle(.red).lineLimit(typeSize.isAccessibilitySize ? nil : 3)
             }
             Button(button, action: action)
                 .buttonStyle(.bordered)

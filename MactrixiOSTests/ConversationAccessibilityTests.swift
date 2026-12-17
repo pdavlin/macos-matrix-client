@@ -10,23 +10,13 @@ import XCTest
 final class ConversationAccessibilityTests: XCTestCase {
     private var window: UIWindow?
 
-    /// SwiftUI makes its accessibility elements only while an assistive
-    /// technology or a test asks for them.
-    private static func setAutomation(_ isOn: Bool) {
-        let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
-        for name in ["_AXSSetAutomationEnabled", "_AXSApplicationAccessibilitySetEnabled"] {
-            guard let symbol = dlsym(library, name) else { continue }
-            unsafeBitCast(symbol, to: (@convention(c) (Int32) -> Void).self)(isOn ? 1 : 0)
-        }
-    }
-
     override func setUp() async throws {
         try await super.setUp()
-        Self.setAutomation(true)
+        AccessibilityElements.setAutomation(true)
     }
 
     override func tearDown() async throws {
-        Self.setAutomation(false)
+        AccessibilityElements.setAutomation(false)
         window?.isHidden = true
         window = nil
         try await super.tearDown()
@@ -69,10 +59,7 @@ final class ConversationAccessibilityTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private struct Element {
-        let label: String
-        let frame: CGRect
-    }
+    private typealias Element = AccessibilityElements.Element
 
     @discardableResult
     private func show(height: CGFloat = 800) async throws -> TimelineFixtureFeed {
@@ -93,27 +80,10 @@ final class ConversationAccessibilityTests: XCTestCase {
         let window = try XCTUnwrap(window)
         var found: [Element] = []
         for _ in 0 ..< 250 {
-            found = Self.elements(in: window)
+            found = AccessibilityElements.all(in: window)
             if ready(found) { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         return found
-    }
-
-    private static func elements(in root: NSObject, depth: Int = 0) -> [Element] {
-        guard depth < 80 else { return [] }
-        if root.isAccessibilityElement {
-            return [Element(label: root.accessibilityLabel ?? "", frame: root.accessibilityFrame)]
-        }
-        if let view = root as? UIView, view.isHidden || view.accessibilityElementsHidden { return [] }
-        if let children = root.accessibilityElements, !children.isEmpty {
-            return children.compactMap { $0 as? NSObject }.flatMap { elements(in: $0, depth: depth + 1) }
-        }
-        let count = root.accessibilityElementCount()
-        if count > 0, count != NSNotFound {
-            return (0 ..< count).compactMap { root.accessibilityElement(at: $0) as? NSObject }
-                .flatMap { elements(in: $0, depth: depth + 1) }
-        }
-        return (root as? UIView)?.subviews.flatMap { elements(in: $0, depth: depth + 1) } ?? []
     }
 }
