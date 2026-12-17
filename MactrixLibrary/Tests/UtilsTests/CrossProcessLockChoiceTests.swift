@@ -25,6 +25,14 @@ struct CrossProcessLockChoiceTests {
             != CrossProcessLockChoice.choice(for: .notificationServiceExtension, on: .iOS))
     }
 
+    /// MATRIX-312, MATRIX-314.
+    @Test func onlyTheMacAppLoadsMissingEvents() {
+        #expect(ClientProcess.app.loadsMissingEvents(on: .macOS))
+        #expect(!ClientProcess.app.loadsMissingEvents(on: .iOS))
+        #expect(!ClientProcess.notificationServiceExtension.loadsMissingEvents(on: .macOS))
+        #expect(!ClientProcess.notificationServiceExtension.loadsMissingEvents(on: .iOS))
+    }
+
     @Test func currentPlatformMatchesTheBuildPlatform() {
         #if os(iOS)
             #expect(ClientPlatform.current == .iOS)

@@ -68,14 +68,16 @@ public extension MatrixClient {
         }
     }
 
-    /// The builder of every client. On iOS it sets the cross-process lock of
-    /// `process` (MATRIX-96). A multi-process client must have a session
-    /// delegate, or `build()` fails.
+    /// The builder of every client, with its store folders. A multi-process
+    /// client must have a session delegate, or `build()` fails. Only a test
+    /// gives `platform` and `base`.
     static func clientBuilder(
         homeserver: Homeserver,
         storeId: String,
         storePassphrase: String,
-        process: ClientProcess = .app
+        process: ClientProcess = .app,
+        platform: ClientPlatform = .current,
+        base: ClientBuilder? = nil
     ) -> ClientBuilder {
         let sqliteConfig = SqliteStoreBuilder(
             dataPath: URL.sessionData(for: storeId).path(percentEncoded: false),
@@ -84,13 +86,29 @@ public extension MatrixClient {
         .passphrase(passphrase: storePassphrase)
         .poolMaxSize(poolMaxSize: Self.storePoolMaxSize)
 
-        let builder = Self.builder(for: homeserver)
-            .sqliteStore(config: sqliteConfig)
+        return configure(base ?? builder(for: homeserver), store: sqliteConfig, process: process, platform: platform)
+    }
+
+    /// Sets the options that every client has. The tests with a local server
+    /// build their clients with it too, so they test these options.
+    ///
+    /// The Mac app's client loads missing events in the background
+    /// (`ClientProcess.loadsMissingEvents`). On iOS each process has its own
+    /// cross-process lock (MATRIX-96).
+    static func configure(
+        _ builder: ClientBuilder,
+        store: SqliteStoreBuilder,
+        process: ClientProcess,
+        platform: ClientPlatform = .current
+    ) -> ClientBuilder {
+        let builder = builder
+            .sqliteStore(config: store)
             .threadsEnabled(enabled: true, threadSubscriptions: sdkThreadSubscriptions)
             .autoEnableCrossSigning(autoEnableCrossSigning: true)
             .userAgent(userAgent: ClientIdentity.current.userAgent)
+            .enableAutomaticBackPagination(enableAutomaticBackPagination: process.loadsMissingEvents(on: platform))
 
-        switch CrossProcessLockChoice.choice(for: process) {
+        switch CrossProcessLockChoice.choice(for: process, on: platform) {
         case .sdkDefault:
             return builder
         case let .multiProcess(holderName):

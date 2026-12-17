@@ -63,7 +63,10 @@ Chat list (sidebar)
 - Archive (MATRIX-206), Snooze and Remind me later (MATRIX-207). After
   Archive, Snooze, or Mark Read the next chat opens, and Archive All Read
   clears the read chats (MATRIX-222). ⌘E acts on the selected chat
-  (MATRIX-235).
+  (MATRIX-235). An archived or snoozed chat also comes back when a reaction,
+  a name change, or a topic change follows the new message while the Mac
+  app is closed (MATRIX-312). Open: the same without the Mac (MATRIX-314), and a
+  first load that is interrupted.
 - Rows show a Draft prefix and a typing state. Unanswered and Drafts
   filters (MATRIX-224). The active filter is a tinted chip in the header
   (MATRIX-226).
