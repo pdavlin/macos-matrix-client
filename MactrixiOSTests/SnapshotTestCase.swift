@@ -24,16 +24,17 @@ class SnapshotTestCase: XCTestCase {
     /// `weakPixels` by more than `weak`. The first limit finds a small thing
     /// that moves, the second one a large area with a slightly different color.
     ///
-    /// Measured on this code: two runs on iOS 27.2 differ by 2 at most. Between
-    /// 27.0 and 27.2, fewer than 20 pixels are over each of the two limits.
-    /// The 8 pt dot of a drawer row that moves by 4 pt is 308 strong pixels.
+    /// Measured on this code: the runs on iOS 27.2, on a Mac and in CI, differ
+    /// by 2 at most, so no pixel counts. Between 27.0 and 27.2, fewer than 20
+    /// pixels are over each of the two limits. The 8 pt dot of a drawer row is
+    /// 124 strong pixels when it moves by 1 pt, and 308 when it moves by 4 pt.
     /// The limits are numbers and not a part of the picture, so they find that
     /// on a full screen. The log has both numbers for each picture.
     enum Tolerance {
         static let strong = 10
-        static let strongPixels = 100
+        static let strongPixels = 50
         static let weak = 3
-        static let weakPixels = 500
+        static let weakPixels = 200
     }
 
     /// The pixels of a picture per point. The phone has 3, and 2 makes the
@@ -49,6 +50,7 @@ class SnapshotTestCase: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         try XCTSkipUnless(SnapshotRuntime.matchesReferences, SnapshotRuntime.skipReason)
+        print("[iOS snapshot run] \(SnapshotRuntime.run)")
         // A time in a picture must not follow the time zone of the Mac. The
         // shared day keeps the time zone of the test that read it first.
         timeZone = NSTimeZone.default
@@ -313,11 +315,13 @@ private struct PictureDifference {
 }
 
 /// The iOS version, device, and language of the references.
-/// `scripts/ios-snapshots.sh` and `scripts/ios-sim-destination.sh` read the
-/// version and the device from this file.
+/// `scripts/ios-snapshots.sh` reads the version, the build, and the device from
+/// this file.
 @MainActor
 enum SnapshotRuntime {
     static let systemVersion = "27.2"
+    /// Only for the log: another build of this version can draw differently.
+    static let build = "24B8117"
     static let deviceName = "iPhone 17"
 
     static var matchesReferences: Bool {

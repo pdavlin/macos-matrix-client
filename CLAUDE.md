@@ -31,12 +31,12 @@ Each script auto-detects `DEVELOPER_DIR` (existing env value, else Xcode.app, el
 
 ### iOS snapshots
 
-The references are in `MactrixiOSTests/__Snapshots__/`. They hold for one iOS version and device (`SnapshotRuntime` in `MactrixiOSTests/SnapshotTestCase.swift`), which CI must have. On another version these tests skip with a message, and also on a simulator that is not in en_US with a 12-hour clock or that has increased contrast, bold text, or reduced transparency. The scheme and the script set en_US at launch. CI runs the snapshot classes in their own step, "Test iOS snapshots (Simulator)". A wrong picture, a skip, or a missing runtime fails that step. It is not blocking (`continue-on-error`) until one good CI run.
+The references are in `MactrixiOSTests/__Snapshots__/`. They hold for one iOS version and device (`SnapshotRuntime` in `MactrixiOSTests/SnapshotTestCase.swift`), which CI must have. On another version these tests skip with a message, and also on a simulator that is not in en_US with a 12-hour clock or that has increased contrast, bold text, or reduced transparency. The scheme and the script set en_US at launch. CI runs the snapshot classes in their own step, "Test iOS snapshots (Simulator)". A wrong picture, a skip, or a missing runtime fails the job.
 
 - Compare: `scripts/ios-snapshots.sh test`. Pictures and logs of a failure: `ios-snapshot-failures/`. The log shows for each picture how many pixels differ.
 - After a layout change: `test`, look at each failed picture, then `scripts/ios-snapshots.sh accept ios-snapshot-failures`. This changes only the pictures that differ. Use sample names only, because the repo is public.
 - CI fails and this Mac passes: read the pixel counts in the CI log, and get the pictures with `gh run download <run> -n ios-snapshot-failures -D <folder>`. A small difference on glass or text edges is the GPU of CI: change `Tolerance` in `SnapshotTestCase`. Do not accept the CI pictures if this Mac then fails. If only the glass screens differ too much, give them their own tolerance.
-- After an Xcode update, or when CI loses the version ("no iPhone 17 with iOS …"): CI prints the versions that it has. Set one of them in `SnapshotRuntime`, get the same build on this Mac (`xcodebuild -downloadPlatform iOS -buildVersion <build>`), run `scripts/ios-snapshots.sh record` (it makes all the pictures again), and look at each changed picture.
+- After an Xcode update, or when CI loses the version ("no iPhone 17 with iOS …"): CI prints the versions that it has. Set one of them and its build in `SnapshotRuntime`, get the same build on this Mac (`xcodebuild -downloadPlatform iOS -buildVersion <build>`), run `scripts/ios-snapshots.sh record` (it makes all the pictures again), and look at each changed picture.
 
 ## Definition of done (every story)
 

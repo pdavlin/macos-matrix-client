@@ -16,9 +16,7 @@
 #                  a snapshot test failed or skipped, or if the log does not
 #                  have one test for each reference.
 #
-# CI uses the last four, so a missing runtime is not a silent skip there. With
-# SNAPSHOT_ANNOTATION=warning, a fault is a warning on the CI run and not an
-# error.
+# CI uses the last four, so a missing runtime is not a silent skip there.
 # The iOS version and the device are in MactrixiOSTests/SnapshotTestCase.swift.
 #
 # `test` and `record` make a simulator and delete it at the end. They start the
@@ -40,13 +38,17 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d "/Applications/Xcode.app" && -z "${CI:-}" ]]
 fi
 
 version="$(sed -n 's/.*static let systemVersion = "\(.*\)"/\1/p' "$source_file")"
+build="$(sed -n 's/.*static let build = "\(.*\)"/\1/p' "$source_file")"
 device="$(sed -n 's/.*static let deviceName = "\(.*\)"/\1/p' "$source_file")"
+# The identifier and not the version: the CI image has a second runtime with
+# the version 27.2, for new devices only (iOS-27-2-iPhone19-4).
+runtime_id="com.apple.CoreSimulator.SimRuntime.iOS-${version//./-}"
 
 fail() {
     # The first form is an annotation on the CI run, where %0A is a new line.
     if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
         local text="$*"
-        echo "::${SNAPSHOT_ANNOTATION:-error}::${text//$'\n'/%0A}"
+        echo "::error::${text//$'\n'/%0A}"
     fi
     echo "error: $*" >&2
     exit 1
@@ -56,25 +58,30 @@ count_references() {
     find "$references" -name '*.png' 2>/dev/null | wc -l | tr -d ' '
 }
 
-has_simulator() {
-    xcrun simctl list devices available | awk -v version="-- iOS $version --" -v device="$device (" '
-        /^-- / { inside = ($0 == version) }
-        inside && index($0, device) { found = 1 }
-        END { exit !found }'
+# The UDID of the simulator of the references, or nothing.
+find_simulator() {
+    xcrun simctl list devices available -j | jq -r --arg runtime "$runtime_id" --arg device "$device" \
+        '[.devices[$runtime] // [] | .[] | select(.name == $device) | .udid] | first // empty'
 }
 
 destination() {
-    has_simulator && echo "platform=iOS Simulator,name=$device,OS=$version"
+    local udid
+    udid="$(find_simulator)"
+    [[ -n "$udid" ]] && echo "platform=iOS Simulator,id=$udid"
 }
 
 runtime() {
     echo "The iOS simulator runtimes of this machine:"
     xcrun simctl list runtimes | grep '^iOS' || true
-    if ! has_simulator; then
+    if [[ -z "$(find_simulator)" ]]; then
         fail "no $device with iOS $version, so the iOS snapshot tests cannot run." \
             "Get the runtime (xcodebuild -downloadPlatform iOS -buildVersion $version)," \
             "or record the references on a version that CI has (\"iOS snapshots\" in CLAUDE.md)."
     fi
+    local found
+    found="$(xcrun simctl list runtimes -j | jq -r --arg runtime "$runtime_id" \
+        '.runtimes[] | select(.identifier == $runtime) | .buildversion')"
+    echo "The snapshot tests use iOS $version ($found) on $device. The references are from $build."
 }
 
 # The snapshot classes, one on each line.
@@ -105,6 +112,7 @@ check() {
     failed="$(count_tests "$log" failed)"
     # One line for each picture, also for one that passed.
     pictures "$log"
+    { grep -o '\[iOS snapshot run\] .*' "$log" || true; } | tr -d '\r' | sort -u
     echo "iOS snapshots: $ran compared, $skipped skipped, $expected references of iOS $version on $device."
     if [[ "$skipped" -ne 0 ]]; then
         fail "$skipped iOS snapshot tests skipped: $(grep -m 1 -o 'Test skipped - .*' "$log" | tr -d '\r' || true)"
@@ -191,7 +199,7 @@ run() {
     rm -rf "$failures"
     trap finish EXIT
     build
-    simulator="$(xcrun simctl create "$device" "$device" "com.apple.CoreSimulator.SimRuntime.iOS-${version//./-}")"
+    simulator="$(xcrun simctl create "$device" "$device" "$runtime_id")"
     xcrun simctl bootstatus "$simulator" -b >/dev/null
     if [[ "$mode" == record ]]; then
         rm -rf "$references"

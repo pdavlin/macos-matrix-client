@@ -149,18 +149,12 @@ jobs:
       # MactrixiOSTests/SnapshotTestCase.swift). `runtime` prints the exact
       # builds and fails when the image does not have that version. `check`
       # prints how much each picture differs, and fails when a snapshot test
-      # failed or skipped.
-      #
-      # Not blocking until one good run shows that the GPU of this machine
-      # draws within the tolerance. Then remove `continue-on-error` and
-      # SNAPSHOT_ANNOTATION. No github-actions renderer here: it writes errors.
+      # failed or skipped. It writes one error with the pixel counts, so
+      # xcbeautify does not need the github-actions renderer here.
       - name: Test iOS snapshots (Simulator)
         id: ios_snapshots
         if: ${{ !cancelled() }}
-        continue-on-error: true
         timeout-minutes: 15
-        env:
-          SNAPSHOT_ANNOTATION: warning
         run: |
           set -o pipefail
           scripts/ios-snapshots.sh runtime
