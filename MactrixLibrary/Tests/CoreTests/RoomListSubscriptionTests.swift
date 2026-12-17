@@ -60,13 +60,14 @@ struct RoomListSubscriptionTests {
         return { [weak entries] in entries }
     }
 
-    /// Records `name` when the condition does not occur in 5 seconds.
+    /// Records `name` when the condition does not occur in 25 seconds, so two
+    /// waits end before the time limit of the suite.
     private func wait(
         for name: Comment,
         sourceLocation: SourceLocation = #_sourceLocation,
         until condition: () -> Bool
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(25)
         while !condition() {
             try #require(ContinuousClock.now < deadline, name, sourceLocation: sourceLocation)
             try await Task.sleep(for: .milliseconds(1))

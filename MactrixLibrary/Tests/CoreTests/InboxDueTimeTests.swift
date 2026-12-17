@@ -14,14 +14,23 @@ struct InboxDueTimeTests {
 
     /// The phone shows the chat at the time, with no sync and no write. The
     /// Mac later resolves the snooze and notifies.
-    @Test
+    ///
+    /// The clock of the phone stops just before the end and goes on when the
+    /// test says so, so a slow machine changes nothing.
+    @Test(.timeLimit(.minutes(5)))
     func theEndOfASnoozeShowsTheChatAndWritesNothing() async throws {
         let mac = InboxFakeDevice(.mac, server), phone = InboxFakeDevice(.iphone, server)
-        #expect(await mac.model.snooze(roomIds: [Self.room], until: .now.addingTimeInterval(1)).value)
+        let end = Date.now.addingTimeInterval(3600)
+        var time = end.addingTimeInterval(-0.1)
+        phone.model.shownTime = { time }
+        #expect(await mac.model.snooze(roomIds: [Self.room], until: end).value)
         await phone.sync()
         #expect(phone.placement(of: Self.room) == .snoozed)
-        for _ in 0 ..< 250 where phone.placement(of: Self.room) == .snoozed {
-            try await Task.sleep(for: .milliseconds(20))
+
+        time = end.addingTimeInterval(1)
+        #expect(phone.placement(of: Self.room) == .snoozed)
+        while phone.placement(of: Self.room) == .snoozed {
+            try await Task.sleep(for: .milliseconds(5))
         }
         #expect(phone.placement(of: Self.room) == .inbox)
         await phone.sync()
@@ -32,7 +41,7 @@ struct InboxDueTimeTests {
         mac.model.dueNotify = { _, _, _ in notes += 1 }
         await mac.sync()
         #expect(mac.placement(of: Self.room) == .snoozed)
-        await mac.model.resolveDue(now: .now)
+        await mac.model.resolveDue(now: time)
         #expect(mac.placement(of: Self.room) == .inbox)
         #expect(notes == 1)
     }

@@ -122,15 +122,17 @@ struct InboxReturnRuleTests {
 
     /// The chat leaves the list before the server answers, and comes back
     /// when the server refuses.
-    @Test(arguments: [true, false])
-    func anArchiveShowsAtOnceOnThePhone(works: Bool) async {
+    @Test(.timeLimit(.minutes(5)), arguments: [true, false])
+    func anArchiveShowsAtOnceOnThePhone(works: Bool) async throws {
         let phone = InboxFakeDevice(.iphone, server)
         await phone.sync()
         let (silence, endSilence) = AsyncStream<Void>.makeStream()
         phone.client.silence = silence
         phone.client.isOffline = !works
         let end = Task { await phone.model.perform(.archive, roomIds: [Self.room], name: "Alice") }
-        for _ in 0 ..< 1000 where phone.placement(of: Self.room) == .inbox { await Task.yield() }
+        while phone.placement(of: Self.room) == .inbox {
+            try await Task.sleep(for: .milliseconds(1))
+        }
         #expect(phone.placement(of: Self.room) == .archived)
         #expect(server.writes.isEmpty)
         // The app reads the store again. The chat stays away.

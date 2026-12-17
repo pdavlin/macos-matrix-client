@@ -60,8 +60,8 @@ extension InboxStateModel {
         dueTimer?.cancel()
         shownDueDate = document.nextDueDate
         dueTimer = shownDueDate.map { next in
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow)))
+            Task { [weak self, shownTime] in
+                try? await Task.sleep(for: .seconds(max(0, next.timeIntervalSince(shownTime()))))
                 guard !Task.isCancelled, let self else { return }
                 shownDueDate = nil
                 publish()

@@ -77,6 +77,9 @@ public final class InboxStateModel {
     @ObservationIgnored var dueTimer: Task<Void, Never>?
     /// The time that the timer of the iPhone and the iPad waits for.
     @ObservationIgnored var shownDueDate: Date?
+    /// The time at which the iPhone and the iPad show the states. A test sets
+    /// its own.
+    @ObservationIgnored var shownTime: @MainActor () -> Date = { .now }
     @ObservationIgnored var dueGeneration = 0
     @ObservationIgnored var dueNotify: (@MainActor (_ title: String, _ body: String, _ roomId: String) -> Void)?
     @ObservationIgnored var wakeObserver: (any NSObjectProtocol)?
@@ -187,7 +190,7 @@ public final class InboxStateModel {
         if replicas.problem != problem {
             problem = replicas.problem
         }
-        let shown = device == .mac ? stored : expected.shown(messages: messages, at: .now)
+        let shown = device == .mac ? stored : expected.shown(messages: messages, at: shownTime())
         if shown != document {
             document = shown
         }
