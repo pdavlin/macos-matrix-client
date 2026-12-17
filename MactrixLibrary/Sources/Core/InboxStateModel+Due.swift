@@ -97,7 +97,7 @@ extension InboxStateModel {
 
         let due = document.dueChats(at: now, merges: merges)
         guard !due.isEmpty else { return }
-        await mutate { $0.resolve(due, at: now) }.value
+        _ = await mutate(kind: .automatic) { $0.resolve(due, at: now) }.value
 
         let stillDue = Set(document.dueChats(at: now, merges: merges).map(\.id))
         for chat in due where !stillDue.contains(chat.id) {

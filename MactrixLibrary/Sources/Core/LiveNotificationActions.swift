@@ -44,7 +44,7 @@ final class LiveNotificationActions: NotificationActionPerformer {
             Logger.notification.error("no reminder for \(roomIds): the inbox states cannot be written")
             return
         }
-        await inbox.remind(roomIds: roomIds, at: date).value
+        _ = await inbox.remind(roomIds: roomIds, at: date).value
     }
 
     func removeDeliveredNotifications(roomIds: [String]) async {

@@ -10,9 +10,13 @@ import OSLog
 ///
 /// The same design as `MergedChatsModel` (MATRIX-140): the SDK has no change
 /// listener for a custom account data type, so `MatrixClient` re-reads the
-/// local store when sync starts, when the room list reaches `running`, and
-/// when a window becomes active. Writes are read-modify-write, one at a
-/// time, and `InboxStateEchoGate` covers the gap before the sync echo.
+/// local store when sync starts, when a window becomes active, and when the
+/// room list reports `running`, which it does again for each sync response.
+/// Writes are read-modify-write, one at a time.
+///
+/// MATRIX-306: each kind of device writes its own event, and the model shows
+/// the merge of all of them (`InboxStateReplicas`). The store returns a write
+/// only after its sync echo, so the replicas keep the write until then.
 ///
 /// The model also applies the activity rule
 /// (`InboxStateDocument.applyActivity(_:in:merges:)`): a message from
@@ -26,14 +30,22 @@ public final class InboxStateModel {
     /// stored event cannot be read.
     public private(set) var document = InboxStateDocument()
 
-    /// False when the stored event could not be read or came from a newer
+    /// False when a stored event could not be read or came from a newer
     /// schema: every write is refused.
     public private(set) var isEditable = true
 
     @ObservationIgnored private let client: ClientProtocol
     @ObservationIgnored private let mergedChats: @MainActor () -> MergedChatDocument
-    @ObservationIgnored private var echoGate = InboxStateEchoGate()
-    @ObservationIgnored private var writeQueue: Task<Void, Never>?
+    @ObservationIgnored private let device: DeviceKind
+    /// Whether the store can be the start of a write.
+    @ObservationIgnored private let waitForFirstSync: @MainActor () async -> Bool
+    @ObservationIgnored private var replicas: InboxStateReplicas
+    /// The events of the last read. Most reads return the same ones.
+    @ObservationIgnored private var lastRead: [DeviceKind: String]?
+    @ObservationIgnored private var startedReads = 0
+    /// The start number of the read in `lastRead`.
+    @ObservationIgnored private var newestRead = 0
+    @ObservationIgnored private var writeQueue: Task<Bool, Never>?
 
     /// The unread state of each room with an inbox state when the activity
     /// rule last looked at it.
@@ -56,13 +68,21 @@ public final class InboxStateModel {
     ///   - client: the SDK client.
     ///   - mergedChats: the account's merged chats, so an action on one
     ///     member applies to the whole merged chat.
+    ///   - device: whose event this model writes.
     ///   - appliesActivityRule: whether the activity rule runs and writes.
+    ///   - waitForFirstSync: false when the store is not current
+    ///     (`MatrixClient.waitForFirstSync(timeout:)`). The write then fails.
     init(
         client: ClientProtocol,
+        device: DeviceKind = .current,
         appliesActivityRule: Bool = true,
+        waitForFirstSync: @escaping @MainActor () async -> Bool = { true },
         mergedChats: @escaping @MainActor () -> MergedChatDocument
     ) {
         self.client = client
+        self.device = device
+        self.waitForFirstSync = waitForFirstSync
+        replicas = InboxStateReplicas(device: device)
         self.appliesActivityRule = appliesActivityRule
         self.mergedChats = mergedChats
     }
@@ -92,18 +112,29 @@ public final class InboxStateModel {
     /// - Returns: false when the read failed.
     @discardableResult
     func read() async -> Bool {
-        let result: InboxStateReadResult
+        startedReads += 1
+        let number = startedReads
+        var events: [DeviceKind: String] = [:]
         do {
-            result = try await InboxStateDocument.read(client.accountData(eventType: InboxStateDocument.eventType))
+            for kind in DeviceKind.allCases {
+                events[kind] = try await client.accountData(eventType: InboxStateDocument.eventType(of: kind))
+            }
         } catch {
             Logger.inbox.error("failed to read inbox states: \(String(describing: error), privacy: .public)")
             return false
         }
-        if let accepted = echoGate.accept(result) {
-            adopt(accepted)
-        } else {
-            Logger.inbox.debug("inbox states read is older than the last write; keeping the written document")
+        // Reads can overlap. One that started before the newest one can hold
+        // older events.
+        guard number > newestRead else { return true }
+        newestRead = number
+        guard events != lastRead else { return true }
+        lastRead = events
+        let results = events.mapValues { InboxStateDocument.read($0) }
+        for (kind, result) in results {
+            log(result, of: kind)
         }
+        replicas.read(results)
+        publish()
         return true
     }
 
@@ -113,21 +144,29 @@ public final class InboxStateModel {
         await checkActivity(roomIds: Array(document.rooms.keys))
     }
 
-    private func adopt(_ result: InboxStateReadResult) {
+    private func log(_ result: InboxStateReadResult, of kind: DeviceKind) {
+        let name = kind.rawValue
         if case let .unreadable(raw, reason) = result {
             Logger.inbox.error(
-                "inbox states account data is unreadable; writes are off. reason=\(reason, privacy: .public) raw=\(raw, privacy: .private)"
+                """
+                inbox states of \(name, privacy: .public) are unreadable; writes are off. \
+                reason=\(reason, privacy: .public) raw=\(raw, privacy: .private)
+                """
             )
         } else if case let .parsed(stored) = result, !stored.isWritable {
-            Logger.inbox.error("inbox states account data has version \(stored.version, privacy: .public); writes are off")
+            Logger.inbox.error(
+                "inbox states of \(name, privacy: .public) have version \(stored.version, privacy: .public); writes are off"
+            )
         }
-        let document = result.document
-        if document != self.document {
-            self.document = document
+    }
+
+    /// Shows the merged states.
+    private func publish() {
+        if replicas.document != document {
+            document = replicas.document
         }
-        let editable = result.writableBase != nil
-        if editable != isEditable {
-            isEditable = editable
+        if replicas.isWritable != isEditable {
+            isEditable = replicas.isWritable
         }
     }
 
@@ -147,102 +186,6 @@ public final class InboxStateModel {
     /// badges leave them out.
     public var hiddenRoomIds: Set<String> {
         document.hiddenRoomIds(merges: mergedChats())
-    }
-
-    // MARK: Actions
-
-    /// The states of `roomIds` and their merged-chat siblings now, for an
-    /// undo (`restore(_:)`).
-    public func states(of roomIds: some Sequence<String>) -> [String: InboxRoomState] {
-        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
-        return Dictionary(uniqueKeysWithValues: ids.map { ($0, document.state(of: $0)) })
-    }
-
-    /// Archives the chats of `roomIds`. A room in a merged chat archives
-    /// the whole merged chat.
-    ///
-    /// - Returns: the queued write.
-    @discardableResult
-    public func archive(roomIds: [String]) async -> Task<Void, Never> {
-        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
-        let time = await actionTime(roomIds: ids)
-        return mutate { $0.archive(ids, at: time) }
-    }
-
-    /// Moves the chats of `roomIds` back to the Inbox.
-    @discardableResult
-    public func unarchive(roomIds: [String]) -> Task<Void, Never> {
-        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
-        return mutate { $0.unarchive(ids) }
-    }
-
-    /// Snoozes the chats of `roomIds` until `until` (MATRIX-207). An
-    /// archived chat leaves the Archived list.
-    @discardableResult
-    public func snooze(roomIds: [String], until: Date) async -> Task<Void, Never> {
-        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
-        let time = await actionTime(roomIds: ids)
-        return mutate { $0.snooze(ids, until: until, at: time) }
-    }
-
-    /// Ends the snooze of the chats of `roomIds` now.
-    @discardableResult
-    public func unsnooze(roomIds: [String]) -> Task<Void, Never> {
-        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
-        return mutate { $0.unsnooze(ids) }
-    }
-
-    /// Sets a reminder on the chats of `roomIds` for `remindAt` (MATRIX-207).
-    @discardableResult
-    public func remind(roomIds: [String], at remindAt: Date) async -> Task<Void, Never> {
-        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
-        let time = await actionTime(roomIds: ids)
-        return mutate { $0.remind(ids, at: remindAt, setAt: time) }
-    }
-
-    /// Drops the reminder of the chats of `roomIds`.
-    @discardableResult
-    public func cancelReminder(roomIds: [String]) -> Task<Void, Never> {
-        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
-        return mutate { $0.cancelReminder(ids) }
-    }
-
-    /// The snooze end of the chat that holds `roomId`, if it is snoozed.
-    public func snoozedUntil(of roomId: String) -> Date? {
-        document.snoozedUntil(of: roomId, merges: mergedChats())
-    }
-
-    /// The ⌘K mark of the chat that holds `roomId`: "Archived", "Snoozed
-    /// until …", or nil in the Inbox (`InboxStateDocument.searchMark`).
-    public func searchMark(of roomId: String, now: Date = .now) -> String? {
-        document.searchMark(of: roomId, merges: mergedChats(), now: now)
-    }
-
-    /// The reminder time of the chat that holds `roomId`, if it has one.
-    public func remindAt(of roomId: String) -> Date? {
-        document.remindAt(of: roomId, merges: mergedChats())
-    }
-
-    /// Puts back the states an action replaced (the Undo of a toast).
-    @discardableResult
-    public func restore(_ states: [String: InboxRoomState]) -> Task<Void, Never> {
-        mutate { document in
-            for (roomId, state) in states {
-                document.set(state, for: roomId)
-            }
-        }
-    }
-
-    /// The time an action on `roomIds` stores: now, or just after the
-    /// newest latest event of the rooms
-    /// (`InboxStateDocument.actionTime(now:latestActivity:)`).
-    func actionTime(roomIds: [String]) async -> Date {
-        var newest: Date?
-        for roomId in roomIds {
-            guard let activity = await activity(of: roomId) else { continue }
-            newest = max(newest ?? activity.timestamp, activity.timestamp)
-        }
-        return InboxStateDocument.actionTime(now: .now, latestActivity: newest)
     }
 
     // MARK: Activity rule
@@ -296,7 +239,7 @@ public final class InboxStateModel {
         }
         guard !found.isEmpty else { return }
         Logger.inbox.info("activity changed the inbox state of \(found.count, privacy: .public) chat(s)")
-        await mutate { document in
+        _ = await mutate(kind: .automatic) { document in
             for (roomId, activity) in found {
                 document.applyActivity(activity, in: roomId, merges: merges)
             }
@@ -318,55 +261,158 @@ public final class InboxStateModel {
 
     // MARK: Writing
 
-    /// Applies `change` to the newest inbox states and writes the result.
-    /// Changes run in order, one at a time. A change that leaves the
-    /// document as it was writes nothing. The write is refused when the
+    /// Applies `change` to the newest inbox states and writes this device's
+    /// event. Changes run in order, one at a time. A change that leaves the
+    /// states as they were writes nothing. The write is refused when a
     /// stored event is unreadable or newer than this build.
+    ///
+    /// - Returns: the queued write. False: the states did not change.
     @discardableResult
-    public func mutate(_ change: @escaping (inout InboxStateDocument) -> Void) -> Task<Void, Never> {
+    public func mutate(
+        kind: StampedChangeKind = .action,
+        _ change: @escaping (inout InboxStateDocument) -> Void
+    ) -> Task<Bool, Never> {
         let previous = writeQueue
         let task = Task { [weak self] in
-            await previous?.value
-            await self?.write(change)
+            _ = await previous?.value
+            return await self?.write(kind: kind, change) ?? false
         }
         writeQueue = task
         return task
     }
 
-    private func write(_ change: (inout InboxStateDocument) -> Void) async {
-        let base: InboxStateDocument
-        if let pending = echoGate.pendingDocument() {
-            base = pending
-        } else {
-            let read: InboxStateReadResult
-            do {
-                read = try await InboxStateDocument.read(client.accountData(eventType: InboxStateDocument.eventType))
-            } catch {
-                Logger.inbox.error("failed to read inbox states before a write: \(String(describing: error), privacy: .public)")
-                return
-            }
-            guard let writable = read.writableBase else {
-                adopt(read)
-                Logger.inbox.error("refusing to write inbox states: the stored document cannot be written by this build")
-                return
-            }
-            base = writable
+    private func write(kind: StampedChangeKind, _ change: (inout InboxStateDocument) -> Void) async -> Bool {
+        guard await waitForFirstSync() else {
+            Logger.inbox.error("no write of inbox states: sync did not run yet")
+            return false
         }
-
-        var updated = base
-        change(&updated)
-        guard updated != base else {
-            adopt(.parsed(base))
-            return
+        guard await read() else { return false }
+        guard replicas.isWritable else {
+            Logger.inbox.error("refusing to write inbox states: a stored document cannot be written by this build")
+            return false
         }
-
+        guard let event = replicas.event(kind: kind, now: .now, after: change) else { return true }
         do {
-            try await client.setAccountData(eventType: InboxStateDocument.eventType, content: updated.jsonString())
-            echoGate.didWrite(updated)
-            adopt(.parsed(updated))
+            try await client.setAccountData(eventType: InboxStateDocument.eventType(of: device), content: event.jsonString())
         } catch {
             Logger.inbox.error("failed to write inbox states: \(String(describing: error), privacy: .public)")
+            return false
         }
+        replicas.didWrite(event)
+        publish()
+        return true
+    }
+}
+
+// MARK: Actions
+
+public extension InboxStateModel {
+    /// The states of `roomIds` and their merged-chat siblings now, for an
+    /// undo (`restore(_:)`).
+    func states(of roomIds: some Sequence<String>) -> [String: InboxRoomState] {
+        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
+        return Dictionary(uniqueKeysWithValues: ids.map { ($0, document.state(of: $0)) })
+    }
+
+    /// Archives the chats of `roomIds`. A room in a merged chat archives
+    /// the whole merged chat.
+    ///
+    /// - Returns: the queued write. False: the server did not take it, and
+    ///   the chats are where they were.
+    @discardableResult
+    func archive(roomIds: [String]) async -> Task<Bool, Never> {
+        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
+        let times = await seenTimes(roomIds: ids)
+        return mutate { document in
+            for (roomId, time) in times {
+                document.archive([roomId], at: time)
+            }
+        }
+    }
+
+    /// Moves the chats of `roomIds` back to the Inbox.
+    @discardableResult
+    func unarchive(roomIds: [String]) -> Task<Bool, Never> {
+        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
+        return mutate { $0.unarchive(ids) }
+    }
+
+    /// Snoozes the chats of `roomIds` until `until` (MATRIX-207). An
+    /// archived chat leaves the Archived list.
+    @discardableResult
+    func snooze(roomIds: [String], until: Date) async -> Task<Bool, Never> {
+        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
+        let times = await seenTimes(roomIds: ids)
+        return mutate { document in
+            for (roomId, time) in times {
+                document.snooze([roomId], until: until, at: time)
+            }
+        }
+    }
+
+    /// Ends the snooze of the chats of `roomIds` now.
+    @discardableResult
+    func unsnooze(roomIds: [String]) -> Task<Bool, Never> {
+        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
+        return mutate { $0.unsnooze(ids) }
+    }
+
+    /// Sets a reminder on the chats of `roomIds` for `remindAt` (MATRIX-207).
+    @discardableResult
+    func remind(roomIds: [String], at remindAt: Date) async -> Task<Bool, Never> {
+        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
+        let times = await seenTimes(roomIds: ids)
+        return mutate { document in
+            for (roomId, time) in times {
+                document.remind([roomId], at: remindAt, setAt: time)
+            }
+        }
+    }
+
+    /// Drops the reminder of the chats of `roomIds`.
+    @discardableResult
+    func cancelReminder(roomIds: [String]) -> Task<Bool, Never> {
+        let ids = InboxStateDocument.chatRoomIds(for: roomIds, merges: mergedChats())
+        return mutate { $0.cancelReminder(ids) }
+    }
+
+    /// The snooze end of the chat that holds `roomId`, if it is snoozed.
+    func snoozedUntil(of roomId: String) -> Date? {
+        document.snoozedUntil(of: roomId, merges: mergedChats())
+    }
+
+    /// The ⌘K mark of the chat that holds `roomId`: "Archived", "Snoozed
+    /// until …", or nil in the Inbox (`InboxStateDocument.searchMark`).
+    func searchMark(of roomId: String, now: Date = .now) -> String? {
+        document.searchMark(of: roomId, merges: mergedChats(), now: now)
+    }
+
+    /// The reminder time of the chat that holds `roomId`, if it has one.
+    func remindAt(of roomId: String) -> Date? {
+        document.remindAt(of: roomId, merges: mergedChats())
+    }
+
+    /// Puts back the states an action replaced (the Undo of a toast).
+    @discardableResult
+    func restore(_ states: [String: InboxRoomState]) -> Task<Bool, Never> {
+        mutate { document in
+            for (roomId, state) in states {
+                document.set(state, for: roomId)
+            }
+        }
+    }
+
+    /// The time that an action stores for each room
+    /// (`InboxStateDocument.seenTime(latestActivity:now:)`). Each room has
+    /// its own: the newest message of one chat says nothing about what the
+    /// user saw in another one.
+    private func seenTimes(roomIds: [String]) async -> [String: Date] {
+        let now = Date.now
+        var times: [String: Date] = [:]
+        for roomId in roomIds {
+            times[roomId] = await InboxStateDocument.seenTime(latestActivity: activity(of: roomId)?.timestamp, now: now)
+        }
+        return times
     }
 }
 

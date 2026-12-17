@@ -45,14 +45,16 @@ enum SidebarInbox {
     }
 
     /// Archives the chat and shows the note with Undo in the window. On
-    /// the open chat, the next chat opens (MATRIX-222).
+    /// the open chat, the next chat opens (MATRIX-222). The note waits for
+    /// the server, and says when the action failed (MATRIX-306).
     static func archive(roomIds: [String], name: String, client: MatrixClient?, windowState: WindowState) {
         guard let inbox = client?.inbox, inbox.isEditable, !roomIds.isEmpty else { return }
         let previous = inbox.states(of: roomIds)
         openNextChat(ifOpenChatIn: roomIds, client: client, windowState: windowState)
         Task {
-            await inbox.archive(roomIds: roomIds)
-            windowState.inboxNotice = .archived(name, undoStates: previous)
+            windowState.inboxNotice = await inbox.archive(roomIds: roomIds).value
+                ? .archived(name, undoStates: previous)
+                : .failed("archive \(name)")
         }
     }
 
@@ -68,8 +70,9 @@ enum SidebarInbox {
         let previous = inbox.states(of: roomIds)
         openNextChat(ifOpenChatIn: roomIds, client: client, windowState: windowState)
         Task {
-            await inbox.snooze(roomIds: roomIds, until: until)
-            windowState.inboxNotice = .snoozed(name, until: InboxTimeText.when(until, now: .now), undoStates: previous)
+            windowState.inboxNotice = await inbox.snooze(roomIds: roomIds, until: until).value
+                ? .snoozed(name, until: InboxTimeText.when(until, now: .now), undoStates: previous)
+                : .failed("snooze \(name)")
         }
     }
 
@@ -78,8 +81,9 @@ enum SidebarInbox {
         guard let inbox = client?.inbox, inbox.isEditable, !roomIds.isEmpty else { return }
         let previous = inbox.states(of: roomIds)
         Task {
-            await inbox.remind(roomIds: roomIds, at: remindAt)
-            windowState.inboxNotice = .reminderSet(name, at: InboxTimeText.when(remindAt, now: .now), undoStates: previous)
+            windowState.inboxNotice = await inbox.remind(roomIds: roomIds, at: remindAt).value
+                ? .reminderSet(name, at: InboxTimeText.when(remindAt, now: .now), undoStates: previous)
+                : .failed("set a reminder for \(name)")
         }
     }
 
@@ -205,8 +209,9 @@ enum SidebarInbox {
         guard !roomIds.isEmpty else { return }
         let previous = inbox.states(of: roomIds)
         Task {
-            await inbox.archive(roomIds: roomIds)
-            windowState.inboxNotice = .archivedAll(count: targets.count, undoStates: previous)
+            windowState.inboxNotice = await inbox.archive(roomIds: roomIds).value
+                ? .archivedAll(count: targets.count, undoStates: previous)
+                : .failed("archive the read chats")
         }
     }
 
@@ -318,10 +323,16 @@ struct InboxNoticeOverlay: View {
 
     var body: some View {
         if let notice = windowState.inboxNotice {
-            InboxNoticeToast(message: notice.message) {
-                appState.matrixClient?.inbox?.restore(notice.undoStates)
-                windowState.inboxNotice = nil
-            }
+            InboxNoticeToast(message: notice.message, undo: notice.undoStates.map { states in
+                {
+                    windowState.inboxNotice = nil
+                    guard let inbox = appState.matrixClient?.inbox else { return }
+                    Task {
+                        guard await !inbox.restore(states).value else { return }
+                        windowState.inboxNotice = .failed("undo the change")
+                    }
+                }
+            })
             .padding(10)
             // MATRIX-225: the entrance settles it into place; it still
             // leaves by sliding down and fading.

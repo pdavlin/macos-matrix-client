@@ -9,11 +9,15 @@ import Foundation
 /// earlier mode back when it leaves Low Priority, and a muted room with no
 /// record stays muted.
 ///
-/// Stored in global account data under `eventType`:
+/// Builds from before MATRIX-306 store it in global account data under
+/// `eventType`:
 ///
 /// ```json
 /// {"rooms": {"!a:davlin.io": {"previous_mode": "mentions"}}}
 /// ```
+///
+/// This build reads that event and never writes it. It writes
+/// `LowPriorityMuteEvent`, and the record is the merge of all the events.
 public struct LowPriorityMuteRecord: Equatable, Sendable, Codable {
     /// The global account-data event type (contract §11, 2026-12-02).
     public static let eventType = "io.davlin.round.low_priority_mute"
@@ -39,23 +43,12 @@ public struct LowPriorityMuteRecord: Equatable, Sendable, Codable {
         self.rooms = rooms
     }
 
-    /// Parses the account data content. A missing (`json` is nil) or
-    /// unreadable event is an empty record.
-    public static func read(_ json: String?) -> LowPriorityMuteRecord {
+    /// Parses the account data content. A missing event (`json` is nil) is
+    /// an empty record. An unreadable event throws: an empty record would
+    /// make a mute of Low Priority look like a mute of the user.
+    public static func read(_ json: String?) throws -> LowPriorityMuteRecord {
         guard let json else { return LowPriorityMuteRecord() }
-        return (try? JSONDecoder().decode(LowPriorityMuteRecord.self, from: Data(json.utf8))) ?? LowPriorityMuteRecord()
-    }
-
-    /// The content to write. Keys are sorted so equal records encode to the
-    /// same string.
-    public func jsonString() throws -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(self)
-        guard let json = String(bytes: data, encoding: .utf8) else {
-            throw EncodingError.invalidValue(self, .init(codingPath: [], debugDescription: "JSONEncoder produced non-UTF-8 output"))
-        }
-        return json
+        return try JSONDecoder().decode(LowPriorityMuteRecord.self, from: Data(json.utf8))
     }
 }
 

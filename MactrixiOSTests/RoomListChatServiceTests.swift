@@ -160,10 +160,10 @@ final class RoomListChatServiceTests: XCTestCase {
         XCTAssertEqual(log.calls, ["favourite !a true"])
     }
 
-    /// The record has two writers, so iOS writes it only while sync runs.
+    /// While sync does not run, the store can have an old mode and record.
     func testFavouriteInLowPriorityNeedsSync() async throws {
         let room = FakeSDKRoom("!low", log, isLowPriority: true)
-        let client = try await makeClient([room, FakeSDKRoom("!a", log)], canWrite: { false })
+        let client = try await makeClient([room, FakeSDKRoom("!a", log)], syncRuns: { false })
         try muteForLowPriority("!low")
 
         let failed = await perform(.favourite, ["!low", "!a"], on: client)
@@ -173,21 +173,77 @@ final class RoomListChatServiceTests: XCTestCase {
         XCTAssertTrue(hasEntry("!low"))
     }
 
-    /// Another device added an entry after the first write came back: the
-    /// second write keeps it.
-    func testASecondWriteKeepsTheEntryOfAnotherDevice() async throws {
+    /// Sync ran before, and the app returns from the background. The store
+    /// still has the old entry, and the mute can be the user's own by now.
+    func testFavouriteAfterTheBackgroundDoesNotUseTheOldRecord() async throws {
+        var runs = true
+        let rooms = [FakeSDKRoom("!one", log, isLowPriority: true), FakeSDKRoom("!two", log, isLowPriority: true)]
+        let client = try await makeClient(rooms, syncRuns: { runs })
+        try muteForLowPriority("!one")
+        try muteForLowPriority("!two")
+        let first = await perform(.favourite, ["!one"], on: client)
+        XCTAssertEqual(first, [])
+        let calls = log.calls
+
+        runs = false
+        let second = await perform(.favourite, ["!two"], on: client)
+
+        XCTAssertEqual(second, ["!two"])
+        XCTAssertEqual(log.calls, calls)
+        XCTAssertEqual(log.modes["!two"], .mute)
+    }
+
+    /// The gate of the app follows the room list as it is now.
+    func testTheStoreIsCurrentOnlyWhileTheRoomListRuns() async throws {
+        let client = try await makeClient([])
+        client.applyRoomListState(.running)
+        let running = await client.waitForCurrentStore(timeout: .zero)
+        XCTAssertTrue(running)
+
+        client.applyRoomListState(.terminated)
+        let stopped = await client.waitForCurrentStore(timeout: .zero)
+        XCTAssertFalse(stopped)
+        let first = await client.waitForFirstSync(timeout: .zero)
+        XCTAssertTrue(first)
+    }
+
+    /// The Mac added an entry between two writes of this device. Each device
+    /// writes its own event, and no device writes the old one.
+    func testTheWritesKeepTheEntryOfAnotherDevice() async throws {
         let client = try await makeClient(["!one", "!two"].map { FakeSDKRoom($0, log, isLowPriority: true) })
         try muteForLowPriority("!one")
         try muteForLowPriority("!two")
+        let old = log.accountData[LowPriorityMuteRecord.eventType]
         _ = await perform(.favourite, ["!one"], on: client)
-        _ = try await client.lowPriorityMute?.hasEntry(roomId: "!one")
-        try muteForLowPriority("!mac")
+        log.accountData[LowPriorityMuteEvent.eventType(of: .mac)] =
+            #"{"rooms":{"!mac":{"changed_at":5000,"previous_mode":"all"}},"version":1}"#
 
         let failed = await perform(.favourite, ["!two"], on: client)
 
         XCTAssertEqual(failed, [])
         XCTAssertTrue(hasEntry("!mac"))
+        XCTAssertFalse(hasEntry("!one"))
         XCTAssertFalse(hasEntry("!two"))
+        let own = LowPriorityMuteEvent.eventType(of: .current)
+        XCTAssertEqual(log.accountDataWrites, [own, own])
+        XCTAssertEqual(log.accountData[LowPriorityMuteRecord.eventType], old)
+    }
+
+    /// MATRIX-306: the chat left Low Priority and its entry is still there.
+    /// The user mutes it. The mute is the user's own, so a later Favorite
+    /// does not end it.
+    func testAMuteByHandIsTheUsersOwn() async throws {
+        let client = try await makeClient([FakeSDKRoom("!a", log)])
+        try muteForLowPriority("!a")
+
+        var failed = await perform(.mute, ["!a"], on: client)
+
+        XCTAssertEqual(failed, [])
+        XCTAssertFalse(hasEntry("!a"))
+        failed = await perform(.favourite, ["!a"], on: client)
+        XCTAssertEqual(failed, [])
+        XCTAssertEqual(log.calls, ["mute !a", "favourite !a true"])
+        XCTAssertEqual(log.modes["!a"], .mute)
     }
 
     // MARK: The pages of the pinned grid
@@ -273,24 +329,18 @@ final class RoomListChatServiceTests: XCTestCase {
 
     private func makeClient(
         _ rooms: [FakeSDKRoom],
-        canWrite: @escaping @MainActor () -> Bool = { true }
+        syncRuns: @escaping @MainActor () -> Bool = { true }
     ) async throws -> MatrixClient {
-        try await FakeSDKClient.makeClient(rooms, log: log, canWrite: canWrite)
-    }
-
-    private var record: LowPriorityMuteRecord {
-        LowPriorityMuteRecord.read(log.accountData[LowPriorityMuteRecord.eventType])
+        try await FakeSDKClient.makeClient(rooms, log: log, syncRuns: syncRuns)
     }
 
     private func hasEntry(_ roomID: String) -> Bool {
-        record.rooms[roomID] != nil
+        log.lowPriorityMuteRecord?.rooms[roomID] != nil
     }
 
-    /// The mute that the Mac sets on a chat in Low Priority.
+    /// The mute that a Mac from before MATRIX-306 set on a chat in Low
+    /// Priority.
     private func muteForLowPriority(_ roomID: String) throws {
-        var record = record
-        record.rooms[roomID] = LowPriorityMuteRecord.Entry(previousMode: .all)
-        log.accountData[LowPriorityMuteRecord.eventType] = try record.jsonString()
-        log.modes[roomID] = .mute
+        try log.muteForLowPriority(roomID)
     }
 }

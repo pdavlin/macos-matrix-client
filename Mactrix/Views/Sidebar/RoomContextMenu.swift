@@ -68,7 +68,13 @@ struct RoomContextMenu: View {
             // a Low Priority chat is always muted, so Unmute is off.
             let isUnmuteBlocked = roomInfo.isMuted && roomInfo.isLowPriority
             Button {
-                Task { await appState.matrixClient?.setMuted(!roomInfo.isMuted, roomIds: [room.id]) }
+                SidebarMute.setMuted(
+                    !roomInfo.isMuted,
+                    roomIds: [room.id],
+                    name: room.room.displayName() ?? "chat",
+                    client: appState.matrixClient,
+                    windowState: windowState
+                )
             } label: {
                 if roomInfo.isMuted {
                     Label("Unmute", systemImage: "bell")

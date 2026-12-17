@@ -1,7 +1,8 @@
 import Foundation
 
 /// The short note a window shows after an inbox action, with its Undo
-/// (MATRIX-206): "Archived Alice · Undo".
+/// (MATRIX-206): "Archived Alice · Undo". When the action failed, the note
+/// says so and has no Undo (MATRIX-306).
 public struct InboxNotice: Identifiable, Equatable, Sendable {
     /// How long the note stays.
     public static let duration: Duration = .seconds(6)
@@ -11,9 +12,10 @@ public struct InboxNotice: Identifiable, Equatable, Sendable {
     /// The note's text.
     public var message: String
     /// The states the action replaced, by room ID. Undo writes them back.
-    public var undoStates: [String: InboxRoomState]
+    /// Nil: the action changed nothing.
+    public var undoStates: [String: InboxRoomState]?
 
-    public init(id: UUID = UUID(), message: String, undoStates: [String: InboxRoomState]) {
+    public init(id: UUID = UUID(), message: String, undoStates: [String: InboxRoomState]?) {
         self.id = id
         self.message = message
         self.undoStates = undoStates
@@ -22,6 +24,14 @@ public struct InboxNotice: Identifiable, Equatable, Sendable {
     /// The note after archiving the chat named `chatName`.
     public static func archived(_ chatName: String, undoStates: [String: InboxRoomState]) -> InboxNotice {
         InboxNotice(message: "Archived \(chatName)", undoStates: undoStates)
+    }
+
+    /// The note when the server did not take the change (MATRIX-306): "Could
+    /// not archive Alice".
+    ///
+    /// - Parameter action: the words after "Could not".
+    public static func failed(_ action: String) -> InboxNotice {
+        InboxNotice(message: "Could not \(action)", undoStates: nil)
     }
 
     /// The note after snoozing a chat (MATRIX-207). `when` is

@@ -36,7 +36,7 @@ public struct MuteCommand: Equatable {
     public let isUnmuteBlocked: Bool
     private let windowState: WindowState
     private let target: @MainActor (WindowState) -> Target?
-    private let perform: @MainActor (Target) -> Void
+    private let perform: @MainActor (Target, WindowState) -> Void
 
     /// Nil when the window has no chat to act on.
     ///
@@ -44,12 +44,12 @@ public struct MuteCommand: Equatable {
     ///   - windowState: the window.
     ///   - target: the chat the command acts on in a window, or nil. It is
     ///     read now for the title, and again each time the command runs.
-    ///   - perform: mutes or unmutes a chat.
+    ///   - perform: mutes or unmutes a chat in the window.
     @MainActor
     public init?(
         windowState: WindowState,
         target: @escaping @MainActor (WindowState) -> Target?,
-        perform: @escaping @MainActor (Target) -> Void
+        perform: @escaping @MainActor (Target, WindowState) -> Void
     ) {
         guard let current = target(windowState) else { return nil }
         self.isMuted = current.isMuted
@@ -65,7 +65,7 @@ public struct MuteCommand: Equatable {
     @MainActor
     public func toggle() {
         guard let current = target(windowState), !current.isUnmuteBlocked else { return }
-        perform(current)
+        perform(current, windowState)
     }
 
     public static func == (lhs: MuteCommand, rhs: MuteCommand) -> Bool {

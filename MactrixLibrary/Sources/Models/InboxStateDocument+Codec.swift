@@ -2,19 +2,20 @@ import Foundation
 
 // MATRIX-206: the JSON codec of the inbox-state account data. The wire
 // format is in `InboxStateDocument`'s comment. Fields this build does not
-// know are kept, at the top level and in each room entry, so a newer build's
-// fields survive a write from this one.
+// know are kept, at the top level, in each room entry, and in each room's
+// stamps, so a newer build's fields survive a write from this one.
 
 private enum InboxStateKey {
     static let version = "version"
     static let rooms = "rooms"
+    static let stamps = "stamps"
     static let archivedAt = "archived_at"
     static let snoozedUntil = "snoozed_until"
     static let snoozedAt = "snoozed_at"
     static let remindAt = "remind_at"
     static let remindSetAt = "remind_set_at"
 
-    static let documentKeys: Set<String> = [version, rooms]
+    static let documentKeys: Set<String> = [version, rooms, stamps]
     static let roomKeys: Set<String> = [archivedAt, snoozedUntil, snoozedAt, remindAt, remindSetAt]
 }
 
@@ -64,11 +65,45 @@ private struct StoredInboxRoom: Codable {
     }
 
     static func date(milliseconds: Int64) -> Date {
-        Date(timeIntervalSince1970: TimeInterval(milliseconds) / 1000)
+        InboxRoomState.date(milliseconds: milliseconds)
     }
 
     static func milliseconds(of date: Date) -> Int64 {
         InboxRoomState.milliseconds(of: date)
+    }
+}
+
+/// The stamps of one room on the wire: the known parts plus the ones this
+/// build does not know.
+private struct StoredInboxStamps: Codable {
+    var stamps: [InboxRegister: Int64]
+    var unknown: [String: JSONValue]
+
+    init(stamps: [InboxRegister: Int64], unknown: [String: JSONValue]) {
+        self.stamps = stamps
+        self.unknown = unknown
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: AnyCodingKey.self)
+        (stamps, unknown) = ([:], [:])
+        for key in container.allKeys {
+            if let register = InboxRegister(rawValue: key.stringValue) {
+                stamps[register] = try container.decode(Int64.self, forKey: key)
+            } else {
+                unknown[key.stringValue] = try container.decode(JSONValue.self, forKey: key)
+            }
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: AnyCodingKey.self)
+        for (key, value) in unknown {
+            try container.encode(value, forKey: AnyCodingKey(key))
+        }
+        for (register, stamp) in stamps {
+            try container.encode(stamp, forKey: AnyCodingKey(register.rawValue))
+        }
     }
 }
 
@@ -80,6 +115,7 @@ extension InboxStateDocument: Codable {
         let version = try container.decodeIfPresent(Int.self, forKey: AnyCodingKey(InboxStateKey.version))
             ?? Self.currentVersion
         let stored = try container.decodeIfPresent([String: StoredInboxRoom].self, forKey: AnyCodingKey(InboxStateKey.rooms)) ?? [:]
+        let stamps = try container.decodeIfPresent([String: StoredInboxStamps].self, forKey: AnyCodingKey(InboxStateKey.stamps)) ?? [:]
         var unknown: [String: JSONValue] = [:]
         for key in container.allKeys where !InboxStateKey.documentKeys.contains(key.stringValue) {
             unknown[key.stringValue] = try container.decode(JSONValue.self, forKey: key)
@@ -87,6 +123,8 @@ extension InboxStateDocument: Codable {
         self.init(
             version: version,
             rooms: stored.mapValues(\.state),
+            stamps: stamps.mapValues(\.stamps),
+            unknownStamps: stamps.mapValues(\.unknown),
             unknownFields: unknown,
             roomUnknownFields: stored.mapValues(\.unknownFields)
         )
@@ -99,10 +137,17 @@ extension InboxStateDocument: Codable {
         }
         try container.encode(version, forKey: AnyCodingKey(InboxStateKey.version))
         var stored: [String: StoredInboxRoom] = [:]
-        for (roomId, state) in rooms {
-            stored[roomId] = StoredInboxRoom(state: state, unknownFields: roomUnknownFields[roomId] ?? [:])
+        for roomId in Set(rooms.keys).union(roomUnknownFields.keys) {
+            stored[roomId] = StoredInboxRoom(state: state(of: roomId), unknownFields: roomUnknownFields[roomId] ?? [:])
         }
         try container.encode(stored, forKey: AnyCodingKey(InboxStateKey.rooms))
+        var storedStamps: [String: StoredInboxStamps] = [:]
+        for roomId in Set(stamps.keys).union(unknownStamps.keys) {
+            storedStamps[roomId] = StoredInboxStamps(stamps: stamps[roomId] ?? [:], unknown: unknownStamps[roomId] ?? [:])
+        }
+        if !storedStamps.isEmpty {
+            try container.encode(storedStamps, forKey: AnyCodingKey(InboxStateKey.stamps))
+        }
     }
 
     /// The content to write. Keys are sorted so equal documents encode to
@@ -157,52 +202,5 @@ public enum InboxStateReadResult: Equatable, Sendable {
         case let .parsed(document): document.isWritable ? document : nil
         case .unreadable: nil
         }
-    }
-}
-
-/// Decides whether a read of the inbox-state account data is current
-/// (MATRIX-206). The same design as `MergedChatEchoGate`: after a write the
-/// store holds the old event until sync brings the new one back, so the
-/// gate keeps the written document until a read returns it or `timeout`
-/// passes.
-public struct InboxStateEchoGate: Sendable {
-    public static let defaultTimeout: TimeInterval = 30
-
-    private var pending: (document: InboxStateDocument, deadline: Date)?
-    private let timeout: TimeInterval
-
-    public init(timeout: TimeInterval = Self.defaultTimeout) {
-        self.timeout = timeout
-    }
-
-    /// A write of `document` was sent at `now`.
-    public mutating func didWrite(_ document: InboxStateDocument, now: Date = .now) {
-        pending = (document, now.addingTimeInterval(timeout))
-    }
-
-    /// The document a write must start from while an echo is pending, or nil
-    /// when the store is current.
-    public mutating func pendingDocument(now: Date = .now) -> InboxStateDocument? {
-        guard let pending else { return nil }
-        if now >= pending.deadline {
-            self.pending = nil
-            return nil
-        }
-        return pending.document
-    }
-
-    /// Filters a read: the result to adopt, or nil to keep the written
-    /// document because its echo has not arrived.
-    public mutating func accept(_ read: InboxStateReadResult, now: Date = .now) -> InboxStateReadResult? {
-        guard let pending else { return read }
-        if case let .parsed(document) = read, document == pending.document {
-            self.pending = nil
-            return read
-        }
-        if now >= pending.deadline {
-            self.pending = nil
-            return read
-        }
-        return nil
     }
 }

@@ -277,6 +277,8 @@ Tooling
   background and shows the sync line (MATRIX-242).
 - The app icon badge counts unread chats. The inbox activity rule runs on
   the Mac only, and the phone reads the inbox state (MATRIX-244, 248).
+  Each kind of device has its own inbox and mute events, and every device
+  merges them (MATRIX-306). The phone does not write the inbox state yet.
 - Every chat is reachable (MATRIX-247). Thread chip, thread screen, and the
   Slack reply rule (MATRIX-245, 246).
 - Reactions work (MATRIX-249). Edit and delete own messages (MATRIX-252).

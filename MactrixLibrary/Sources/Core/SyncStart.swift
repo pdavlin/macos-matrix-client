@@ -87,16 +87,14 @@ struct SyncStart {
         try await step { await session.dockBadge.start(roomListService: roomListService, labels: session.labels) }
 
         // MATRIX-273: a Low Priority room also gets the server mute. The
-        // reconcile runs on the Mac only. iOS writes the record for Favorite
-        // (MATRIX-305), and only while sync runs, so it has the Mac's entries.
+        // reconcile runs on the Mac only.
         if session.lowPriorityMute == nil {
+            let controller = LowPriorityMuteController(
+                client: client,
+                waitForCurrentStore: { [weak session] in await session?.waitForCurrentStore() ?? false }
+            )
             #if os(macOS)
-                let controller = LowPriorityMuteController(client: client)
                 controller.startReconciling(session.dockBadge.unreadChats)
-            #else
-                let controller = LowPriorityMuteController(client: client) { [weak session] in
-                    session?.syncState == .running
-                }
             #endif
             session.lowPriorityMute = controller
         }
@@ -268,8 +266,8 @@ struct SyncStart {
     /// MATRIX-206: inbox states are read the same way as labels. Archived
     /// chats do not count in the Dock badge, and the tracker's unread changes
     /// drive the rule that moves a chat back to the Inbox.
-    /// The rule writes the inbox state, so it runs on the Mac only: one
-    /// writer for the account data. The phone reads (MATRIX-248 row).
+    /// The rule writes the inbox state, so it runs on the Mac only. The phone
+    /// reads the merged states and writes none yet (MATRIX-306).
     private func readInbox() async throws {
         if session.inbox == nil {
             #if os(macOS)
@@ -277,9 +275,12 @@ struct SyncStart {
             #else
                 let appliesRule = false
             #endif
-            let model = InboxStateModel(client: client, appliesActivityRule: appliesRule) { [weak session] in
-                session?.mergedChats?.document ?? MergedChatDocument()
-            }
+            let model = InboxStateModel(
+                client: client,
+                appliesActivityRule: appliesRule,
+                waitForFirstSync: { [weak session] in await session?.waitForFirstSync() ?? false },
+                mergedChats: { [weak session] in session?.mergedChats?.document ?? MergedChatDocument() }
+            )
             #if os(macOS)
                 model.startWatching(session.dockBadge.unreadChats)
             #endif

@@ -7,7 +7,10 @@ import Foundation
 /// Archive and snooze exclude each other: each action clears the other. A
 /// reminder is independent of both.
 public struct InboxRoomState: Equatable, Sendable {
-    /// When the room was archived. Nil when it is not archived.
+    /// The archive ends with a message from another person after this time.
+    /// Nil when the room is not archived. This time and the two "set" times
+    /// below are just after the newest event that the device knew
+    /// (`InboxStateDocument.seenTime(latestActivity:now:)`).
     public var archivedAt: Date?
     /// When the snooze ends. Nil when the room is not snoozed.
     public var snoozedUntil: Date?
@@ -44,12 +47,15 @@ public struct InboxRoomState: Equatable, Sendable {
         Int64((date.timeIntervalSince1970 * 1000).rounded())
     }
 
+    static func date(milliseconds: Int64) -> Date {
+        Date(timeIntervalSince1970: TimeInterval(milliseconds) / 1000)
+    }
+
     /// Every time rounded to whole milliseconds, so a state equals itself
-    /// after a round trip through the wire format (the echo gate compares
-    /// the written document with the read one).
+    /// after a round trip through the wire format.
     var roundedToMilliseconds: InboxRoomState {
         func round(_ date: Date?) -> Date? {
-            date.map { Date(timeIntervalSince1970: TimeInterval(Self.milliseconds(of: $0)) / 1000) }
+            date.map { Self.date(milliseconds: Self.milliseconds(of: $0)) }
         }
         return InboxRoomState(
             archivedAt: round(archivedAt),
@@ -95,8 +101,18 @@ public enum InboxPlacement: String, Sendable, CaseIterable {
 /// has one entry per member room, and every action writes all members, so
 /// the merged chat acts as one chat. Fields this build does not know are
 /// kept through a read-modify-write.
+///
+/// MATRIX-306: the Mac, the iPhone, and the iPad each write their own event
+/// (`eventType(of:)`), and the states to show are the merged ones
+/// (`InboxStateReplicas`). The top-level `stamps` hold the time of the last
+/// change of each part, and a stamp with no state is a removal:
+///
+///     "stamps": {"!a:davlin.io": {"placement": 1763500000000, "reminder": 1763500000000}}
+///
+/// The stamps are not in `rooms`: a build from before them drops an entry
+/// with no state there, and keeps a top-level field that it does not know.
 public struct InboxStateDocument: Equatable, Sendable {
-    /// The global account-data event type.
+    /// The global account-data event type of the Mac.
     public static let eventType = "io.davlin.matrixclient.inbox_state"
 
     /// The schema version this build writes.
@@ -105,10 +121,19 @@ public struct InboxStateDocument: Equatable, Sendable {
     public var version: Int
     /// The rooms with a state. Never holds an empty state.
     public private(set) var rooms: [String: InboxRoomState]
+    /// The last change of each part of a room, in milliseconds. Never holds
+    /// an empty dictionary.
+    var stamps: [String: [InboxRegister: Int64]] = [:]
+    /// Stamps of each room that this build does not know, by room ID: a newer
+    /// build has one more part. Never holds an empty dictionary.
+    var unknownStamps: [String: [String: JSONValue]] = [:]
     /// Top-level fields this build does not know, written back unchanged.
     var unknownFields: [String: JSONValue]
     /// Fields of each room entry this build does not know, by room ID. Never
-    /// holds an empty dictionary or a room that `rooms` lacks.
+    /// holds an empty dictionary. They go with the room's state, but not when
+    /// the room has an unknown stamp: they can then be the state of a part
+    /// that only a newer build knows, and its stamp with no state is a
+    /// removal.
     var roomUnknownFields: [String: [String: JSONValue]]
 
     public init(version: Int = InboxStateDocument.currentVersion, rooms: [String: InboxRoomState] = [:]) {
@@ -121,11 +146,15 @@ public struct InboxStateDocument: Equatable, Sendable {
     init(
         version: Int,
         rooms: [String: InboxRoomState],
+        stamps: [String: [InboxRegister: Int64]],
+        unknownStamps: [String: [String: JSONValue]],
         unknownFields: [String: JSONValue],
         roomUnknownFields: [String: [String: JSONValue]]
     ) {
         self.version = version
         self.rooms = rooms.filter { !$0.value.isEmpty }
+        self.stamps = stamps.filter { !$0.value.isEmpty }
+        self.unknownStamps = unknownStamps.filter { !$0.value.isEmpty }
         self.unknownFields = unknownFields
         self.roomUnknownFields = roomUnknownFields
         prune()
@@ -194,7 +223,9 @@ public struct InboxStateDocument: Equatable, Sendable {
     public mutating func set(_ state: InboxRoomState, for roomId: String) {
         if state.isEmpty {
             rooms.removeValue(forKey: roomId)
-            roomUnknownFields.removeValue(forKey: roomId)
+            if unknownStamps[roomId] == nil {
+                roomUnknownFields.removeValue(forKey: roomId)
+            }
         } else {
             rooms[roomId] = state.roundedToMilliseconds
         }
@@ -224,7 +255,9 @@ public struct InboxStateDocument: Equatable, Sendable {
     }
 
     private mutating func prune() {
-        roomUnknownFields = roomUnknownFields.filter { rooms[$0.key] != nil && !$0.value.isEmpty }
+        roomUnknownFields = roomUnknownFields.filter { roomId, fields in
+            !fields.isEmpty && (rooms[roomId] != nil || unknownStamps[roomId] != nil)
+        }
     }
 }
 
@@ -259,16 +292,16 @@ public struct InboxActivity: Equatable, Sendable {
 }
 
 public extension InboxStateDocument {
-    /// The time an action (archive, snooze, reminder) stores: `now`, or one
-    /// millisecond after the chat's latest event when that is later.
+    /// The time an action (archive, snooze, reminder) stores for a room: one
+    /// millisecond after the newest event that this device knows, or `now`
+    /// for a room with no known event.
     ///
-    /// The rules compare the action time with a server timestamp. A sender
-    /// whose server clock runs ahead of this Mac would otherwise make the
-    /// message the user just archived count as new, and undo the archive at
-    /// once.
-    static func actionTime(now: Date, latestActivity: Date?) -> Date {
-        guard let latestActivity, latestActivity >= now else { return now }
-        return latestActivity.addingTimeInterval(0.001)
+    /// MATRIX-306: it was the time of the action. A device that just opened
+    /// can show an old list, and a message that came before the archive but
+    /// was not on the screen then stayed hidden. The times of the messages
+    /// are the server's, so the clock of this device does not matter.
+    static func seenTime(latestActivity: Date?, now: Date) -> Date {
+        latestActivity?.addingTimeInterval(0.001) ?? now
     }
 
     /// Applies a room's latest event to the inbox state (MATRIX-206,

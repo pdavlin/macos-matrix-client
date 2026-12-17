@@ -27,6 +27,12 @@ struct InboxNoticeSnapshotTests {
         assertSnapshot(of: snapshot(of: InboxNoticeToast(message: "Archived Alice") {}), as: .scaledImage)
     }
 
+    /// MATRIX-306: an action that failed has no Undo.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil))
+    func failedNote() {
+        assertSnapshot(of: snapshot(of: InboxNoticeToast(message: "Could not archive Alice", undo: nil)), as: .scaledImage)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil))
     func longNameTruncates() {
         let toast = InboxNoticeToast(message: "Archived Release planning and the notarization queue backlog") {}

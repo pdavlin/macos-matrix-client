@@ -145,7 +145,8 @@ public extension MatrixClient {
     /// failure is logged and the other rooms still change.
     ///
     /// MATRIX-273: Unmute skips a Low Priority room, which is always muted
-    /// (`LowPriorityMuteController`).
+    /// (`LowPriorityMuteController`). MATRIX-306: Mute makes the mute the
+    /// user's own (`LowPriorityMuteController.forgetEntry(roomId:)`).
     ///
     /// - Parameters:
     ///   - muted: true to mute.
@@ -161,8 +162,13 @@ public extension MatrixClient {
         for roomId in roomIds {
             do {
                 guard let room = try client.getRoom(roomId: roomId) else { continue }
-                if !muted, await isLowPriority(roomId: roomId) {
+                let isLowPriority = await isLowPriority(roomId: roomId)
+                if !muted, isLowPriority {
                     Logger.mergedChats.info("unmute skips low priority room \(roomId, privacy: .public)")
+                    continue
+                }
+                if muted, !isLowPriority, let lowPriorityMute, await !lowPriorityMute.forgetEntry(roomId: roomId).value {
+                    failed.append(roomId)
                     continue
                 }
                 if muted {

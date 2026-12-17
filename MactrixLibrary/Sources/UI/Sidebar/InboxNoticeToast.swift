@@ -8,9 +8,10 @@ import SwiftUI
 /// scrolls (CLAUDE.md hard rule 2).
 public struct InboxNoticeToast: View {
     let message: String
-    let undo: () -> Void
+    let undo: (() -> Void)?
 
-    public init(message: String, undo: @escaping () -> Void) {
+    /// - Parameter undo: nil for a note with no Undo button.
+    public init(message: String, undo: (() -> Void)?) {
         self.message = message
         self.undo = undo
     }
@@ -22,9 +23,11 @@ public struct InboxNoticeToast: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 0)
-            Button("Undo", action: undo)
-                .buttonStyle(.borderless)
-                .font(.system(size: 12, weight: .semibold))
+            if let undo {
+                Button("Undo", action: undo)
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 12, weight: .semibold))
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

@@ -10,36 +10,23 @@ struct LowPriorityMuteTests {
     // MARK: Record
 
     @Test
-    func aMissingOrUnreadableRecordIsEmpty() {
-        #expect(LowPriorityMuteRecord.read(nil) == LowPriorityMuteRecord())
-        #expect(LowPriorityMuteRecord.read("not json") == LowPriorityMuteRecord())
-        #expect(LowPriorityMuteRecord.read("{\"rooms\":{\"!a\":{\"previous_mode\":\"loud\"}}}") == LowPriorityMuteRecord())
+    func aMissingRecordIsEmptyAndAnUnreadableOneThrows() throws {
+        #expect(try LowPriorityMuteRecord.read(nil) == LowPriorityMuteRecord())
+        #expect(throws: (any Error).self) { try LowPriorityMuteRecord.read("not json") }
+        #expect(throws: (any Error).self) { try LowPriorityMuteRecord.read(#"{"rooms":{"!a":{"previous_mode":"loud"}}}"#) }
     }
 
     @Test
-    func theRecordReadsTheStoredShape() {
+    func theRecordReadsTheStoredShape() throws {
         let json = """
         {"rooms":{"!a:davlin.io":{"previous_mode":"all"},
         "!b:davlin.io":{"previous_mode":"mentions"},"!c:davlin.io":{"previous_mode":"default"}}}
         """
-        let record = LowPriorityMuteRecord.read(json)
-        #expect(record.rooms == [
+        #expect(try LowPriorityMuteRecord.read(json).rooms == [
             "!a:davlin.io": Entry(previousMode: .all),
             "!b:davlin.io": Entry(previousMode: .mentions),
             "!c:davlin.io": Entry(previousMode: .default),
         ])
-    }
-
-    @Test
-    func theRecordWritesSortedKeysAndReadsBack() throws {
-        let record = LowPriorityMuteRecord(rooms: [
-            "!b:davlin.io": Entry(previousMode: .default),
-            "!a:davlin.io": Entry(previousMode: .mentions),
-        ])
-        let json = try record.jsonString()
-        #expect(json == "{\"rooms\":{\"!a:davlin.io\":{\"previous_mode\":\"mentions\"},\"!b:davlin.io\":{\"previous_mode\":\"default\"}}}")
-        #expect(LowPriorityMuteRecord.read(json) == record)
-        #expect(LowPriorityMuteRecord.eventType == "io.davlin.round.low_priority_mute")
     }
 
     // MARK: Rule: into Low Priority

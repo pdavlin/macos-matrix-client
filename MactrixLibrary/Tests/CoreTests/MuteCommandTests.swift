@@ -48,7 +48,7 @@ struct MuteCommandTests {
             MuteCommand(
                 windowState: windowState,
                 target: { self.target(in: $0) },
-                perform: { self.toggle($0) }
+                perform: { target, _ in self.toggle(target) }
             )
         }
     }

@@ -4,8 +4,21 @@ import SwiftUI
 
 // MATRIX-272: File > Mute Chat for the selected chat. The row menus have
 // their own Mute item (`RoomContextMenu`, `MergedChatContextMenu`). Every
-// entry point calls `MatrixClient.setMuted(_:roomIds:)`: the room's
-// notification mode on the server, so the mute syncs to every device.
+// entry point calls `SidebarMute.setMuted`: the room's notification mode on
+// the server, so the mute syncs to every device.
+
+@MainActor
+enum SidebarMute {
+    /// Mutes or unmutes the chat. The window shows a note when a room did
+    /// not change (MATRIX-306), as it does for Archive.
+    static func setMuted(_ muted: Bool, roomIds: [String], name: String, client: MatrixClient?, windowState: WindowState) {
+        guard let client else { return }
+        Task {
+            guard await !client.setMuted(muted, roomIds: roomIds).isEmpty else { return }
+            windowState.inboxNotice = .failed("\(muted ? "mute" : "unmute") \(name)")
+        }
+    }
+}
 
 extension FocusedValues {
     /// The key window's Mute command, published by `MuteCommandPublisher`.
@@ -31,8 +44,10 @@ struct MuteCommandPublisher: ViewModifier {
             target: { [appState] windowState in
                 Self.target(client: appState.matrixClient, windowState: windowState)
             },
-            perform: { [appState] target in
-                Task { await appState.matrixClient?.setMuted(!target.isMuted, roomIds: target.roomIds) }
+            perform: { [appState] target, windowState in
+                let client = appState.matrixClient
+                let name = windowState.chatSelection.map { SidebarInbox.name(of: $0, client: client) } ?? "chat"
+                SidebarMute.setMuted(!target.isMuted, roomIds: target.roomIds, name: name, client: client, windowState: windowState)
             }
         )
     }

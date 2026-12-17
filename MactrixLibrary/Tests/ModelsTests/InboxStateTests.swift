@@ -76,18 +76,6 @@ struct InboxStateTests {
         #expect(read.writableBase == nil)
     }
 
-    @Test
-    func echoGateAcceptsTheRoundTrippedWrite() throws {
-        var gate = InboxStateEchoGate()
-        var document = InboxStateDocument()
-        document.archive(["!a"], at: Date(timeIntervalSince1970: 1_800_000_000.123_456))
-        gate.didWrite(document, now: time(0))
-        #expect(gate.accept(.empty, now: time(0)) == nil)
-        let echo = try InboxStateDocument.read(document.jsonString())
-        #expect(gate.accept(echo, now: time(0)) == echo)
-        #expect(gate.pendingDocument(now: time(0)) == nil)
-    }
-
     // MARK: Archive and unarchive
 
     @Test
@@ -140,11 +128,32 @@ struct InboxStateTests {
 
     // MARK: Action time
 
+    /// MATRIX-306: the newest event that the device knows, and not the clock.
     @Test
-    func actionTimeIsNowUnlessTheLatestEventIsLater() {
-        #expect(InboxStateDocument.actionTime(now: time(0), latestActivity: nil) == time(0))
-        #expect(InboxStateDocument.actionTime(now: time(0), latestActivity: time(-5)) == time(0))
-        #expect(InboxStateDocument.actionTime(now: time(0), latestActivity: time(1)) > time(1))
+    func seenTimeIsJustAfterTheNewestKnownEvent() {
+        #expect(InboxStateDocument.seenTime(latestActivity: nil, now: time(0)) == time(0))
+        #expect(InboxStateDocument.seenTime(latestActivity: time(-5), now: time(0)) == time(-5).addingTimeInterval(0.001))
+        #expect(InboxStateDocument.seenTime(latestActivity: time(1), now: time(0)) > time(1))
+    }
+
+    /// A bridge sends a message late, with its old server time.
+    ///
+    /// - Newer than the newest message that the device knew at the archive:
+    ///   the user did not see it, so the chat comes back, also when the time
+    ///   is before the archive.
+    /// - Older than that message: the chat stays archived. The user sees the
+    ///   message in the Archived list only, with its unread mark.
+    @Test
+    func aLateBridgedMessageBringsTheChatBackOnlyWhenItIsNewerThanWhatTheUserSaw() {
+        let known = time(-60)
+        var document = InboxStateDocument()
+        document.archive(["!a"], at: InboxStateDocument.seenTime(latestActivity: known, now: time(0)))
+
+        document.applyActivity(InboxActivity(timestamp: time(-90), isOwn: false), in: "!a", merges: Self.merges)
+        #expect(document.placement(of: "!a") == .archived)
+
+        document.applyActivity(InboxActivity(timestamp: time(-30), isOwn: false), in: "!a", merges: Self.merges)
+        #expect(document.placement(of: "!a") == .inbox)
     }
 
     // MARK: Activity rule

@@ -18,7 +18,7 @@ struct InboxStateModelTests {
         var archived = InboxStateDocument()
         archived.archive([Self.room], at: Self.archivedAt)
         let client = FakeClient(noHandle: .init())
-        client.stored = try archived.jsonString()
+        client.stored[InboxStateDocument.eventType] = try archived.jsonString()
         client.silence = silence
         return client
     }
@@ -50,7 +50,7 @@ struct InboxStateModelTests {
         #expect(client.writes.count == 1)
         endSilence.finish()
         await rule.value
-        await action.value
+        #expect(await action.value)
 
         #expect(client.writes.count == 2)
         let first = InboxStateDocument.read(client.writes.first).document
@@ -61,19 +61,19 @@ struct InboxStateModelTests {
 }
 
 private final class FakeClient: Client, @unchecked Sendable {
-    nonisolated(unsafe) var stored: String?
+    nonisolated(unsafe) var stored: [String: String] = [:]
     nonisolated(unsafe) var writes: [String] = []
     nonisolated(unsafe) var silence: AsyncStream<Void>!
 
-    override func accountData(eventType _: String) async throws -> String? {
-        stored
+    override func accountData(eventType: String) async throws -> String? {
+        stored[eventType]
     }
 
     @MainActor
-    override func setAccountData(eventType _: String, content: String) async throws {
+    override func setAccountData(eventType: String, content: String) async throws {
         writes.append(content)
         for await _ in silence {}
-        stored = content
+        stored[eventType] = content
     }
 
     override func getRoom(roomId _: String) throws -> MatrixRustSDK.Room? {

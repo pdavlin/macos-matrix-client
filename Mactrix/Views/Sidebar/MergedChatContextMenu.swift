@@ -87,7 +87,13 @@ struct MergedChatContextMenu: View {
         // skips the Low Priority members (`MatrixClient.setMuted`).
         let isUnmuteBlocked = isMuted && appState.matrixClient?.isLowPriority(roomIds: memberRoomIds) == true
         Button {
-            Task { await appState.matrixClient?.setMuted(!isMuted, roomIds: memberRoomIds) }
+            SidebarMute.setMuted(
+                !isMuted,
+                roomIds: memberRoomIds,
+                name: merged.merge.name,
+                client: appState.matrixClient,
+                windowState: windowState
+            )
         } label: {
             if isMuted {
                 Label("Unmute", systemImage: "bell")

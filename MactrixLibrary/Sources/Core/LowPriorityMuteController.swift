@@ -19,12 +19,10 @@ import OSLog
 /// twice at once, and the reconcile never runs in the middle of the action.
 ///
 /// The reconcile runs on the Mac only (`startReconciling(_:)`), because
-/// another client can set or remove the tag. MATRIX-305: the record has two
-/// writers. Favorite on iOS takes a chat out of Low Priority and removes its
-/// entry. The record is one account data event, so a write from an old copy
-/// can remove an entry of the other device. To make that rare, iOS writes
-/// only while sync runs (`canWrite`), and each write starts from the newest
-/// local record. MATRIX-306 merges the two writers.
+/// another client can set or remove the tag. MATRIX-305: Favorite on iOS
+/// takes a chat out of Low Priority and removes its entry. MATRIX-306: each
+/// kind of device writes its own event, and the record is the merge of all
+/// of them (`LowPriorityMuteReplicas`).
 ///
 /// The reconcile watches the Dock badge tracker
 /// (`UnreadChatsTracker`), which already holds each room's tag and mute, and
@@ -42,11 +40,15 @@ public final class LowPriorityMuteController {
     struct SyncDoesNotRun: Error {}
 
     private let client: ClientProtocol
-    /// Whether the record can be written now. Always on the Mac; on iOS,
-    /// while sync runs.
-    private let canWrite: @MainActor () -> Bool
-    /// Holds a written record until the local store returns it.
-    private var echoGate = AccountDataEchoGate<LowPriorityMuteRecord>()
+    private let device: DeviceKind
+    /// Whether the store has the newest mode and record
+    /// (`MatrixClient.waitForCurrentStore(timeout:)`).
+    private let waitForCurrentStore: @MainActor () async -> Bool
+    /// Waits for a change of the other device to come with sync.
+    private let waitForSync: @MainActor () async -> Void
+    /// The records of all devices, with this device's last write until the
+    /// local store returns it.
+    private var replicas: LowPriorityMuteReplicas
     private var queue: Task<[String], Never>?
     private weak var tracker: UnreadChatsTracker?
     private var watchGeneration = 0
@@ -54,9 +56,17 @@ public final class LowPriorityMuteController {
     private var seen: [String: SeenState] = [:]
     private var didReconcileAll = false
 
-    init(client: ClientProtocol, canWrite: @escaping @MainActor () -> Bool = { true }) {
+    init(
+        client: ClientProtocol,
+        device: DeviceKind = .current,
+        waitForCurrentStore: @escaping @MainActor () async -> Bool = { true },
+        waitForSync: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(500)) }
+    ) {
         self.client = client
-        self.canWrite = canWrite
+        self.device = device
+        self.waitForSync = waitForSync
+        self.waitForCurrentStore = waitForCurrentStore
+        replicas = LowPriorityMuteReplicas(device: device)
     }
 
     // MARK: Move to Low Priority
@@ -85,11 +95,36 @@ public final class LowPriorityMuteController {
         try await currentRecord().rooms[roomId] != nil
     }
 
+    /// Removes the entry of a room that the user mutes by hand. The mute is
+    /// then the user's own, and neither the reconcile nor a later Favorite
+    /// ends it. An entry can be there when the room left Low Priority and no
+    /// Mac ran since then. Not for a room in Low Priority.
+    ///
+    /// - Returns: The queued job. False: the entry is still there, so the
+    ///   mute must not be set.
+    func forgetEntry(roomId: String) -> Task<Bool, Never> {
+        let job = enqueue(roomIds: [roomId]) { controller in
+            // With an unreadable event no device ends a mute, so the mute of
+            // the user is safe.
+            guard await (try? controller.currentRecord()) != nil else { return [] }
+            do {
+                try await controller.setEntry(nil, roomId: roomId)
+                return []
+            } catch {
+                Logger.notification.error(
+                    "low priority mute: entry of \(roomId, privacy: .public) not removed: \(String(describing: error), privacy: .public)"
+                )
+                return [roomId]
+            }
+        }
+        return Task { await job.value.isEmpty }
+    }
+
     /// False when a step failed.
     private func applyLowPriority(_ isLowPriority: Bool, roomId: String) async -> Bool {
         do {
             guard let room = try client.getRoom(roomId: roomId) else { return true }
-            guard canWrite() else { throw SyncDoesNotRun() }
+            guard await waitForCurrentStore() else { throw SyncDoesNotRun() }
             Logger.notification.info("low priority=\(isLowPriority, privacy: .public) for \(roomId, privacy: .public)")
             try await room.setIsLowPriority(isLowPriority: isLowPriority, tagOrder: nil)
             try await reconcile(room: room, isLowPriority: isLowPriority)
@@ -114,8 +149,9 @@ public final class LowPriorityMuteController {
     }
 
     /// Checks every listed room again, once, for the room list's first
-    /// catch-up after launch. Later calls (the room list can reach
-    /// `running` again) and calls before `startReconciling(_:)` do nothing.
+    /// catch-up after launch, and once more after a check that had no sync.
+    /// Other calls (the room list reaches `running` again for each sync) and
+    /// calls before `startReconciling(_:)` do nothing.
     public func reconcileAll() {
         guard tracker != nil, !didReconcileAll else { return }
         didReconcileAll = true
@@ -165,6 +201,14 @@ public final class LowPriorityMuteController {
                 hasEntry: record.rooms[roomId] != nil
             )
         }
+        guard !candidates.isEmpty else { return }
+        // MATRIX-306: while sync does not run the store can be old. The room
+        // can have left Low Priority, and the user can have muted it since
+        // then. `reconcileAll()` checks the rooms again when sync runs.
+        guard await waitForCurrentStore() else {
+            didReconcileAll = false
+            return
+        }
         for roomId in candidates.keys.sorted() {
             do {
                 guard let room = try client.getRoom(roomId: roomId) else { continue }
@@ -198,18 +242,41 @@ public final class LowPriorityMuteController {
         case .none:
             return
         case let .mute(previous):
-            try await writeRecord { $0.rooms[roomId] = LowPriorityMuteRecord.Entry(previousMode: previous) }
+            try await setEntry(previous, roomId: roomId)
             try await settings.setRoomNotificationMode(roomId: roomId, mode: .mute)
         case let .restore(previous):
             try await restore(previous, room: room, settings: settings)
-            try await writeRecord { $0.rooms[roomId] = nil }
+            try await setEntry(nil, roomId: roomId)
         case .forget:
-            try await writeRecord { $0.rooms[roomId] = nil }
+            try await setEntry(nil, roomId: roomId)
         }
         Logger.notification.info("low priority mute: \(String(describing: action), privacy: .public) for \(roomId, privacy: .public)")
     }
 
+    /// Gives the room its earlier mode back.
+    ///
+    /// MATRIX-306: the phone's Favorite and the Mac's reconcile can do this
+    /// at the same time. The second one then fails, because the server has no
+    /// mute rule to remove. So after a failure this looks at the mode again,
+    /// when sync had time to bring the change of the other device.
     private func restore(
+        _ previous: LowPriorityMuteRecord.PreviousMode,
+        room: MatrixRustSDK.Room,
+        settings: NotificationSettings
+    ) async throws {
+        do {
+            try await setMode(previous, room: room, settings: settings)
+        } catch {
+            for _ in 0 ..< 3 {
+                await waitForSync()
+                let mode = try await settings.getUserDefinedRoomNotificationMode(roomId: room.id())
+                if mode != .mute { return }
+            }
+            throw error
+        }
+    }
+
+    private func setMode(
         _ previous: LowPriorityMuteRecord.PreviousMode,
         room: MatrixRustSDK.Room,
         settings: NotificationSettings
@@ -232,32 +299,26 @@ public final class LowPriorityMuteController {
 
     // MARK: Record
 
-    /// The newest record: the last write while its echo is pending, else
-    /// the local store. A missing or unreadable event is an empty record.
-    ///
-    /// The echo ends the pending write, so a later change of the other device
-    /// is not hidden behind it.
+    /// The newest record. Throws when an event is unreadable: an empty
+    /// record would make a mute of Low Priority look like the user's own.
     private func currentRecord() async throws -> LowPriorityMuteRecord {
-        do {
-            let stored = try await LowPriorityMuteRecord.read(client.accountData(eventType: LowPriorityMuteRecord.eventType))
-            if echoGate.accept(stored) { return stored }
-            return echoGate.pendingDocument() ?? stored
-        } catch {
-            if let pending = echoGate.pendingDocument() { return pending }
-            throw error
+        var events: [DeviceKind: String] = [:]
+        for kind in DeviceKind.allCases {
+            events[kind] = try await client.accountData(eventType: LowPriorityMuteEvent.eventType(of: kind))
         }
+        try await replicas.read(events, old: client.accountData(eventType: LowPriorityMuteRecord.eventType))
+        return replicas.record
     }
 
-    /// Read-modify-write of the record. Runs inside a job. A change that
-    /// leaves the record as it was writes nothing.
-    private func writeRecord(_ change: (inout LowPriorityMuteRecord) -> Void) async throws {
-        let base = try await currentRecord()
-        var updated = base
-        change(&updated)
-        guard updated != base else { return }
-        guard canWrite() else { throw SyncDoesNotRun() }
-        try await client.setAccountData(eventType: LowPriorityMuteRecord.eventType, content: updated.jsonString())
-        echoGate.didWrite(updated)
+    /// Sets or removes the entry of one room in this device's event. Runs
+    /// inside a job. A change that leaves the record as it was writes nothing.
+    private func setEntry(_ previousMode: LowPriorityMuteRecord.PreviousMode?, roomId: String) async throws {
+        guard try await currentRecord().rooms[roomId]?.previousMode != previousMode else { return }
+        guard await waitForCurrentStore() else { throw SyncDoesNotRun() }
+        _ = try await currentRecord()
+        guard let event = replicas.event(settingPreviousMode: previousMode, of: roomId, now: .now) else { return }
+        try await client.setAccountData(eventType: LowPriorityMuteEvent.eventType(of: device), content: event.jsonString())
+        replicas.didWrite(event)
     }
 
     // MARK: Queue

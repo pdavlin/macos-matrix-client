@@ -17,6 +17,8 @@ final class FakeSDKLog: @unchecked Sendable {
     var modes: [String: RoomNotificationMode] = [:]
     /// The account data by event type.
     var accountData: [String: String] = [:]
+    /// The account data events that were written, in order.
+    var accountDataWrites: [String] = []
 
     /// The most calls that ran at one time.
     var mostAtOneTime = 0
@@ -46,7 +48,7 @@ final class FakeSDKClient: Client, @unchecked Sendable {
     static func makeClient(
         _ rooms: [FakeSDKRoom],
         log: FakeSDKLog,
-        canWrite: @escaping @MainActor () -> Bool = { true }
+        syncRuns: @escaping @MainActor () -> Bool = { true }
     ) async throws -> MatrixClient {
         let url = "http://127.0.0.1:1"
         let sdkClient = try await MatrixClient.builder(for: .known(url: url)).build()
@@ -65,7 +67,7 @@ final class FakeSDKClient: Client, @unchecked Sendable {
         let client = await MatrixClient(storeID: "FakeSDKClient-\(UUID())", storePassphrase: "", client: fake)
         // Not the keychain of the test host.
         client.removeSavedSession = {}
-        client.lowPriorityMute = LowPriorityMuteController(client: fake, canWrite: canWrite)
+        client.lowPriorityMute = LowPriorityMuteController(client: fake, waitForCurrentStore: { syncRuns() }, waitForSync: {})
         return client
     }
 
@@ -87,6 +89,7 @@ final class FakeSDKClient: Client, @unchecked Sendable {
     @MainActor
     override func setAccountData(eventType: String, content: String) async throws {
         log.accountData[eventType] = content
+        log.accountDataWrites.append(eventType)
     }
 
     override func trackRecentlyVisitedRoom(room _: String) async throws {}
