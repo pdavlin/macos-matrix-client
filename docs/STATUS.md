@@ -275,10 +275,17 @@ Tooling
   until it closes. A snooze end or a reminder shows as a notification.
 - The app builds as Round.app (MATRIX-240). iOS stops sync in the
   background and shows the sync line (MATRIX-242).
-- The app icon badge counts unread chats. The inbox activity rule runs on
-  the Mac only, and the phone reads the inbox state (MATRIX-244, 248).
-  Each kind of device has its own inbox and mute events, and every device
-  merges them (MATRIX-306). The phone does not write the inbox state yet.
+- The app icon badge counts unread chats (MATRIX-244).
+- Each kind of device has its own inbox and mute events, and every device
+  merges them (MATRIX-306). With the Mac off, a new message from another
+  person brings an archived or snoozed chat back on the phone while its app
+  is open. After a time with the app closed, the phone can miss a message
+  that has a reaction, a name change, or a topic change after it
+  (MATRIX-314). The chat then comes back when the Mac has synced (after
+  MATRIX-312) or with the next message. The end of a snooze and a due
+  reminder also show the chat on the phone. Only the Mac notifies for them
+  (MATRIX-256). After a wake, the Mac can handle a due time before it reads
+  the changes of the phone (MATRIX-313).
 - Every chat is reachable (MATRIX-247). Thread chip, thread screen, and the
   Slack reply rule (MATRIX-245, 246).
 - Reactions work (MATRIX-249). Edit and delete own messages (MATRIX-252).
@@ -306,10 +313,12 @@ Tooling
   who types. At the accessibility text sizes the favourites are rows with
   a star. The iPad sidebar has the same list with a visible selection.
 - Chat actions on iOS (MATRIX-305): swipe right for Mark as Read or Unread
-  (also a full swipe), swipe left for Mute or Unmute, and a long press on
-  a row or a tile for the same actions and Favorite. An action that fails
-  shows a short message at the bottom of the list. Archive and Snooze come
-  with MATRIX-306.
+  (also a full swipe), swipe left for Archive (also a full swipe), Snooze,
+  and Mute, and a long press on a row or a tile for the same actions and
+  Favorite. The Archived list has Unarchive, and the Snoozed list has Wake.
+  A note with Undo shows after Archive and Snooze (MATRIX-306). An action
+  that fails shows a short message at the bottom of the list, with the
+  reason when another device has a newer version of Round.
 - A merged chat opens as one merged timeline of every member room, with
   the source notes, day dividers, read marker, and back-pagination of the
   Mac. Each message acts on its own member room. The composer shows the

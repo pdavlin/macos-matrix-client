@@ -156,7 +156,7 @@ struct QuickSwitcherContainerView: View {
     /// The inbox items on ⌘K's room rows (MATRIX-206, MATRIX-207). A room in
     /// a merged chat acts for the whole merged chat.
     private func inboxActions(matrixClient: MatrixClient) -> UI.QuickSwitcherInboxActions? {
-        guard matrixClient.inbox?.isEditable == true else { return nil }
+        guard matrixClient.inbox != nil else { return nil }
         return UI.QuickSwitcherInboxActions(
             placement: { matrixClient.inbox?.placement(of: $0) ?? .inbox },
             remindAt: { matrixClient.inbox?.remindAt(of: $0) },

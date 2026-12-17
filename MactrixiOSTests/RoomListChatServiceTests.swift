@@ -302,7 +302,7 @@ final class RoomListChatServiceTests: XCTestCase {
     // MARK: - Helpers
 
     private func perform(_ action: RoomListAction, _ roomIDs: [String], on client: MatrixClient) async -> [String] {
-        await RoomListChatService.live(client).perform(RoomListActionRequest(action: action, roomIDs: roomIDs))
+        await RoomListChatService.run(RoomListActionRequest(action: action, roomIDs: roomIDs), on: client)
     }
 
     private func states(_ states: UnreadChatState...) -> [String: UnreadChatState] {
@@ -342,5 +342,60 @@ final class RoomListChatServiceTests: XCTestCase {
     /// Priority.
     private func muteForLowPriority(_ roomID: String) throws {
         try log.muteForLowPriority(roomID)
+    }
+}
+
+// MARK: - Archive and Snooze (MATRIX-306)
+
+extension RoomListChatServiceTests {
+    /// A merged chat is one write, and Undo is one more.
+    func testArchiveOfAMergedChatIsOneWrite() async throws {
+        let client = try await makeClient([FakeSDKRoom("!a", log), FakeSDKRoom("!b", log)])
+        let sdkClient = try XCTUnwrap(client.client)
+        let inbox = InboxStateModel(client: sdkClient, device: .iphone) { MergedChatDocument() }
+        client.inbox = inbox
+        let service = RoomListChatService.live(client)
+
+        let note = await service.perform(RoomListActionRequest(action: .inbox(.archive), roomIDs: ["!a", "!b"]), "Maya")
+
+        XCTAssertEqual(note?.message, "Archived Maya")
+        XCTAssertEqual(log.accountDataWrites, ["io.davlin.matrixclient.inbox_state.iphone"])
+        XCTAssertEqual(inbox.hiddenRoomIds, ["!a", "!b"])
+
+        let failure = try await service.undo(XCTUnwrap(note?.undo))
+        XCTAssertNil(failure)
+        XCTAssertEqual(log.accountDataWrites.count, 2)
+        XCTAssertEqual(inbox.hiddenRoomIds, [])
+    }
+
+    func testAnArchiveBeforeTheStatesAreReadFails() async throws {
+        let client = try await makeClient([FakeSDKRoom("!a", log)])
+        let request = RoomListActionRequest(action: .inbox(.archive), roomIDs: ["!a"])
+        let note = await RoomListChatService.live(client).perform(request, "Maya")
+        XCTAssertEqual(note?.message, "Could not archive Maya")
+        XCTAssertEqual(note?.isFailure, true)
+    }
+
+    /// Favorite must first end the Low Priority mute, and a newer Mac wrote
+    /// the mute record.
+    func testAFavouriteThatANewerEventStopsTellsWhy() async throws {
+        let client = try await makeClient([FakeSDKRoom("!low", log, isLowPriority: true)])
+        let type = LowPriorityMuteEvent.eventType(of: .mac)
+        log.accountData[type] = #"{"rooms":{},"version":2}"#
+        let request = RoomListActionRequest(action: .favourite, roomIDs: ["!low"])
+        let service = RoomListChatService.live(client)
+
+        let message = await service.perform(request, "Maya")?.message
+        let device = DeviceKind.current == .iphone ? "iPhone" : "iPad"
+        XCTAssertEqual(
+            message,
+            "Could not add Maya to Favorites. Your Mac has a newer version of Round. Update Round on this \(device)."
+        )
+
+        // Another cause: no reason.
+        log.accountData[type] = nil
+        log.failing = ["favourite !low"]
+        let other = await service.perform(request, "Maya")?.message
+        XCTAssertEqual(other, "Could not add Maya to Favorites")
     }
 }

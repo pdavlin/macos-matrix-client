@@ -52,6 +52,23 @@ public extension InboxStateModel {
 }
 
 extension InboxStateModel {
+    /// MATRIX-306: on the iPhone and the iPad a chat shows again when its
+    /// snooze ends or its reminder is due, with no write. `resolveDue` does
+    /// the rest on the Mac: the write, the unread mark, and the notification.
+    func armShownTimer() {
+        guard device != .mac, document.nextDueDate != shownDueDate else { return }
+        dueTimer?.cancel()
+        shownDueDate = document.nextDueDate
+        dueTimer = shownDueDate.map { next in
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow)))
+                guard !Task.isCancelled, let self else { return }
+                shownDueDate = nil
+                publish()
+            }
+        }
+    }
+
     /// Arms the timer for the next due time. Reads the document inside
     /// Observation tracking, so a change arms it again.
     func armDueTimer() {
@@ -90,7 +107,7 @@ extension InboxStateModel {
     /// 3. Each chat whose write landed is marked unread through the SDK
     ///    (`Room.setUnreadFlag`) and gets one local notification.
     func resolveDue(now: Date) async {
-        guard isEditable else { return }
+        guard problem == nil else { return }
         let candidates = document.dueChats(at: now, merges: merges)
         guard !candidates.isEmpty else { return }
         await checkActivity(roomIds: candidates.flatMap(\.roomIds))

@@ -93,7 +93,7 @@ struct RoomListSyncLine: View {
     let sync: RoomListSync
     /// MATRIX-305: the message of an action that failed. It shows in place
     /// of the line for a short time: with no network the line says "Offline".
-    var actionFailure: LocalizedStringResource?
+    var actionFailure: String?
 
     @State private var isRetrying = false
 
@@ -110,10 +110,11 @@ struct RoomListSyncLine: View {
         }
     }
 
-    private func failureLine(_ text: LocalizedStringResource) -> some View {
+    private func failureLine(_ text: String) -> some View {
         Label {
+            // It can tell the reason too (MATRIX-306).
             Text(text)
-                .lineLimit(2)
+                .lineLimit(6)
         } icon: {
             Image(systemName: "exclamationmark.triangle")
         }

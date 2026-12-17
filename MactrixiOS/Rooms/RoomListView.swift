@@ -32,7 +32,7 @@ struct RoomListView<Item: RoomListItem>: View {
     let isLoading: Bool
     let imageLoader: (any UI.ImageLoader)?
     let selection: Binding<String?>?
-    /// The list's filter, for the empty state.
+    /// The list's filter, for the empty state and the inbox actions.
     var filter: ChatListFilter = .inbox
     /// Loads the next page of rooms. Called when the last row shows.
     var loadMore: (@MainActor () -> Void)?
@@ -159,6 +159,7 @@ struct RoomListView<Item: RoomListItem>: View {
     private func actions(of chat: RoomListChat<Item>) -> RoomListChatActions {
         RoomListChatActions(
             chat: chat,
+            placement: filter.inboxPlacement,
             isOpen: selection?.wrappedValue == chat.id,
             isLowPriority: service.isLowPriority
         )
@@ -244,7 +245,7 @@ struct RoomListChatRow: View, Equatable {
                 }
         }
         .navigationLinkIndicatorVisibility(.hidden)
-        .modifier(RoomListRowActions(actions: actions, perform: perform))
+        .modifier(RoomListRowActions(chatName: model.title, actions: actions, perform: perform))
         .accessibilityIdentifier("roomRow-\(model.id)")
         .modifier(appearance)
     }
@@ -304,11 +305,9 @@ struct RoomListEmptyState: View {
         case .lowPriority:
             empty("No Low Priority Chats", description: "Chats marked as low priority appear here.")
         case .archived:
-            // MATRIX-248: the phone shows the Mac's inbox state; it
-            // has no Archive action of its own.
-            empty("No Archived Chats", description: "Chats you archive on your Mac appear here.")
+            empty("No Archived Chats", description: "Chats you archive appear here.")
         case .snoozed:
-            empty("No Snoozed Chats", description: "Chats you snooze on your Mac appear here.")
+            empty("No Snoozed Chats", description: "Chats you snooze appear here.")
         case .inbox, .unanswered, .drafts, .people, .groups:
             ContentUnavailableView(
                 "No Rooms",

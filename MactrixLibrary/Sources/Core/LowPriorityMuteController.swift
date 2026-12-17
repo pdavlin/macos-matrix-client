@@ -49,6 +49,11 @@ public final class LowPriorityMuteController {
     /// The records of all devices, with this device's last write until the
     /// local store returns it.
     private var replicas: LowPriorityMuteReplicas
+    /// The events of the last read.
+    private var lastRead: [String: String]?
+    /// Why this build cannot change the record, when a stored event could not
+    /// be read or came from a newer schema.
+    private var problem: DeviceEventProblem?
     private var queue: Task<[String], Never>?
     private weak var tracker: UnreadChatsTracker?
     private var watchGeneration = 0
@@ -67,6 +72,12 @@ public final class LowPriorityMuteController {
         self.waitForSync = waitForSync
         self.waitForCurrentStore = waitForCurrentStore
         replicas = LowPriorityMuteReplicas(device: device)
+    }
+
+    /// The reason for the user when the last read of the record found an event
+    /// that this build cannot change (MATRIX-306).
+    public var refusalReason: String? {
+        problem?.reason(on: device)
     }
 
     // MARK: Move to Low Priority
@@ -302,11 +313,22 @@ public final class LowPriorityMuteController {
     /// The newest record. Throws when an event is unreadable: an empty
     /// record would make a mute of Low Priority look like the user's own.
     private func currentRecord() async throws -> LowPriorityMuteRecord {
+        let read = try await client.accountData(
+            eventTypes: DeviceKind.allCases.map(LowPriorityMuteEvent.eventType(of:)) + [LowPriorityMuteRecord.eventType],
+            last: lastRead
+        )
+        lastRead = read.events
         var events: [DeviceKind: String] = [:]
         for kind in DeviceKind.allCases {
-            events[kind] = try await client.accountData(eventType: LowPriorityMuteEvent.eventType(of: kind))
+            events[kind] = read.events[LowPriorityMuteEvent.eventType(of: kind)]
         }
-        try await replicas.read(events, old: client.accountData(eventType: LowPriorityMuteRecord.eventType))
+        do throws(DeviceEventProblem) {
+            try replicas.read(events, old: read.events[LowPriorityMuteRecord.eventType], isOneState: read.isOneState)
+            problem = nil
+        } catch {
+            problem = error
+            throw error
+        }
         return replicas.record
     }
 

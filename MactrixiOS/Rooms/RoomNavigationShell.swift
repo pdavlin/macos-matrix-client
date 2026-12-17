@@ -269,12 +269,10 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                 inAppMessages?.showList(rowIds: list.rowIDs, showsSearchResults: list.showsSearchResults)
             }
             .inAppMessages(on: .chatList)
-            // MATRIX-242: chrome under the rows, not a row. No spacing, so
-            // the hidden line takes no space.
+            // MATRIX-242, MATRIX-306: chrome under the rows, not a row. No
+            // spacing, so the hidden line takes no space.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let sync {
-                    RoomListSyncLine(sync: sync, actionFailure: actionRunner.failure)
-                }
+                RoomListMessages(runner: actionRunner, service: chatService, sync: sync)
             }
             // MATRIX-274: the banner is a bar of the list's own screen,
             // inside the navigation container, so it sits under the

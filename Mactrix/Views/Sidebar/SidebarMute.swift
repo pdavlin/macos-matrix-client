@@ -18,6 +18,19 @@ enum SidebarMute {
             windowState.inboxNotice = .failed("\(muted ? "mute" : "unmute") \(name)")
         }
     }
+
+    /// Moves a room to Low Priority or back (MATRIX-273). The window shows a
+    /// note when that failed, and why when the app knows it (MATRIX-306).
+    static func setLowPriority(_ isLowPriority: Bool, roomId: String, name: String, client: MatrixClient?, windowState: WindowState) {
+        guard let controller = client?.lowPriorityMute else { return }
+        Task {
+            guard await !controller.setLowPriority(isLowPriority, roomIds: [roomId]).value.isEmpty else { return }
+            windowState.inboxNotice = .failed(
+                "move \(name) to \(isLowPriority ? "Low Priority" : "the Inbox")",
+                because: controller.refusalReason
+            )
+        }
+    }
 }
 
 extension FocusedValues {

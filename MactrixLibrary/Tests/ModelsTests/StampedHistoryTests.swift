@@ -31,6 +31,8 @@ private struct History {
 
     static let day: Int64 = 24 * 60 * 60 * 1000
     private static let keys = ["!a", "!b"].map { InboxRegisterKey(roomId: $0, register: .placement) }
+    /// The chat that each device changes in the rounds of the cleanup.
+    private static let lastKey = InboxRegisterKey(roomId: "!last", register: .placement)
 
     private struct Device {
         let clockError: Int64
@@ -105,7 +107,26 @@ private struct History {
         // After an error the device makes its next event without the change,
         // so only the devices must agree.
         guard losesAnswers || shown[0] == live(all) else { return "shown \(shown[0]), newest \(live(all))" }
-        return nil
+        return cleanUp(shown: shown[0])
+    }
+
+    /// Each device writes one time a month, before it sees the writes of the
+    /// others. No removal stays on the server, and the chats do not change.
+    private mutating func cleanUp(shown: [InboxRegisterKey: Value]) -> String? {
+        for _ in 0 ..< 5 {
+            now += 32 * Self.day
+            for index in devices.indices {
+                if let failure = change(Self.lastKey, to: .archived(at: now), kind: .action, on: index) { return failure }
+            }
+            for index in devices.indices {
+                sync(index)
+            }
+        }
+        guard server.allSatisfy({ event in event.entries.values.allSatisfy { $0.value != nil } }) else {
+            return "a removal stays: \(server)"
+        }
+        let after = devices.map { live($0.replicas.merged).filter { $0.key != Self.lastKey } }
+        return after.allSatisfy { $0 == shown } ? nil : "shown \(shown), after the cleanup \(after)"
     }
 
     private mutating func change(_ key: InboxRegisterKey, to value: Value?, kind: StampedChangeKind, on index: Int) -> String? {
@@ -130,11 +151,8 @@ private struct History {
     }
 
     private mutating func read(_ index: Int) {
-        var others = Map()
-        for other in devices.indices where other != index {
-            others.merge(devices[index].store[other])
-        }
-        devices[index].replicas.read(own: devices[index].store[index], others: others)
+        let events = Dictionary(uniqueKeysWithValues: zip(DeviceKind.allCases, devices[index].store))
+        devices[index].replicas.read(events, device: DeviceKind.allCases[index])
     }
 
     private mutating func newValue(at time: Int64) -> Value? {

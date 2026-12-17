@@ -193,7 +193,8 @@ The fence of 2026-10-27 is M1 parity plus push. The contract §11 row of
 - Search over all chats and a Low Priority view, as M1 chat list parity
   (MATRIX-247). This is a search for chats, not the M3 message search.
 - The inbox state: archived and snoozed chats leave the list, and a merged
-  chat is one row (MATRIX-248).
+  chat is one row (MATRIX-248). Archive, Snooze, and Undo work in the list
+  (MATRIX-306).
 - The merged timeline and its composer targeting (MATRIX-280, contract §11
   row of 2026-12-09): a merged row opens one timeline of every member room,
   and the composer sends to the member that the Mac's rule picks. This

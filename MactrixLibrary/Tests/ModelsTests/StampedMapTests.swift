@@ -69,9 +69,9 @@ struct StampedMapTests {
     @Test
     func theCleanupDropsOnlyWhatANewerEntryReplaces() {
         var own = map(.archived(at: 1), 5)
-        own.cleanUp(stored: own, others: map(nil, 5), now: 10)
+        own.cleanUp(stored: own, others: own, earlier: own, now: 10)
         #expect(own == map(.archived(at: 1), 5))
-        own.cleanUp(stored: own, others: map(nil, 6), now: 10)
+        own.cleanUp(stored: own, others: map(nil, 6), earlier: Map(), now: 10)
         #expect(own == Map())
     }
 
@@ -79,11 +79,11 @@ struct StampedMapTests {
     @Test
     func aRemovalStaysWhileAnotherEventHasTheRoom() {
         var own = map(nil, 5)
-        own.cleanUp(stored: own, others: map(.archived(at: 1), 4), now: 5 + 10 * Self.month)
+        own.cleanUp(stored: own, others: map(.archived(at: 1), 4), earlier: Map(), now: 5 + 10 * Self.month)
         #expect(own == map(nil, 5))
-        own.cleanUp(stored: own, others: Map(), now: 4 + Self.month)
+        own.cleanUp(stored: own, others: Map(), earlier: Map(), now: 4 + Self.month)
         #expect(own == map(nil, 5))
-        own.cleanUp(stored: own, others: Map(), now: 5 + Self.month)
+        own.cleanUp(stored: own, others: Map(), earlier: Map(), now: 5 + Self.month)
         #expect(own == Map())
     }
 
@@ -93,15 +93,68 @@ struct StampedMapTests {
     func anOldRemovalStaysUntilTheStoreHasIt() {
         var own = map(nil, 5)
         for stored in [map(.archived(at: 1), 4), Map()] {
-            own.cleanUp(stored: stored, others: Map(), now: 5 + 10 * Self.month)
+            own.cleanUp(stored: stored, others: Map(), earlier: Map(), now: 5 + 10 * Self.month)
             #expect(own == map(nil, 5))
+        }
+    }
+
+    /// Three devices ended one entry by a rule. The one of the first kind
+    /// stays until it is the only one.
+    @Test
+    func ofEqualOldRemovalsOnlyOneStaysAndThenNone() {
+        let removal = map(nil, 5)
+        let now = 5 + Self.month
+        var events = [removal, removal, removal]
+        for expected in [[removal, Map(), Map()], [Map(), Map(), Map()]] {
+            let before = events
+            for index in events.indices {
+                let earlier = before[..<index].reduce(Map()) { $0.merging($1) }
+                let others = before[(index + 1)...].reduce(earlier) { $0.merging($1) }
+                events[index].cleanUp(stored: before[index], others: others, earlier: earlier, now: now)
+            }
+            #expect(events == expected)
+        }
+    }
+
+    /// A new removal, and one that the store does not have, both stay.
+    @Test
+    func anEqualRemovalGoesOnlyWhenItIsOldAndStored() {
+        var own = map(nil, 5)
+        own.cleanUp(stored: own, others: own, earlier: own, now: 4 + Self.month)
+        #expect(own == map(nil, 5))
+        own.cleanUp(stored: map(.archived(at: 1), 4), others: own, earlier: own, now: 5 + Self.month)
+        #expect(own == map(nil, 5))
+    }
+
+    /// The winner of two entries with one stamp is fixed, so the other one
+    /// can go.
+    @Test
+    func anEntryThatLosesWithTheSameStampGoes() {
+        var archived = map(.archived(at: 1), 5), removal = map(nil, 5)
+        removal.cleanUp(stored: removal, others: archived, earlier: archived, now: 10)
+        #expect(removal == map(nil, 5))
+        archived.cleanUp(stored: archived, others: removal, earlier: Map(), now: 10)
+        #expect(archived == Map())
+    }
+
+    /// The store changed between the reads. The removal looks like the only
+    /// entry, and the iPhone's event can still have the archive.
+    @Test
+    func aReadFromTwoTimesCleansNothingUp() throws {
+        let other = InboxRegisterKey(roomId: "!b", register: .placement)
+        let now = date(5 + Self.month)
+        for isOneState in [true, false] {
+            var replicas = StampedReplicas<InboxRegisterKey>()
+            replicas.read([.mac: map(nil, 5)], device: .mac, isOneState: isOneState)
+            let event = try #require(replicas.event(after: [(other, .archived(at: 1))], kind: .action, now: now))
+            #expect(event.entries.keys.contains(Self.placement) == !isOneState)
         }
     }
 
     @Test
     func aStateNeverExpires() {
         var own = map(.archived(at: 1), 5)
-        own.cleanUp(stored: own, others: Map(), now: 100 * Self.month)
+        own.cleanUp(stored: own, others: Map(), earlier: Map(), now: 100 * Self.month)
         #expect(own == map(.archived(at: 1), 5))
     }
 
@@ -116,7 +169,7 @@ struct StampedMapTests {
     @Test
     func anActionAfterASeenChangeWinsWithAnyClock() throws {
         var replicas = StampedReplicas<InboxRegisterKey>()
-        replicas.read(own: Map(), others: map(.archived(at: 1), 3_600_000))
+        replicas.read([.iphone: map(.archived(at: 1), 3_600_000)], device: .mac)
         let event = try #require(replicas.event(after: [(Self.placement, nil)], kind: .action, now: date(1000)))
         #expect(event == map(nil, 3_600_001))
         replicas.didWrite(event)
@@ -127,7 +180,7 @@ struct StampedMapTests {
     @Test
     func aRuleNeverEndsANewerChangeThatItDidNotSee() throws {
         var replicas = StampedReplicas<InboxRegisterKey>()
-        replicas.read(own: Map(), others: map(.snoozed(until: 50, at: 1), 10))
+        replicas.read([.iphone: map(.snoozed(until: 50, at: 1), 10)], device: .mac)
         let event = try #require(replicas.event(after: [(Self.placement, nil)], kind: .automatic, now: date(1000)))
         #expect(event == map(nil, 11))
         let again = map(.snoozed(until: 900, at: 1), 49)
@@ -142,15 +195,15 @@ struct StampedMapTests {
         // The old event, also after a long time, and with a change of the
         // other device.
         let other = InboxRegisterKey(roomId: "!b", register: .placement)
-        replicas.read(own: Map(), others: map(other, .archived(at: 2), 2))
+        replicas.read([.iphone: map(other, .archived(at: 2), 2)], device: .mac)
         #expect(replicas.merged.entries.count == 2)
         // The next write starts from the first one.
         let second = try #require(replicas.event(after: [(Self.reminder, .reminder(at: 99, setAt: 1))], kind: .action, now: date(20)))
         #expect(second.entries.keys.contains(Self.placement))
         // The store has the event. Then a new event of the same kind of
         // device counts as it is.
-        replicas.read(own: first, others: Map())
-        replicas.read(own: Map(), others: Map())
+        replicas.read([.mac: first], device: .mac)
+        replicas.read([:], device: .mac)
         #expect(replicas.merged == Map())
     }
 
@@ -158,7 +211,7 @@ struct StampedMapTests {
     func aChangeToTheSameStateWritesNothing() {
         var replicas = StampedReplicas<InboxRegisterKey>()
         #expect(replicas.event(after: [(Self.placement, nil)], kind: .action, now: date(10)) == nil)
-        replicas.read(own: map(.archived(at: 1), 1), others: Map())
+        replicas.read([.mac: map(.archived(at: 1), 1)], device: .mac)
         #expect(replicas.event(after: [(Self.placement, .archived(at: 1))], kind: .action, now: date(10)) == nil)
     }
 }

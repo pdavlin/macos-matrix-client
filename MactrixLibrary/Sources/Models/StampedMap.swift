@@ -14,6 +14,37 @@ public enum DeviceKind: String, CaseIterable, Sendable {
     case mac
     case iphone
     case ipad
+
+    /// The name in the app's messages.
+    var name: String {
+        switch self {
+        case .mac: "Mac"
+        case .iphone: "iPhone"
+        case .ipad: "iPad"
+        }
+    }
+}
+
+/// Why this build writes none of the values that the devices share: it cannot
+/// know which value is the newest.
+public enum DeviceEventProblem: Error, Equatable, Sendable {
+    /// A newer build on this kind of device wrote the event.
+    case newerVersion(DeviceKind)
+    case unreadable(DeviceKind)
+
+    /// The sentences after "Could not archive Alice."
+    ///
+    /// - Parameter device: the device that shows them.
+    public func reason(on device: DeviceKind) -> String {
+        switch self {
+        case let .newerVersion(kind) where kind == device:
+            "A newer version of Round saved your chats. Update Round on this \(device.name)."
+        case let .newerVersion(kind):
+            "Your \(kind.name) has a newer version of Round. Update Round on this \(device.name)."
+        case let .unreadable(kind):
+            "Round cannot read what \(kind == device ? "this" : "your") \(kind.name) saved."
+        }
+    }
 }
 
 /// The key of one value that the devices merge.
@@ -82,10 +113,15 @@ public struct StampedMap<Key: StampedKey>: Equatable, Sendable {
         return key.tieRank(of: entry.value).lexicographicallyPrecedes(key.tieRank(of: current.value))
     }
 
-    /// Drops what the merge does not need: an entry that a newer one in
-    /// `others` replaces, and an old removal of a key that `others` lacks.
-    /// Of two entries with the same stamp both stay, so two devices cannot
-    /// drop the same change at the same time.
+    /// Drops what the merge does not need: an entry that loses to one in
+    /// `others`, and an old removal of a key that `others` lacks. Two equal
+    /// entries both stay, so two devices cannot drop the same change at the
+    /// same time.
+    ///
+    /// Two devices that end one entry by a rule write equal removals, and
+    /// with only these rules each would keep its own for ever. So of two
+    /// equal old removals the one of the later device kind goes, and the
+    /// other one then goes as a removal that `others` lacks.
     ///
     /// An old removal goes only when `stored` has it. The end of an old entry
     /// by a rule is old from the start (`StampedChangeKind.automatic`), and
@@ -96,12 +132,14 @@ public struct StampedMap<Key: StampedKey>: Equatable, Sendable {
     /// - Parameters:
     ///   - stored: this device's event in the local store.
     ///   - others: the events of the other devices in the local store.
-    mutating func cleanUp(stored: StampedMap, others: StampedMap, now: Int64) {
+    ///   - earlier: the ones among them of the device kinds before this one.
+    mutating func cleanUp(stored: StampedMap, others: StampedMap, earlier: StampedMap, now: Int64) {
         entries = entries.filter { key, entry in
-            if let other = others.entries[key] {
-                return other.stamp <= entry.stamp
-            }
-            return entry.value != nil || entry.stamp > now - Self.removalLifetime || stored.entries[key] != entry
+            let other = others.entries[key]
+            if let other, Self.wins(other, over: entry, key: key) { return false }
+            let isOldRemoval = entry.value == nil && entry.stamp <= now - Self.removalLifetime && stored.entries[key] == entry
+            guard isOldRemoval else { return true }
+            return other != nil && earlier.entries[key] != entry
         }
     }
 }
@@ -125,30 +163,63 @@ struct StampedReplicas<Key: StampedKey>: Sendable {
     private(set) var merged = StampedMap<Key>()
     private var own = StampedMap<Key>()
     private var others = StampedMap<Key>()
+    private var earlier = StampedMap<Key>()
+    private var isOneState = true
     /// This device's last write. The local store returns the old event until
     /// sync brings the new one, so the write stays here until the store has it.
     private var unsaved: StampedMap<Key>?
 
     /// Takes the events of the local store.
-    mutating func read(own: StampedMap<Key>, others: StampedMap<Key>) {
-        self.own = own
-        self.others = others
+    ///
+    /// - Parameters:
+    ///   - events: the event of each kind of device.
+    ///   - old: entries that no device cleans up.
+    ///   - isOneState: whether the store had all the events at one time. When
+    ///     not, `event(after:)` drops nothing: an event of another device can
+    ///     be older than the own one, and lack an entry that it still has.
+    mutating func read(
+        _ events: [DeviceKind: StampedMap<Key>],
+        device: DeviceKind,
+        old: StampedMap<Key> = .init(),
+        isOneState: Bool = true
+    ) {
+        own = events[device] ?? .init()
+        earlier = .init()
+        for kind in DeviceKind.allCases.prefix(while: { $0 != device }) {
+            earlier.merge(events[kind] ?? .init())
+        }
+        others = old
+        for (kind, event) in events where kind != device {
+            others.merge(event)
+        }
+        self.isOneState = isOneState
         update()
     }
 
     /// This device's event after `changes`, or nil when they change nothing.
-    func event(after changes: [(key: Key, value: Key.Value?)], kind: StampedChangeKind, now: Date) -> StampedMap<Key>? {
+    ///
+    /// - Parameter renewed: keys that get a new stamp also when their value
+    ///   stays the same.
+    func event(
+        after changes: [(key: Key, value: Key.Value?)],
+        renewing renewed: [Key] = [],
+        kind: StampedChangeKind,
+        now: Date
+    ) -> StampedMap<Key>? {
         let now = InboxRoomState.milliseconds(of: now)
         var event = ownWithUnsaved
         var hasChanged = false
-        for (key, value) in changes where merged.entries[key]?.value != value {
+        let same = renewed.filter { key in !changes.contains { $0.key == key } }.map { ($0, merged.entries[$0]?.value) }
+        for (key, value) in changes.filter({ merged.entries[$0.key]?.value != $0.value }) + same {
             let seen = merged.entries[key]?.stamp ?? 0
             let isAfterSeen = kind == .automatic && seen > 0
             event.entries[key] = .init(value: value, stamp: isAfterSeen ? seen + 1 : max(now, seen + 1))
             hasChanged = true
         }
         guard hasChanged else { return nil }
-        event.cleanUp(stored: own, others: others, now: now)
+        if isOneState {
+            event.cleanUp(stored: own, others: others, earlier: earlier, now: now)
+        }
         return event
     }
 

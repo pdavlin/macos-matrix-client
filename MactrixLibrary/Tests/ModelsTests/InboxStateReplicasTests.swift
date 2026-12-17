@@ -108,12 +108,32 @@ struct InboxStateReplicasTests {
         #expect(event.stamps == ["!snooze": [.placement: 5000]])
     }
 
-    @Test(arguments: [#"{"rooms":[1]}"#, #"{"rooms":{},"version":2}"#, #"{"rooms":{},"stamps":{"!a":{"placement":"x"}}}"#])
-    func anUnreadableOrNewerEventStopsTheWrites(event: String) {
+    @Test(arguments: [
+        (#"{"rooms":[1]}"#, DeviceEventProblem.unreadable(.ipad)),
+        (#"{"rooms":{},"version":2}"#, .newerVersion(.ipad)),
+        (#"{"rooms":{},"stamps":{"!a":{"placement":"x"}}}"#, .unreadable(.ipad)),
+    ])
+    func anUnreadableOrNewerEventStopsTheWrites(event: String, problem: DeviceEventProblem) {
         let mac = replicas(.mac, [.mac: Self.today, .ipad: event])
-        #expect(!mac.isWritable)
+        #expect(mac.problem == problem)
         #expect(mac.document.placement(of: "!arch") == .archived)
-        #expect(replicas(.mac, [.mac: Self.today]).isWritable)
+        #expect(replicas(.mac, [.mac: Self.today]).problem == nil)
+    }
+
+    @Test
+    func theReasonNamesTheDevice() {
+        let reasons: [(DeviceEventProblem, String)] = [
+            (.newerVersion(.mac), "Your Mac has a newer version of Round. Update Round on this iPhone."),
+            (.newerVersion(.iphone), "A newer version of Round saved your chats. Update Round on this iPhone."),
+            (.unreadable(.mac), "Round cannot read what your Mac saved."),
+            (.unreadable(.iphone), "Round cannot read what this iPhone saved."),
+        ]
+        for (problem, reason) in reasons {
+            #expect(problem.reason(on: .iphone) == reason)
+        }
+        #expect(InboxNotice.failed("archive Alice", because: reasons[2].1).message
+            == "Could not archive Alice. Round cannot read what your Mac saved.")
+        #expect(InboxNotice.failed("archive Alice").message == "Could not archive Alice")
     }
 
     // MARK: A Mac that goes back to a build from before the stamps

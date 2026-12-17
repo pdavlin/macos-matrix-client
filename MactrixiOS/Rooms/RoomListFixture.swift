@@ -20,6 +20,8 @@ extension View {
     ///   after 5 seconds and stays until the rows.
     /// - `-RoomListFixtureInvite`: the list has an invite.
     /// - `-RoomListFixtureLarge`: the list has 300 chats (MATRIX-305).
+    /// - `-RoomListFixtureNewerMac`: every action fails, and the message
+    ///   tells the reason (MATRIX-306).
     /// - `-RoomListFixtureSplit`: shows the iPad split view, not the stack.
     /// - `-RoomListFixtureUnread`: filters the list to the unread chats.
     /// - `-RoomListFixtureBanner`: shows the in-app banner of a message in a
@@ -85,6 +87,7 @@ extension View {
         }
 
         @State private var rooms = RoomListFixtureRooms.launched
+        @State private var inbox = InboxStateDocument()
 
         var body: some View {
             Group {
@@ -127,10 +130,19 @@ extension View {
 
         /// Changes the sample rooms as the homeserver would.
         /// With `-RoomListFixtureActionFailure`, each action fails.
-        private func perform(_ request: RoomListActionRequest) async -> [String] {
-            guard !Self.isLaunched("-RoomListFixtureActionFailure") else { return request.roomIDs }
+        /// With `-RoomListFixtureNewerMac`, the failure tells why.
+        private func perform(_ request: RoomListActionRequest, chat name: String) async -> InboxNotice? {
+            let isBlocked = Self.isLaunched("-RoomListFixtureNewerMac")
+            guard !isBlocked, !Self.isLaunched("-RoomListFixtureActionFailure") else {
+                let reason = DeviceEventProblem.newerVersion(.mac).reason(on: .iphone)
+                return request.action.failure(chat: name, because: isBlocked ? reason : nil)
+            }
+            if case let .inbox(action) = request.action {
+                return change(action, rooms: request.roomIDs, chat: name)
+            }
             for index in rooms.indices where request.roomIDs.contains(rooms[index].id) {
                 switch request.action {
+                case .inbox: break
                 case .markAsRead:
                     rooms[index].unreadMessages = 0
                     rooms[index].unreadMentions = 0
@@ -142,14 +154,35 @@ extension View {
                 case .unfavourite: rooms[index].isFavourite = false
                 }
             }
-            return []
+            return nil
+        }
+
+        private func change(_ action: InboxMenuAction, rooms: [String], chat name: String) -> InboxNotice? {
+            let previous = Dictionary(uniqueKeysWithValues: rooms.map { ($0, inbox.state(of: $0)) })
+            switch action {
+            case .archive:
+                inbox.archive(rooms, at: .now)
+                return .archived(name, undoStates: previous)
+            case let .snooze(until):
+                inbox.snooze(rooms, until: until, at: .now)
+                return .snoozed(name, until: InboxTimeText.when(until, now: .now), undoStates: previous)
+            case .unarchive: inbox.unarchive(rooms)
+            case .unsnooze: inbox.unsnooze(rooms)
+            case .remind, .cancelReminder, .pickDate: break
+            }
+            return nil
+        }
+
+        private func undo(_ undo: InboxUndo) async -> InboxNotice? {
+            inbox.restore(undo)
+            return nil
         }
 
         private var shell: some View {
             let rooms = step == .loaded ? rooms.filter { filter != .unread || $0.unreadMessages > 0 || $0.isMarkedUnread } : []
             return RoomNavigationShell(
                 rooms: rooms,
-                chats: SampleRoomListItem.chats(rooms, merges: RoomListFixtureRooms.merges),
+                chats: SampleRoomListItem.chats(rooms, merges: RoomListFixtureRooms.merges, inbox: inbox, filter: filter),
                 isLoading: step == .loading,
                 imageLoader: nil,
                 usesStack: Self.usesStack,
@@ -157,6 +190,7 @@ extension View {
                 search: RoomListSearch(results: { _ in nil }, setActive: { _ in }),
                 chatService: RoomListChatService(
                     perform: perform,
+                    undo: undo,
                     typingNames: { $0.contains("!oncall") ? ["Ines"] : [] }
                 ),
                 sync: sync,

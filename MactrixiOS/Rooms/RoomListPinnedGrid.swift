@@ -39,6 +39,8 @@ struct RoomListPinnedTile: View, Equatable {
     let perform: @MainActor (RoomListActionRequest) -> Void
     let open: @MainActor () -> Void
 
+    @State private var showsSnooze = false
+
     nonisolated static func == (lhs: RoomListPinnedTile, rhs: RoomListPinnedTile) -> Bool {
         lhs.model == rhs.model && lhs.isSelected == rhs.isSelected && lhs.actions == rhs.actions
     }
@@ -65,13 +67,12 @@ struct RoomListPinnedTile: View, Equatable {
                 if let read = actions.read {
                     RoomListActionButton(request: read, perform: perform)
                 }
-                if !actions.isUnmuteBlocked {
-                    RoomListActionButton(request: actions.mute, perform: perform)
-                }
+                RoomListTrailingActions(actions: actions, perform: perform) { showsSnooze = true }
                 RoomListActionButton(request: actions.favourite, perform: perform)
             }
         }
         .accessibilityIdentifier("pinnedTile-\(model.id)")
+        .modifier(RoomListSnoozeDialog(chatName: model.title, actions: actions, isPresented: $showsSnooze, perform: perform))
     }
 }
 

@@ -146,10 +146,9 @@ extension InboxStateDocument {
 public struct InboxStateReplicas: Sendable {
     /// The merged inbox states.
     public private(set) var document = InboxStateDocument()
-    /// False when one of the events is unreadable or has a newer version.
-    /// This build then does not know which state is the newest, so it writes
-    /// nothing.
-    public private(set) var isWritable = true
+    /// Set when one of the events is unreadable or has a newer version. This
+    /// build then writes nothing.
+    public private(set) var problem: DeviceEventProblem?
 
     private let device: DeviceKind
     private var own = InboxStateDocument()
@@ -160,14 +159,13 @@ public struct InboxStateReplicas: Sendable {
     }
 
     /// Takes the events of the local store.
-    public mutating func read(_ events: [DeviceKind: InboxStateReadResult]) {
+    ///
+    /// - Parameter isOneState: whether the store had all the events at one
+    ///   time (`StampedReplicas.read(_:device:old:isOneState:)`).
+    public mutating func read(_ events: [DeviceKind: InboxStateReadResult], isOneState: Bool = true) {
         own = events[device]?.document ?? InboxStateDocument()
-        var others = StampedMap<InboxRegisterKey>()
-        for (kind, event) in events where kind != device {
-            others.merge(event.document.registers)
-        }
-        replicas.read(own: own.registers, others: others)
-        isWritable = events.values.allSatisfy { $0.writableBase != nil }
+        replicas.read(events.mapValues(\.document.registers), device: device, isOneState: isOneState)
+        problem = DeviceKind.allCases.lazy.compactMap { events[$0]?.problem(of: $0) }.first
         update()
     }
 
@@ -180,7 +178,14 @@ public struct InboxStateReplicas: Sendable {
     ) -> InboxStateDocument? {
         var changed = document
         change(&changed)
-        guard let registers = replicas.event(after: document.changes(to: changed), kind: kind, now: now) else { return nil }
+        // `markPlaced`: a change also when the state is as before.
+        let placed = changed.stamps.keys.filter { changed.stamps[$0] != document.stamps[$0] }
+        guard let registers = replicas.event(
+            after: document.changes(to: changed),
+            renewing: placed.map { InboxRegisterKey(roomId: $0, register: .placement) },
+            kind: kind,
+            now: now
+        ) else { return nil }
         var event = own
         event.apply(registers)
         return event

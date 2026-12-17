@@ -88,7 +88,13 @@ struct RoomContextMenu: View {
             // MATRIX-273: the tag and the server mute change together, see
             // `LowPriorityMuteController`.
             Button {
-                appState.matrixClient?.lowPriorityMute?.setLowPriority(!roomInfo.isLowPriority, roomIds: [room.id])
+                SidebarMute.setLowPriority(
+                    !roomInfo.isLowPriority,
+                    roomId: room.id,
+                    name: room.room.displayName() ?? "chat",
+                    client: appState.matrixClient,
+                    windowState: windowState
+                )
             } label: {
                 // Beeper's Archive maps here (MATRIX-67): the low-priority tag
                 // is the archive-like state the SDK exposes.

@@ -34,6 +34,13 @@ struct InboxNoticeSnapshotTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil))
+    func failedNoteWithItsReason() {
+        let reason = DeviceEventProblem.newerVersion(.iphone).reason(on: .mac)
+        let message = InboxNotice.failed("archive Alice", because: reason).message
+        assertSnapshot(of: snapshot(of: InboxNoticeToast(message: message, undo: nil)), as: .scaledImage)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CI"] == nil))
     func longNameTruncates() {
         let toast = InboxNoticeToast(message: "Archived Release planning and the notarization queue backlog") {}
         assertSnapshot(of: snapshot(of: toast), as: .scaledImage)

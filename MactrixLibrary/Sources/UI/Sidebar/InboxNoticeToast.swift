@@ -20,7 +20,8 @@ public struct InboxNoticeToast: View {
         HStack(spacing: 12) {
             Text(message)
                 .font(.system(size: 12))
-                .lineLimit(1)
+                // A failure can tell its reason (MATRIX-306).
+                .lineLimit(undo == nil ? 5 : 1)
                 .truncationMode(.tail)
             Spacer(minLength: 0)
             if let undo {

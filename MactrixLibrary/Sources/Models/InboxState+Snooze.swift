@@ -74,9 +74,14 @@ public extension InboxStateDocument {
     /// goes, and the chat of a due reminder leaves the Archived list. Each
     /// field is cleared only when it is still due at `now`, so a newer
     /// snooze or reminder that another device set stays.
+    ///
+    /// An archive from after the due time stays (MATRIX-306): the Mac slept
+    /// at that time, and the user archived the chat on the phone. The Mac
+    /// still notifies, because nothing else told the user.
     mutating func resolve(_ chats: [InboxDueChat], at now: Date) {
         for chat in chats {
-            update(chat.roomIds) { state in
+            for roomId in chat.roomIds {
+                var state = state(of: roomId)
                 if chat.snoozeEnded, let until = state.snoozedUntil, until <= now {
                     state.snoozedUntil = nil
                     state.snoozedAt = nil
@@ -84,10 +89,58 @@ public extension InboxStateDocument {
                 if chat.reminderFired, let remindAt = state.remindAt, remindAt <= now {
                     state.remindAt = nil
                     state.remindSetAt = nil
-                    state.archivedAt = nil
+                    if remindAt > placedAt(roomId) {
+                        state.archivedAt = nil
+                    }
                 }
+                set(state, for: roomId)
             }
         }
+    }
+
+    /// When the room went to the list that it is in: the stamp of the change,
+    /// or the archive time when a build from before the stamps changed it.
+    private func placedAt(_ roomId: String) -> Date {
+        let stamp = InboxRoomState.date(milliseconds: stamps[roomId]?[.placement] ?? 0)
+        return max(stamp, state(of: roomId).archivedAt ?? stamp)
+    }
+
+    /// The user put the rooms where they are at `time`, also when they were
+    /// there before: an archive of a chat that a due reminder brought back
+    /// can have the archive time of the old one.
+    mutating func markPlaced(_ roomIds: some Sequence<String>, at time: Date) {
+        for roomId in roomIds {
+            stamps[roomId, default: [:]][.placement] = InboxRoomState.milliseconds(of: time)
+        }
+    }
+
+    /// Puts back the part of the states that an action changed. The other part
+    /// stays: another device can have changed it after the action.
+    mutating func restore(_ undo: InboxUndo) {
+        for (roomId, previous) in undo.states {
+            var state = state(of: roomId)
+            state.set(previous.value(of: undo.part), of: undo.part)
+            set(state, for: roomId)
+        }
+    }
+
+    /// The states that the iPhone and the iPad show for these stored ones
+    /// (MATRIX-306): a message from another person, the end of a snooze, and
+    /// a due reminder each show the chat at once, before and without a write.
+    ///
+    /// Each room has its own result. A merged chat is in the Inbox when one
+    /// member is (`placement(of:merges:)`).
+    ///
+    /// - Parameter messages: the newest known message from another person, by
+    ///   room ID. An action that is newer than the message stays.
+    func shown(messages: [String: InboxActivity], at now: Date) -> InboxStateDocument {
+        let merges = MergedChatDocument()
+        var shown = self
+        for (roomId, message) in messages {
+            shown.applyActivity(message, in: roomId, merges: merges)
+        }
+        shown.resolve(shown.dueChats(at: now, merges: merges), at: now)
+        return shown
     }
 
     /// The snooze end of the chat that holds `roomId`: the latest end over

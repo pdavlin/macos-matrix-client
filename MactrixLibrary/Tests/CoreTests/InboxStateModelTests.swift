@@ -46,7 +46,7 @@ struct InboxStateModelTests {
             await Task.yield()
         }
         // The rule's write waits for the server. The user snoozes the chat.
-        let action = await model.snooze(roomIds: [Self.room], until: .distantFuture)
+        let action = model.snooze(roomIds: [Self.room], until: .distantFuture)
         #expect(client.writes.count == 1)
         endSilence.finish()
         await rule.value

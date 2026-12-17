@@ -66,14 +66,14 @@ struct InboxStateTests {
     func newerVersionIsShownButNotWritable() {
         let read = InboxStateDocument.read(#"{"version":2,"rooms":{"!a":{"archived_at":1800000000000}}}"#)
         #expect(read.document.placement(of: "!a") == .archived)
-        #expect(read.writableBase == nil)
+        #expect(read.problem(of: .mac) == .newerVersion(.mac))
     }
 
     @Test
     func unreadableEventShowsNothingAndRefusesWrites() {
         let read = InboxStateDocument.read(#"{"rooms":[1,2]}"#)
         #expect(read.document == InboxStateDocument())
-        #expect(read.writableBase == nil)
+        #expect(read.problem(of: .mac) == .unreadable(.mac))
     }
 
     // MARK: Archive and unarchive

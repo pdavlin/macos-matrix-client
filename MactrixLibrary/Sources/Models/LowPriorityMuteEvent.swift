@@ -126,17 +126,26 @@ public struct LowPriorityMuteReplicas: Sendable {
     ///
     /// - Parameters:
     ///   - events: the event of each kind of device.
-    ///   - old: the event of the builds from before MATRIX-306.
-    public mutating func read(_ events: [DeviceKind: String], old: String?) throws {
-        var others = try StampedMap<LowPriorityMuteKey>(Dictionary(
-            uniqueKeysWithValues: LowPriorityMuteRecord.read(old).rooms.map { roomId, entry in
-                (LowPriorityMuteKey(roomId), .init(value: entry.previousMode, stamp: 0))
+    ///   - old: the event of the builds from before MATRIX-306. Only a Mac
+    ///     wrote it.
+    ///   - isOneState: whether the store had all the events at one time
+    ///     (`StampedReplicas.read(_:device:old:isOneState:)`).
+    public mutating func read(_ events: [DeviceKind: String], old: String?, isOneState: Bool = true) throws(DeviceEventProblem) {
+        var maps: [DeviceKind: StampedMap<LowPriorityMuteKey>] = [:]
+        for (kind, json) in events {
+            do {
+                maps[kind] = try LowPriorityMuteEvent.read(json).rooms
+            } catch is LowPriorityMuteEvent.NewerVersion {
+                throw .newerVersion(kind)
+            } catch {
+                throw .unreadable(kind)
             }
-        ))
-        for (kind, json) in events where kind != device {
-            try others.merge(LowPriorityMuteEvent.read(json).rooms)
         }
-        try replicas.read(own: LowPriorityMuteEvent.read(events[device]).rooms, others: others)
+        guard let oldRooms = try? LowPriorityMuteRecord.read(old).rooms else { throw .unreadable(.mac) }
+        let oldMap = StampedMap<LowPriorityMuteKey>(Dictionary(uniqueKeysWithValues: oldRooms.map { roomId, entry in
+            (LowPriorityMuteKey(roomId), .init(value: entry.previousMode, stamp: 0))
+        }))
+        replicas.read(maps, device: device, old: oldMap, isOneState: isOneState)
     }
 
     /// This device's event after the change of one room, or nil when it

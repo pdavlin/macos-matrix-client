@@ -1,6 +1,5 @@
 @testable import Core
 import Foundation
-import MatrixRustSDK
 @testable import Models
 import Testing
 
@@ -11,7 +10,9 @@ struct InboxStateDevicesTests {
     private static let room = "!a:example.org"
     private static let other = "!b:example.org"
 
-    private let server = FakeServer()
+    private typealias Device = InboxFakeDevice
+
+    private let server = InboxFakeServer()
 
     // MARK: Both orders
 
@@ -20,12 +21,12 @@ struct InboxStateDevicesTests {
         let first = Device(order[0], server), second = Device(order[1], server)
         #expect(await first.model.archive(roomIds: [Self.room]).value)
         await second.sync()
-        #expect(second.placement == .archived)
+        #expect(second.placement(of: Self.room) == .archived)
         #expect(await second.model.unarchive(roomIds: [Self.room]).value)
         await first.sync()
         await second.sync()
-        #expect(first.placement == .inbox)
-        #expect(second.placement == .inbox)
+        #expect(first.placement(of: Self.room) == .inbox)
+        #expect(second.placement(of: Self.room) == .inbox)
     }
 
     /// Both devices change before either sees the other's change. Nothing of
@@ -69,7 +70,7 @@ struct InboxStateDevicesTests {
     /// store. The first write waits for the sync.
     @Test
     func aWriteAfterARelaunchKeepsTheLastWriteBefore() async {
-        let client = FakeDeviceClient(server)
+        let client = InboxFakeClient(server)
         let before = InboxStateModel(client: client, device: .mac) { MergedChatDocument() }
         #expect(await before.archive(roomIds: [Self.room]).value)
 
@@ -85,7 +86,7 @@ struct InboxStateDevicesTests {
 
     @Test
     func aWriteWithNoFirstSyncFails() async {
-        let client = FakeDeviceClient(server)
+        let client = InboxFakeClient(server)
         let model = InboxStateModel(client: client, device: .mac, waitForFirstSync: { false }, mergedChats: { MergedChatDocument() })
         #expect(await !model.archive(roomIds: [Self.room]).value)
         #expect(server.writes.isEmpty)
@@ -98,7 +99,7 @@ struct InboxStateDevicesTests {
         let mac = Device(.mac, server)
         #expect(await mac.model.archive(roomIds: [Self.room]).value)
         await mac.model.refresh()
-        #expect(mac.placement == .archived)
+        #expect(mac.placement(of: Self.room) == .archived)
         #expect(await mac.model.archive(roomIds: [Self.other]).value)
         await mac.sync()
         #expect(mac.model.hiddenRoomIds == [Self.room, Self.other])
@@ -115,10 +116,10 @@ struct InboxStateDevicesTests {
 
         #expect(await phone.model.archive(roomIds: [Self.room]).value)
         await mac.sync()
-        #expect(mac.placement == .archived)
+        #expect(mac.placement(of: Self.room) == .archived)
         release.finish()
         #expect(await slow.value)
-        #expect(mac.placement == .archived)
+        #expect(mac.placement(of: Self.room) == .archived)
     }
 
     // MARK: First launch
@@ -157,9 +158,9 @@ struct InboxStateDevicesTests {
         await mac.sync()
         server.latest(inRoom: Self.room, minutesAgo: 60)
         #expect(await mac.model.archive(roomIds: [Self.room]).value)
-        #expect(mac.placement == .archived)
+        #expect(mac.placement(of: Self.room) == .archived)
         await mac.sync()
-        #expect(mac.placement == .inbox)
+        #expect(mac.placement(of: Self.room) == .inbox)
     }
 
     /// Archive All Read: the newest message of one chat says nothing about
@@ -222,7 +223,7 @@ struct InboxStateDevicesTests {
             }
         }
         #expect(server.writes.count == count)
-        #expect(devices.allSatisfy { $0.placement == .inbox })
+        #expect(devices.allSatisfy { $0.placement(of: Self.room) == .inbox })
     }
 
     /// Each user action is one write, and the devices agree after it.
@@ -232,11 +233,11 @@ struct InboxStateDevicesTests {
         for round in 0 ..< 12 {
             let device = devices[round % count]
             let action = round.isMultiple(of: 2)
-                ? await device.model.archive(roomIds: [Self.room])
+                ? device.model.archive(roomIds: [Self.room])
                 : device.model.unarchive(roomIds: [Self.room])
             #expect(await action.value)
             for device in devices { await device.sync() }
-            #expect(devices.allSatisfy { $0.placement == (round.isMultiple(of: 2) ? .archived : .inbox) })
+            #expect(devices.allSatisfy { $0.placement(of: Self.room) == (round.isMultiple(of: 2) ? .archived : .inbox) })
             #expect(server.writes.count == round + 1)
         }
     }
@@ -251,11 +252,11 @@ struct InboxStateDevicesTests {
         let tomorrow = Date.now.addingTimeInterval(86400)
         #expect(await phone.model.snooze(roomIds: [Self.room], until: tomorrow).value)
         await mac.model.resolveDue(now: .now.addingTimeInterval(120))
-        #expect(mac.placement == .inbox)
+        #expect(mac.placement(of: Self.room) == .inbox)
         await mac.sync()
         await phone.sync()
-        #expect(mac.placement == .snoozed)
-        #expect(phone.placement == .snoozed)
+        #expect(mac.placement(of: Self.room) == .snoozed)
+        #expect(phone.placement(of: Self.room) == .snoozed)
     }
 
     /// Undo after the other device saw the archive.
@@ -265,34 +266,11 @@ struct InboxStateDevicesTests {
         let before = phone.model.states(of: [Self.room])
         #expect(await phone.model.archive(roomIds: [Self.room]).value)
         await mac.sync()
-        #expect(mac.placement == .archived)
-        #expect(await phone.model.restore(before).value)
+        #expect(mac.placement(of: Self.room) == .archived)
+        #expect(await phone.model.restore(InboxUndo(part: .placement, states: before)).value)
         await mac.sync()
-        #expect(mac.placement == .inbox)
-        #expect(phone.placement == .inbox)
-    }
-}
-
-extension InboxStateDevicesTests {
-    @MainActor
-    private struct Device {
-        let client: FakeDeviceClient
-        let model: InboxStateModel
-
-        init(_ kind: DeviceKind, _ server: FakeServer) {
-            client = FakeDeviceClient(server)
-            model = InboxStateModel(client: client, device: kind) { MergedChatDocument() }
-        }
-
-        var placement: InboxPlacement {
-            model.placement(of: room)
-        }
-
-        /// One sync response, and what the app does after it.
-        func sync() async {
-            client.sync()
-            await model.refresh()
-        }
+        #expect(mac.placement(of: Self.room) == .inbox)
+        #expect(phone.placement(of: Self.room) == .inbox)
     }
 }
 
@@ -326,7 +304,7 @@ extension InboxStateDevicesTests {
     @Test(arguments: InboxAutomaticEnd.allCases, [1.0, 29, 30, 31, 40, 365])
     func anOldEntryEndsOneTime(end: InboxAutomaticEnd, days: Double) async throws {
         for owner in [DeviceKind.mac, .iphone] {
-            let server = FakeServer()
+            let server = InboxFakeServer()
             var document = InboxStateDocument()
             end.start(Self.room, at: .now.addingTimeInterval(-days * 86400), in: &document)
             server.events[InboxStateDocument.eventType(of: owner)] = try document.jsonString()
@@ -362,87 +340,5 @@ extension InboxStateDevicesTests {
             #expect(notes == (end.isDue ? 1 : 0))
             #expect(server.writes.count == 2)
         }
-    }
-}
-
-private final class FakeServer: @unchecked Sendable {
-    var events: [String: String] = [:]
-    var latest: [String: Date] = [:]
-    /// The event types, in the order of the writes.
-    var writes: [String] = []
-    /// The rooms that a device marked as unread.
-    var unreadMarks: [String] = []
-
-    /// The newest message of the room, from another person.
-    @discardableResult
-    func latest(inRoom roomId: String, minutesAgo: Double) -> Date {
-        let date = Date.now.addingTimeInterval(-minutesAgo * 60)
-        latest[roomId] = date
-        return date
-    }
-}
-
-/// One device's SDK client. Its reads return the local store.
-private final class FakeDeviceClient: Client, @unchecked Sendable {
-    struct NoNetwork: Error {}
-
-    nonisolated(unsafe) var server: FakeServer!
-    nonisolated(unsafe) var isOffline = false
-    /// The next read of the iPad's event, the last of the three, waits for
-    /// it. The events of the read are then older than the store.
-    nonisolated(unsafe) var hold: AsyncStream<Void>?
-    private nonisolated(unsafe) var events: [String: String] = [:]
-    private nonisolated(unsafe) var latest: [String: Date] = [:]
-
-    convenience init(_ server: FakeServer) {
-        self.init(noHandle: .init())
-        self.server = server
-    }
-
-    func sync() {
-        events = server.events
-        latest = server.latest
-    }
-
-    @MainActor
-    override func accountData(eventType: String) async throws -> String? {
-        let event = events[eventType]
-        if let hold, eventType == InboxStateDocument.eventType(of: .ipad) {
-            self.hold = nil
-            for await _ in hold {}
-        }
-        return event
-    }
-
-    @MainActor
-    override func setAccountData(eventType: String, content: String) async throws {
-        guard !isOffline else { throw NoNetwork() }
-        server.events[eventType] = content
-        server.writes.append(eventType)
-    }
-
-    override func getRoom(roomId: String) throws -> MatrixRustSDK.Room? {
-        let room = FakeLatestEventRoom(noHandle: .init())
-        room.latest = latest[roomId]
-        room.markUnread = { [server] in server?.unreadMarks.append(roomId) }
-        return room
-    }
-}
-
-private final class FakeLatestEventRoom: MatrixRustSDK.Room, @unchecked Sendable {
-    nonisolated(unsafe) var latest: Date?
-    nonisolated(unsafe) var markUnread: () -> Void = {}
-
-    override func latestEvent() async -> LatestEventValue {
-        guard let latest else { return .none }
-        return .remoteInvite(timestamp: UInt64(latest.timeIntervalSince1970 * 1000), inviter: nil, inviterProfile: .unavailable)
-    }
-
-    override func displayName() -> String? {
-        nil
-    }
-
-    override func setUnreadFlag(newValue: Bool) async throws {
-        if newValue { markUnread() }
     }
 }

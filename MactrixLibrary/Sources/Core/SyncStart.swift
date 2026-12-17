@@ -266,24 +266,14 @@ struct SyncStart {
     /// MATRIX-206: inbox states are read the same way as labels. Archived
     /// chats do not count in the Dock badge, and the tracker's unread changes
     /// drive the rule that moves a chat back to the Inbox.
-    /// The rule writes the inbox state, so it runs on the Mac only. The phone
-    /// reads the merged states and writes none yet (MATRIX-306).
     private func readInbox() async throws {
         if session.inbox == nil {
-            #if os(macOS)
-                let appliesRule = true
-            #else
-                let appliesRule = false
-            #endif
             let model = InboxStateModel(
                 client: client,
-                appliesActivityRule: appliesRule,
                 waitForFirstSync: { [weak session] in await session?.waitForFirstSync() ?? false },
                 mergedChats: { [weak session] in session?.mergedChats?.document ?? MergedChatDocument() }
             )
-            #if os(macOS)
-                model.startWatching(session.dockBadge.unreadChats)
-            #endif
+            model.startWatching(session.dockBadge.unreadChats)
             session.inbox = model
         }
         try await step { await session.inbox?.read() }

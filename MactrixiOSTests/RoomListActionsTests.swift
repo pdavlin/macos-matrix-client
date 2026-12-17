@@ -141,109 +141,21 @@ final class RoomListActionsTests: XCTestCase {
         }
     }
 
-    // MARK: The end of an action
+    // MARK: Archive and Snooze (MATRIX-306)
 
-    func testAnActionThatWorkedGivesNoMessage() async {
-        let runner = RoomListActionRunner()
-        var requests: [RoomListActionRequest] = []
-        let service = RoomListChatService(perform: { request in
-            requests.append(request)
-            XCTAssertNil(runner.outcome, "The haptic comes after the action")
-            return []
-        })
-        let request = RoomListActionRequest(action: .mute, roomIDs: ["!a"])
-
-        await runner.perform(request, chat: "Maya", service: service)
-
-        XCTAssertEqual(requests, [request])
-        XCTAssertEqual(runner.outcome?.hasFailed, false)
-        XCTAssertNil(runner.failure)
-    }
-
-    /// Also when one room of a merged chat changed and the other did not.
-    func testAFailedActionShowsAMessageUntilItsTimeEnds() async throws {
-        let time = MessageTime()
-        let runner = RoomListActionRunner(wait: time.wait)
-        let service = RoomListChatService(perform: { [$0.roomIDs[0]] })
-
-        await runner.perform(RoomListActionRequest(action: .mute, roomIDs: ["!a", "!b"]), chat: "Maya", service: service)
-
-        XCTAssertEqual(text(runner), "Could not mute Maya")
-        let first = try XCTUnwrap(runner.outcome)
-        XCTAssertTrue(first.hasFailed)
-        await time.end(0)
-        await runner.messageTask?.value
-        XCTAssertNil(runner.failure)
-
-        // The same failure again is a new end, so the haptic plays again.
-        await runner.perform(RoomListActionRequest(action: .mute, roomIDs: ["!a"]), chat: "Maya", service: service)
-        XCTAssertNotEqual(runner.outcome, first)
-        await time.end(1)
-    }
-
-    /// The end of the first message's time does not take the second one away.
-    func testANewMessageReplacesTheOneBefore() async {
-        let time = MessageTime()
-        let runner = RoomListActionRunner(wait: time.wait)
-        let service = RoomListChatService(perform: { $0.roomIDs })
-
-        await runner.perform(RoomListActionRequest(action: .mute, roomIDs: ["!a"]), chat: "Maya", service: service)
-        let first = runner.messageTask
-        await runner.perform(RoomListActionRequest(action: .favourite, roomIDs: ["!b"]), chat: "Sam", service: service)
-        await time.end(0)
-        await first?.value
-        XCTAssertEqual(text(runner), "Could not add Sam to Favorites")
-
-        await time.end(1)
-        await runner.messageTask?.value
-        XCTAssertNil(runner.failure)
-    }
-
-    func testALaterSuccessTakesTheMessageAway() async {
-        let time = MessageTime()
-        let runner = RoomListActionRunner(wait: time.wait)
-        let request = RoomListActionRequest(action: .mute, roomIDs: ["!a"])
-
-        await runner.perform(request, chat: "Maya", service: RoomListChatService(perform: { $0.roomIDs }))
-        XCTAssertNotNil(runner.failure)
-        await runner.perform(request, chat: "Maya", service: RoomListChatService(perform: { _ in [] }))
-
-        XCTAssertNil(runner.failure)
-        await time.end(0)
-    }
-
-    /// The time of each message, which ends when the test says so.
-    @MainActor
-    private final class MessageTime {
-        private var waits: [CheckedContinuation<Void, Never>] = []
-
-        func wait() async {
-            await withCheckedContinuation { waits.append($0) }
-        }
-
-        func end(_ index: Int) async {
-            while waits.count <= index {
-                await Task.yield()
-            }
-            waits[index].resume()
-        }
-    }
-
-    private func text(_ runner: RoomListActionRunner) -> String? {
-        runner.failure.map { String(localized: $0) }
-    }
-
-    func testTheFailureTextNamesTheActionAndTheChat() {
-        let texts: [(RoomListAction, String)] = [
-            (.markAsRead, "Could not mark Maya as read"),
-            (.markAsUnread, "Could not mark Maya as unread"),
-            (.mute, "Could not mute Maya"),
-            (.unmute, "Could not unmute Maya"),
-            (.favourite, "Could not add Maya to Favorites"),
-            (.unfavourite, "Could not remove Maya from Favorites"),
-        ]
-        for (action, text) in texts {
-            XCTAssertEqual(String(localized: action.failureText(chat: "Maya")), text)
+    /// The Inbox offers Archive and Snooze. The other two lists offer the way
+    /// back.
+    func testTheInboxActionsFollowTheList() throws {
+        let chat = try XCTUnwrap(Item.chats(Item.sethMembers).first)
+        for placement in [InboxPlacement.inbox, .archived, .snoozed] {
+            let archive: InboxMenuAction = placement == .archived ? .unarchive : .archive
+            let wake: InboxMenuAction? = placement == .snoozed ? .unsnooze : nil
+            let actions = RoomListChatActions(chat: chat, placement: placement) { _ in false }
+            let rooms = ["!seth-signal", "!seth-wa"]
+            XCTAssertEqual(actions.archive, RoomListActionRequest(action: .inbox(archive), roomIDs: rooms))
+            XCTAssertEqual(actions.wake, wake.map { RoomListActionRequest(action: .inbox($0), roomIDs: rooms) })
+            let date = Date(timeIntervalSince1970: 1)
+            XCTAssertEqual(actions.snooze(until: date), RoomListActionRequest(action: .inbox(.snooze(until: date)), roomIDs: rooms))
         }
     }
 

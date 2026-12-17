@@ -105,9 +105,34 @@ struct LowPriorityMuteReplicasTests {
         }
     }
 
-    @Test(arguments: ["not json", #"{"rooms":{},"version":2}"#, #"{"rooms":{"!a":{"changed_at":1,"previous_mode":"loud"}},"version":1}"#])
-    func anUnreadableOrNewerEventThrows(event: String) {
-        #expect(throws: (any Error).self) { try replicas(.mac, [.iphone: event]) }
-        #expect(throws: (any Error).self) { try replicas(.mac, [.mac: event]) }
+    @Test(arguments: ["not json", #"{"rooms":{"!a":{"changed_at":1,"previous_mode":"loud"}},"version":1}"#])
+    func anUnreadableEventThrows(event: String) {
+        #expect(throws: DeviceEventProblem.unreadable(.iphone)) { try replicas(.mac, [.iphone: event]) }
+        #expect(throws: DeviceEventProblem.unreadable(.mac)) { try replicas(.mac, [.mac: event]) }
+        #expect(throws: DeviceEventProblem.unreadable(.mac)) { try replicas(.iphone, old: "not json") }
+    }
+
+    @Test
+    func aNewerEventThrows() {
+        let newer = #"{"rooms":{},"version":2}"#
+        #expect(throws: DeviceEventProblem.newerVersion(.ipad)) { try replicas(.mac, [.ipad: newer]) }
+    }
+
+    /// The removal of the phone's Favorite and of the Mac's reconcile are
+    /// equal. The phone drops its own. The Mac keeps the removal while the
+    /// old event has the room, also when it is the only one.
+    @Test
+    func anEqualRemovalGoesAndOneStaysWhileTheOldEventHasTheRoom() throws {
+        let removal = #"{"rooms":{"!a":{"changed_at":5000}},"version":1}"#
+        let later = date(5000 + 90 * 24 * 60 * 60 * 1000)
+        let events = [DeviceKind.mac: removal, .iphone: removal]
+        for (device, stays) in [(DeviceKind.mac, true), (.iphone, false)] {
+            let event = try replicas(device, events, old: Self.old).event(settingPreviousMode: .all, of: "!c", now: later)
+            #expect(event?.rooms.entries.keys.contains(LowPriorityMuteKey("!a")) == stays)
+        }
+        let alone = try replicas(.mac, [.mac: removal], old: Self.old).event(settingPreviousMode: .all, of: "!c", now: later)
+        #expect(alone?.rooms.entries.keys.contains(LowPriorityMuteKey("!a")) == true)
+        let last = try replicas(.mac, [.mac: removal]).event(settingPreviousMode: .all, of: "!c", now: later)
+        #expect(last?.rooms.entries.keys.contains(LowPriorityMuteKey("!a")) == false)
     }
 }

@@ -7,7 +7,8 @@ extension RoomListChatService {
     /// flag, for a room as for a merged chat.
     static func live(_ client: MatrixClient) -> RoomListChatService {
         RoomListChatService(
-            perform: { await run($0, on: client) },
+            perform: { await perform($0, chat: $1, on: client) },
+            undo: { await client.inbox?.undo($0) },
             isLowPriority: { client.isLowPriority(roomIds: $0) },
             typingNames: { ChatListTypingText.names(inRooms: $0, from: client.chatListTyping.names) },
             watchTyping: { roomIDs in
@@ -16,11 +17,27 @@ extension RoomListChatService {
         )
     }
 
+    /// Runs the action, and returns what the list tells about its end.
+    @MainActor
+    private static func perform(_ request: RoomListActionRequest, chat name: String, on client: MatrixClient) async -> InboxNotice? {
+        if case let .inbox(action) = request.action {
+            // One write for every member of a merged chat.
+            guard let inbox = client.inbox else { return request.action.failure(chat: name) }
+            return await inbox.perform(action, roomIds: request.roomIDs, name: name)
+        }
+        guard await !run(request, on: client).isEmpty else { return nil }
+        // Only Favorite writes the Low Priority mute record.
+        let reason = request.action == .favourite ? client.lowPriorityMute?.refusalReason : nil
+        return request.action.failure(chat: name, because: reason)
+    }
+
+    /// Runs the action on each room and returns the rooms that failed.
+    ///
     /// The members of a merged chat change at the same time, so a server that
     /// does not answer costs one timeout of the SDK (30 seconds) and not one
     /// for each member.
     @MainActor
-    private static func run(_ request: RoomListActionRequest, on client: MatrixClient) async -> [String] {
+    static func run(_ request: RoomListActionRequest, on client: MatrixClient) async -> [String] {
         let tasks = request.roomIDs.map { roomID in
             Task { await run(request.action, roomID: roomID, on: client) }
         }
@@ -34,6 +51,7 @@ extension RoomListChatService {
     @MainActor
     private static func run(_ action: RoomListAction, roomID: String, on client: MatrixClient) async -> [String] {
         switch action {
+        case .inbox: [roomID]
         case .markAsRead: await client.markAsRead(roomIds: [roomID])
         case .markAsUnread: await client.markAsUnread(roomIds: [roomID])
         case .mute: await client.setMuted(true, roomIds: [roomID])

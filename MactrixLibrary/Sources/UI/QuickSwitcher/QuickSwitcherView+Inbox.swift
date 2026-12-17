@@ -30,8 +30,7 @@ extension QuickSwitcherView {
     func inboxMenu(roomId: String, inbox: QuickSwitcherInboxActions) -> some View {
         InboxMenuContent(
             placement: inbox.placement(roomId),
-            remindAt: inbox.remindAt(roomId),
-            isEditable: true
+            remindAt: inbox.remindAt(roomId)
         ) { action in
             inbox.perform(roomId, action)
             close()

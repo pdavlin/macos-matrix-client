@@ -194,13 +194,12 @@ public enum InboxStateReadResult: Equatable, Sendable {
         }
     }
 
-    /// The document a mutation may start from, or nil when writing is
-    /// unsafe: the event is unreadable or has a newer `version`.
-    public var writableBase: InboxStateDocument? {
+    /// Why this build cannot write the states, for the event of `device`.
+    func problem(of device: DeviceKind) -> DeviceEventProblem? {
         switch self {
-        case .empty: InboxStateDocument()
-        case let .parsed(document): document.isWritable ? document : nil
-        case .unreadable: nil
+        case .empty: nil
+        case let .parsed(document): document.isWritable ? nil : .newerVersion(device)
+        case .unreadable: .unreadable(device)
         }
     }
 }

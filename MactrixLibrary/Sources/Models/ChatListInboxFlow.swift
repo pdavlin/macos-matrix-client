@@ -109,6 +109,9 @@ public extension InboxNotice {
     /// The note after "Archive All Read" archived `count` chats
     /// (MATRIX-222).
     static func archivedAll(count: Int, undoStates: [String: InboxRoomState]) -> InboxNotice {
-        InboxNotice(message: count == 1 ? "Archived 1 chat" : "Archived \(count) chats", undoStates: undoStates)
+        InboxNotice(
+            message: count == 1 ? "Archived 1 chat" : "Archived \(count) chats",
+            undo: InboxUndo(part: .placement, states: undoStates)
+        )
     }
 }

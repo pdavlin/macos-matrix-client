@@ -39,12 +39,14 @@ final class LiveNotificationActions: NotificationActionPerformer {
         await client?.markAsRead(roomIds: roomIds)
     }
 
+    /// A notification says why when the reminder is not set (MATRIX-306).
     func remind(roomIds: [String], at date: Date) async {
-        guard let inbox = client?.inbox, inbox.isEditable else {
-            Logger.notification.error("no reminder for \(roomIds): the inbox states cannot be written")
-            return
-        }
-        _ = await inbox.remind(roomIds: roomIds, at: date).value
+        guard let client, let roomId = roomIds.first,
+              let note = await client.inbox?.perform(.remind(at: date), roomIds: roomIds, name: "this chat"),
+              note.isFailure
+        else { return }
+        Logger.notification.error("no reminder for \(roomIds): \(note.message, privacy: .public)")
+        await client.notifications.postLocalNotification(title: "Reminder not set", body: note.message, roomId: roomId)
     }
 
     func removeDeliveredNotifications(roomIds: [String]) async {

@@ -15,12 +15,14 @@ import UIKit
 /// switches the client's list between the Inbox and Low Priority. The last
 /// row of the list loads the next page of rooms.
 ///
-/// MATRIX-248: the list follows the Mac's inbox state and merged chats,
+/// MATRIX-248: the list follows the shared inbox state and merged chats,
 /// through the rules the Mac sidebar calls (`MatrixClient.visibleChatList`,
 /// `ChatListFilter.narrowingRoomIds(rail:client:)`). Archived and snoozed
 /// chats leave the Inbox and Low Priority and show under their own filters.
-/// A merged chat is one row. The phone has no Archive or Snooze action: it
-/// shows what the Mac writes.
+/// A merged chat is one row.
+///
+/// MATRIX-306: the rows archive and snooze a chat, and the app writes the
+/// phone's or the iPad's own event (`InboxStateModel`).
 ///
 /// MATRIX-280: a merged chat opens as its merged timeline
 /// (`MergedChatScreen`). A search result or a Matrix link that names a
@@ -158,7 +160,7 @@ struct SignedInRoomNavigation: View {
         .onChange(of: storedFilter, initial: true) {
             applyFilter()
         }
-        // MATRIX-248: an archive, a snooze, or a merge on the Mac changes
+        // MATRIX-248: an archive, a snooze, or a merge, on any device, changes
         // the rooms that Archived and Snoozed narrow the SDK list to.
         .onChange(of: narrowingRoomIds) {
             applyFilter()

@@ -7,27 +7,28 @@ import SwiftUI
 public struct InboxMenuContent: View {
     let placement: InboxPlacement
     let remindAt: Date?
-    let isEditable: Bool
+    let isEnabled: Bool
     let now: Date
     let perform: (InboxMenuAction) -> Void
 
     /// - Parameters:
     ///   - placement: the list the chat shows in.
     ///   - remindAt: the chat's reminder, if it has one.
-    ///   - isEditable: false turns every item off (the stored state cannot
-    ///     be written).
+    ///   - isEnabled: false turns every item off (the app did not read the
+    ///     states yet). When the states cannot be written, the items stay on
+    ///     and tell why (MATRIX-306).
     ///   - now: the time the choices count from.
     ///   - perform: runs the chosen item.
     public init(
         placement: InboxPlacement,
         remindAt: Date?,
-        isEditable: Bool,
+        isEnabled: Bool = true,
         now: Date = .now,
         perform: @escaping (InboxMenuAction) -> Void
     ) {
         self.placement = placement
         self.remindAt = remindAt
-        self.isEditable = isEditable
+        self.isEnabled = isEnabled
         self.now = now
         self.perform = perform
     }
@@ -60,7 +61,7 @@ public struct InboxMenuContent: View {
                 timeMenu(.remind)
             }
         }
-        .disabled(!isEditable)
+        .disabled(!isEnabled)
     }
 
     private func timeMenu(_ kind: InboxTimeKind) -> some View {

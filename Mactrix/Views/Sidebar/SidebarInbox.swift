@@ -44,84 +44,49 @@ enum SidebarInbox {
         return inbox.placement(of: first)
     }
 
-    /// Archives the chat and shows the note with Undo in the window. On
-    /// the open chat, the next chat opens (MATRIX-222). The note waits for
-    /// the server, and says when the action failed (MATRIX-306).
-    static func archive(roomIds: [String], name: String, client: MatrixClient?, windowState: WindowState) {
-        guard let inbox = client?.inbox, inbox.isEditable, !roomIds.isEmpty else { return }
-        let previous = inbox.states(of: roomIds)
-        openNextChat(ifOpenChatIn: roomIds, client: client, windowState: windowState)
-        Task {
-            windowState.inboxNotice = await inbox.archive(roomIds: roomIds).value
-                ? .archived(name, undoStates: previous)
-                : .failed("archive \(name)")
-        }
-    }
-
-    /// Moves the chat back to the Inbox.
-    static func unarchive(roomIds: [String], client: MatrixClient?) {
-        client?.inbox?.unarchive(roomIds: roomIds)
-    }
-
-    /// Snoozes the chat until `until` and shows the note with Undo. On the
-    /// open chat, the next chat opens (MATRIX-222).
-    static func snooze(roomIds: [String], until: Date, name: String, client: MatrixClient?, windowState: WindowState) {
-        guard let inbox = client?.inbox, inbox.isEditable, !roomIds.isEmpty else { return }
-        let previous = inbox.states(of: roomIds)
-        openNextChat(ifOpenChatIn: roomIds, client: client, windowState: windowState)
-        Task {
-            windowState.inboxNotice = await inbox.snooze(roomIds: roomIds, until: until).value
-                ? .snoozed(name, until: InboxTimeText.when(until, now: .now), undoStates: previous)
-                : .failed("snooze \(name)")
-        }
-    }
-
-    /// Sets a reminder on the chat and shows the note with Undo.
-    static func remind(roomIds: [String], at remindAt: Date, name: String, client: MatrixClient?, windowState: WindowState) {
-        guard let inbox = client?.inbox, inbox.isEditable, !roomIds.isEmpty else { return }
-        let previous = inbox.states(of: roomIds)
-        Task {
-            windowState.inboxNotice = await inbox.remind(roomIds: roomIds, at: remindAt).value
-                ? .reminderSet(name, at: InboxTimeText.when(remindAt, now: .now), undoStates: previous)
-                : .failed("set a reminder for \(name)")
-        }
-    }
-
-    /// Runs an item of the chat's inbox menu.
+    /// Runs an item of the chat's inbox menu. The window shows the note with
+    /// Undo, or why the action failed, when the server answered
+    /// (`InboxStateModel.perform(_:roomIds:name:)`, which the phone calls
+    /// too). Archive and Snooze on the open chat open the next chat
+    /// (MATRIX-222).
     static func perform(_ action: InboxMenuAction, roomIds: [String], name: String, client: MatrixClient?, windowState: WindowState) {
+        guard let inbox = client?.inbox, !roomIds.isEmpty else { return }
         switch action {
-        case .archive:
-            archive(roomIds: roomIds, name: name, client: client, windowState: windowState)
-        case .unarchive:
-            unarchive(roomIds: roomIds, client: client)
-        case let .snooze(until):
-            snooze(roomIds: roomIds, until: until, name: name, client: client, windowState: windowState)
-        case .unsnooze:
-            client?.inbox?.unsnooze(roomIds: roomIds)
-        case let .remind(at):
-            remind(roomIds: roomIds, at: at, name: name, client: client, windowState: windowState)
-        case .cancelReminder:
-            client?.inbox?.cancelReminder(roomIds: roomIds)
         case let .pickDate(kind):
-            windowState.inboxDatePicker = InboxDatePickerRequest(kind: kind, roomIds: roomIds, chatName: name)
+            if let refusal = inbox.refusal(to: action.words(chat: name)) {
+                windowState.inboxNotice = refusal
+            } else {
+                windowState.inboxDatePicker = InboxDatePickerRequest(kind: kind, roomIds: roomIds, chatName: name)
+            }
+            return
+        case .archive, .snooze:
+            guard inbox.problem == nil else { break }
+            openNextChat(ifOpenChatIn: roomIds, client: client, windowState: windowState)
+        case .unarchive, .unsnooze, .remind, .cancelReminder:
+            break
         }
+        Task {
+            await show(inbox.perform(action, roomIds: roomIds, name: name), in: windowState)
+        }
+    }
+
+    private static func show(_ note: InboxNotice?, in windowState: WindowState) {
+        guard let note else { return }
+        windowState.inboxNotice = note
     }
 
     /// Archives an Inbox chat, or moves an archived chat back.
     static func toggleArchive(roomIds: [String], name: String, client: MatrixClient?, windowState: WindowState) {
-        if placement(of: roomIds, client: client) == .archived {
-            unarchive(roomIds: roomIds, client: client)
-        } else {
-            archive(roomIds: roomIds, name: name, client: client, windowState: windowState)
-        }
+        let action: InboxMenuAction = placement(of: roomIds, client: client) == .archived ? .unarchive : .archive
+        perform(action, roomIds: roomIds, name: name, client: client, windowState: windowState)
     }
 
     /// The chat File > Archive Chat acts on in the window now: the selected
-    /// chat of a main window, while the inbox states can be written.
+    /// chat of a main window.
     static func commandTarget(client: MatrixClient?, windowState: WindowState) -> InboxCommand.Target? {
         guard !windowState.isSingleRoomWindow,
               let selection = windowState.chatSelection,
-              client?.inbox?.isEditable == true
+              client?.inbox != nil
         else { return nil }
         let roomIds = roomIds(of: selection, client: client)
         guard !roomIds.isEmpty else { return nil }
@@ -160,18 +125,18 @@ enum SidebarInbox {
 
     /// The button a chat-list row shows under the pointer (MATRIX-222):
     /// Archive, or Unarchive in the Archived filter. A merged chat archives
-    /// as one chat, as its menu does (MATRIX-206). Nil when the inbox
-    /// states cannot be written.
+    /// as one chat, as its menu does (MATRIX-206). Nil before the app read
+    /// the inbox states.
     static func rowAction(for item: ChatListItem, client: MatrixClient?, windowState: WindowState) -> ChatListRowAction? {
-        guard client?.inbox?.isEditable == true else { return nil }
+        guard client?.inbox != nil else { return nil }
         let selection = item.selection
-        if windowState.chatListFilter.inboxPlacement == .archived {
-            return ChatListRowAction(title: "Unarchive", systemImage: "tray.and.arrow.up") {
-                unarchive(roomIds: roomIds(of: selection, client: client), client: client)
-            }
-        }
-        return ChatListRowAction(title: "Archive", systemImage: "archivebox") {
-            archive(
+        let isArchived = windowState.chatListFilter.inboxPlacement == .archived
+        return ChatListRowAction(
+            title: isArchived ? "Unarchive" : "Archive",
+            systemImage: isArchived ? "tray.and.arrow.up" : "archivebox"
+        ) {
+            perform(
+                isArchived ? .unarchive : .archive,
                 roomIds: roomIds(of: selection, client: client),
                 name: name(of: selection, client: client),
                 client: client,
@@ -183,15 +148,19 @@ enum SidebarInbox {
     // MARK: Archive All Read (MATRIX-222)
 
     /// "Archive All Read" can run: the list shows Inbox chats (not the
-    /// Archived or Snoozed filter) and the inbox states can be written.
+    /// Archived or Snoozed filter) and the app read the inbox states.
     static func canArchiveAllRead(client: MatrixClient?, windowState: WindowState) -> Bool {
-        windowState.chatListFilter.inboxPlacement == .inbox && client?.inbox?.isEditable == true
+        windowState.chatListFilter.inboxPlacement == .inbox && client?.inbox != nil
     }
 
     /// Counts the read chats of the visible list and asks for the
     /// confirmation.
     static func requestArchiveAllRead(client: MatrixClient?, windowState: WindowState) {
         guard canArchiveAllRead(client: client, windowState: windowState) else { return }
+        if let refusal = client?.inbox?.refusal(to: "archive the read chats") {
+            windowState.inboxNotice = refusal
+            return
+        }
         let visible = SidebarView.visibleChatList(client: client, windowState: windowState).visible
         let targets = ChatListInboxFlow.archiveAllReadTargets(in: visible)
         windowState.archiveAllRead = ArchiveAllReadRequest(itemIds: targets.map(\.id))
@@ -201,17 +170,14 @@ enum SidebarInbox {
     /// Undo. A chat that turned unread or left the list after the
     /// confirmation showed stays. The open chat stays open.
     static func archiveAllRead(_ request: ArchiveAllReadRequest, client: MatrixClient?, windowState: WindowState) {
-        guard let inbox = client?.inbox, inbox.isEditable else { return }
+        guard let inbox = client?.inbox else { return }
         let requested = Set(request.itemIds)
         let visible = SidebarView.visibleChatList(client: client, windowState: windowState).visible
         let targets = ChatListInboxFlow.archiveAllReadTargets(in: visible).filter { requested.contains($0.id) }
         let roomIds = targets.flatMap { self.roomIds(of: $0.selection, client: client) }
         guard !roomIds.isEmpty else { return }
-        let previous = inbox.states(of: roomIds)
         Task {
-            windowState.inboxNotice = await inbox.archive(roomIds: roomIds).value
-                ? .archivedAll(count: targets.count, undoStates: previous)
-                : .failed("archive the read chats")
+            await show(inbox.archiveRead(roomIds: roomIds, count: targets.count), in: windowState)
         }
     }
 
@@ -246,7 +212,7 @@ struct InboxMenuItems: View {
         InboxMenuContent(
             placement: SidebarInbox.placement(of: roomIds, client: client),
             remindAt: roomIds.first.flatMap { client?.inbox?.remindAt(of: $0) },
-            isEditable: client?.inbox?.isEditable ?? false
+            isEnabled: client?.inbox != nil
         ) { action in
             SidebarInbox.perform(action, roomIds: roomIds, name: name, client: client, windowState: windowState)
         }
@@ -323,13 +289,13 @@ struct InboxNoticeOverlay: View {
 
     var body: some View {
         if let notice = windowState.inboxNotice {
-            InboxNoticeToast(message: notice.message, undo: notice.undoStates.map { states in
+            InboxNoticeToast(message: notice.message, undo: notice.undo.map { undo in
                 {
                     windowState.inboxNotice = nil
                     guard let inbox = appState.matrixClient?.inbox else { return }
                     Task {
-                        guard await !inbox.restore(states).value else { return }
-                        windowState.inboxNotice = .failed("undo the change")
+                        guard let failure = await inbox.undo(undo) else { return }
+                        windowState.inboxNotice = failure
                     }
                 }
             })
@@ -349,8 +315,7 @@ struct InboxNoticeOverlay: View {
 
 extension FocusedValues {
     /// The key window's Archive command, published by
-    /// `InboxCommandPublisher`. Nil when no chat is selected or the inbox
-    /// states cannot be written.
+    /// `InboxCommandPublisher`. Nil when no chat is selected.
     @Entry var inboxCommand: InboxCommand?
 }
 
