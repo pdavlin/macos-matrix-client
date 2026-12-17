@@ -65,8 +65,12 @@ Chat list (sidebar)
   clears the read chats (MATRIX-222). ⌘E acts on the selected chat
   (MATRIX-235). An archived or snoozed chat also comes back when a reaction,
   a name change, or a topic change follows the new message while the Mac
-  app is closed (MATRIX-312). Open: the same without the Mac (MATRIX-314), and a
-  first load that is interrupted.
+  app is closed (MATRIX-312). After a first load that is interrupted, the
+  archived and snoozed chats come back at the next start (MATRIX-314). The
+  last message and the unread count of other chats can stay old until the
+  next message. The unread count of an archived chat can stop at about 20
+  until you open the chat and scroll up. The unread marker can then be in the
+  wrong row.
 - Rows show a Draft prefix and a typing state. Unanswered and Drafts
   filters (MATRIX-224). The active filter is a tinted chip in the header
   (MATRIX-226).
@@ -281,11 +285,11 @@ Tooling
 - The app icon badge counts unread chats (MATRIX-244).
 - Each kind of device has its own inbox and mute events, and every device
   merges them (MATRIX-306). With the Mac off, a new message from another
-  person brings an archived or snoozed chat back on the phone while its app
-  is open. After a time with the app closed, the phone can miss a message
-  that has a reaction, a name change, or a topic change after it
-  (MATRIX-314). The chat then comes back when the Mac has synced (after
-  MATRIX-312) or with the next message. The end of a snooze and a due
+  person brings an archived or snoozed chat back on the phone. This is also
+  true when a reaction, a name change, or a topic change follows the message
+  while the app is closed (MATRIX-314), for up to 20 events. The first 50
+  chats come back at once, and the others follow 25 at a time, each in 30
+  seconds or less. The end of a snooze and a due
   reminder also show the chat on the phone. Only the Mac notifies for them
   (MATRIX-256). After a wake, the Mac can handle a due time before it reads
   the changes of the phone (MATRIX-313).

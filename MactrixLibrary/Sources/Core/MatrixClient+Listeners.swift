@@ -99,6 +99,11 @@ extension MatrixClient {
         if state == .running {
             syncHasRun = true
         }
+        // MATRIX-314: the SDK starts sync again by itself, with no call of
+        // `startSync()`.
+        if state == .offline {
+            Task { [weak self] in await self?.inboxCatchUp?.begin() }
+        }
     }
 
     /// Applies one verification state.
@@ -197,6 +202,7 @@ extension MatrixClient {
         if case .running = state {
             Task { [weak self] in await self?.refreshAfterRoomListCaughtUp() }
         }
+        inboxCatchUp?.note(state)
     }
 
     private func refreshAfterRoomListCaughtUp() async {

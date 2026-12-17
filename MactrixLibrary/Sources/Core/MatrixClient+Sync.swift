@@ -118,6 +118,7 @@ public extension MatrixClient {
         mergedChats = nil
         inbox?.stopDueTimer()
         inbox = nil
+        inboxCatchUp = nil
         bookmarks = nil
         scheduledMessages?.stop()
         scheduledMessages = nil

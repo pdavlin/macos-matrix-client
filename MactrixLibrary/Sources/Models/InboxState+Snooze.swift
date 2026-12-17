@@ -105,6 +105,19 @@ public extension InboxStateDocument {
         return max(stamp, state(of: roomId).archivedAt ?? stamp)
     }
 
+    /// The archived and snoozed rooms, the last archived or snoozed one first
+    /// (MATRIX-314). Rooms that one action placed have the same time: then the
+    /// room with the newest message comes first.
+    var hiddenRoomIdsByTime: [String] {
+        rooms.filter { $0.value.placement != .inbox }
+            .map { id, state in
+                let seen = state.archivedAt ?? state.snoozedAt ?? .distantPast
+                return (id: id, placed: max(placedAt(id), seen), seen: seen)
+            }
+            .sorted { ($0.placed, $0.seen, $0.id) > ($1.placed, $1.seen, $1.id) }
+            .map(\.id)
+    }
+
     /// The user put the rooms where they are at `time`, also when they were
     /// there before: an archive of a chat that a due reminder brought back
     /// can have the archive time of the old one.

@@ -204,6 +204,9 @@ public class MatrixClient {
 
     /// MATRIX-206: the account's inbox states (archived, snoozed, reminders).
     public var inbox: InboxStateModel?
+    /// MATRIX-314: asks for the events of the archived and snoozed rooms at
+    /// each sync start. Belongs to `roomListService`.
+    @ObservationIgnored var inboxCatchUp: InboxCatchUp?
     /// MATRIX-208: the account's bookmarked messages. Created when sync
     /// starts, refreshed on the same triggers as `labels`.
     public var bookmarks: BookmarksModel?

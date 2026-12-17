@@ -128,6 +128,21 @@ struct InboxStateTests {
 
     // MARK: Action time
 
+    /// MATRIX-314: the last archived or snoozed room first. One action that
+    /// archives many chats gives them one time: then the newest message.
+    @Test
+    func hiddenRoomsAreInTheOrderOfTheirActions() {
+        var document = InboxStateDocument()
+        document.archive(["!old"], at: time(1))
+        document.markPlaced(["!old"], at: time(10))
+        document.archive(["!quiet"], at: time(5))
+        document.archive(["!busy"], at: time(8))
+        document.markPlaced(["!quiet", "!busy"], at: time(20))
+        document.snooze(["!snoozed"], until: time(99), at: time(15))
+        document.remind(["!reminder"], at: time(99), setAt: time(60))
+        #expect(document.hiddenRoomIdsByTime == ["!busy", "!quiet", "!snoozed", "!old"])
+    }
+
     /// MATRIX-306: the newest event that the device knows, and not the clock.
     @Test
     func seenTimeIsJustAfterTheNewestKnownEvent() {

@@ -4,10 +4,11 @@ import MatrixRustSDK
 @testable import Models
 import Testing
 
-/// MATRIX-312: the SDK loads the events that a sync leaves out, so an
-/// archived chat comes back when something follows the new message. With a
-/// local Synapse and throwaway users (`LocalServer`), never with an account
-/// of a person.
+/// An archived chat comes back when something follows the new message. On
+/// the Mac the SDK loads the events that a sync leaves out (MATRIX-312). On
+/// all devices the app asks for the events of the archived rooms at the sync
+/// start (MATRIX-314). With a local Synapse and throwaway users
+/// (`LocalServer`), never with an account of a person.
 @MainActor
 @Suite(.enabled(if: LocalServer.url != nil), .serialized)
 struct MissingEventsLocalTests {
@@ -20,12 +21,12 @@ struct MissingEventsLocalTests {
         case custom
     }
 
-    @Test(.timeLimit(.minutes(5)), arguments: [false, true])
-    func anArchivedChatComesBack(encrypted: Bool) async throws {
+    @Test(.timeLimit(.minutes(5)), arguments: [DeviceKind.mac, .iphone], [false, true])
+    func anArchivedChatComesBack(on kind: DeviceKind, encrypted: Bool) async throws {
         let (me, other) = try await (LocalUser.register("me"), LocalUser.register("other"))
         // The sender has an SDK client: only the SDK can encrypt.
         let sender = try await LocalDevice(other)
-        var closed = try await LocalDevice(me)
+        var closed = try await LocalDevice(me, kind)
         try await sender.start()
         try await closed.start()
 
@@ -37,12 +38,7 @@ struct MissingEventsLocalTests {
             try await sender.text("old", in: room)
             #expect(try await closed.waits { try await $0.lastText(of: room) == "old" })
         }
-        #expect(await closed.model.archive(roomIds: Array(rooms.values)).value)
-        // In the store too, or the next launch starts with no archived chat.
-        #expect(try await closed.waits { device in
-            let stored = try await device.client.accountData(eventType: InboxStateDocument.eventType(of: .mac))
-            return rooms.values.allSatisfy { stored?.contains($0) == true }
-        })
+        await closed.archive(Array(rooms.values))
         await closed.stop()
 
         for (follower, room) in rooms {
@@ -56,7 +52,7 @@ struct MissingEventsLocalTests {
             }
         }
 
-        closed = try await LocalDevice(me, after: closed)
+        closed = try await LocalDevice(me, kind, after: closed)
         _ = await closed.model.read()
         #expect(closed.model.roomIds(in: .archived) == Set(rooms.values))
         try await closed.start()
@@ -66,6 +62,61 @@ struct MissingEventsLocalTests {
         }
         await closed.end()
         await sender.end()
+    }
+
+    /// The phone, with the Mac off: each way that sync starts or starts again.
+    @Test(.timeLimit(.minutes(5)))
+    func anArchivedChatComesBackAtEachStart() async throws {
+        let (me, other) = try await (LocalUser.register("me"), LocalUser.register("other"))
+        let room = try await other.room("room", with: me)
+        try await other.text("old", in: room)
+        var phone = try await LocalDevice(me, .iphone)
+        try await phone.start()
+        #expect(try await phone.waits { try await $0.lastText(of: room) == "old" })
+
+        func archiveAndMiss(_ text: String) async throws {
+            await phone.archive([room])
+            await phone.pause()
+            let event = try await other.text(text, in: room)
+            try await other.react("a", to: event, in: room)
+        }
+        func expectBack(_ text: String) async throws {
+            #expect(await phone.waits { $0.model.placement(of: room) == .inbox }, "\(text)")
+            #expect(try await phone.lastText(of: room) == text)
+        }
+
+        try await archiveAndMiss("foreground")
+        await phone.resume()
+        try await expectBack("foreground")
+
+        // An earlier start without the rooms left a gap in the store.
+        try await archiveAndMiss("second launch")
+        await phone.stop()
+        phone = try await LocalDevice(me, .iphone, after: phone)
+        try await phone.start(catchesUp: false)
+        #expect(await phone.waits { $0.hasRun })
+        try await Task.sleep(for: .seconds(1))
+        #expect(phone.model.placement(of: room) == .archived)
+        await phone.stop()
+        phone = try await LocalDevice(me, .iphone, after: phone)
+        try await phone.start()
+        try await expectBack("second launch")
+
+        // The Mac archives while the phone is closed. The phone learns it from
+        // the first answer, so the events come with a later one: at the next
+        // event of the account, or after the 30 seconds of the poll.
+        await phone.pause()
+        let mac = try await LocalDevice(me)
+        try await mac.start()
+        #expect(try await mac.waits { try await $0.lastText(of: room) == "second launch" })
+        await mac.archive([room])
+        await mac.end()
+        let event = try await other.text("from the Mac", in: room)
+        try await other.react("a", to: event, in: room)
+        await phone.resume()
+        #expect(await phone.waits { $0.model.placement(of: room) == .archived })
+        #expect(await phone.waits(40) { $0.model.placement(of: room) == .inbox })
+        await phone.end()
     }
 
     /// The count needs the events after the last read one. A sync gives the
@@ -92,6 +143,26 @@ struct MissingEventsLocalTests {
         #expect(try await closed.waits { try await $0.client.getRoom(roomId: room)?.roomInfo().numUnreadMessages == 45 })
         #expect(try await closed.lastText(of: room) == "new 45")
         await closed.end()
+    }
+}
+
+extension LocalDevice {
+    /// Archives the rooms, and waits until the store has it too: the next
+    /// launch must not start with no archived chat.
+    func archive(_ roomIds: [String]) async {
+        #expect(await model.archive(roomIds: roomIds).value)
+        let isStored = await waits { device in
+            _ = await device.model.read()
+            let archived = device.model.roomIds(in: .archived)
+            let stored = await device.storedInbox()
+            return roomIds.allSatisfy { archived.contains($0) && stored.contains($0) }
+        }
+        #expect(isStored)
+    }
+
+    /// The store's copy of this device's own inbox event.
+    private func storedInbox() async -> String {
+        await (try? client.accountData(eventType: InboxStateDocument.eventType(of: kind))) ?? ""
     }
 }
 

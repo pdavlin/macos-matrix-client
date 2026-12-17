@@ -3,6 +3,7 @@ import Foundation
 import MatrixRustSDK
 @testable import Models
 import Testing
+import Utils
 
 /// A Synapse on this Mac, for tests that need a server but no account of a
 /// person (MATRIX-312). `MATRIX_LOCAL_SERVER` has its address, for example
@@ -105,8 +106,9 @@ struct LocalUser {
     }
 }
 
-/// An SDK client of a local user with the app's options and its own store.
-/// It saves no session, so it does not touch the keychain.
+/// An SDK client of a local user with the options of the Mac app or the iOS
+/// app, and its own store. It saves no session, so it does not touch the
+/// keychain.
 @MainActor
 final class LocalDevice {
     let client: Client
@@ -114,21 +116,27 @@ final class LocalDevice {
     private(set) var model: InboxStateModel
     private(set) var tracker = UnreadChatsTracker()
     private(set) var hasRun = false
+    let kind: DeviceKind
     private var service: SyncService?
-    private var stateHandle: TaskHandle?
-    private var listener: Task<Void, Never>?
+    private var catchUp: InboxCatchUp?
+    private var handles: [TaskHandle] = []
+    private var listeners: [Task<Void, Never>] = []
 
     /// - Parameters:
+    ///   - kind: the device. The iOS options are in use for the iPhone, also
+    ///     on this Mac.
     ///   - earlier: a stopped device. The new one opens its store, as a
     ///     second launch of the app does.
-    init(_ user: LocalUser, after earlier: LocalDevice? = nil) async throws {
+    init(_ user: LocalUser, _ kind: DeviceKind = .mac, after earlier: LocalDevice? = nil) async throws {
+        self.kind = kind
         folder = earlier?.folder ?? FileManager.default.temporaryDirectory.appending(path: "LocalDevice-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = try #require(LocalServer.url)
         client = try await MatrixClient.configure(
-            MatrixClient.builder(for: .known(url: url)),
+            MatrixClient.builder(for: .known(url: url)).setSessionDelegate(sessionDelegate: NoSavedSession()),
             store: SqliteStoreBuilder(dataPath: folder.path, cachePath: folder.path),
-            process: .app
+            process: .app,
+            platform: kind == .mac ? .macOS : .iOS
         )
         .build()
         if let earlier {
@@ -136,35 +144,58 @@ final class LocalDevice {
         } else {
             try await client.login(username: user.name, password: LocalUser.password, initialDeviceName: "local", deviceId: nil)
         }
-        model = InboxStateModel(client: client, device: .mac) { MergedChatDocument() }
+        model = InboxStateModel(client: client, device: kind) { MergedChatDocument() }
     }
 
     /// Starts sync, the unread tracker, and the inbox model.
-    func start() async throws {
+    ///
+    /// - Parameter catchesUp: whether the archived rooms get their events
+    ///   (`InboxCatchUp`).
+    func start(catchesUp: Bool = true) async throws {
         let service = try await client.syncService().withOfflineMode().finish()
         self.service = service
-        model = InboxStateModel(client: client, device: .mac, waitForFirstSync: { [weak self] in
+        model = InboxStateModel(client: client, device: kind, waitForFirstSync: { [weak self] in
             await self?.waits { $0.hasRun } ?? false
         }, mergedChats: { MergedChatDocument() })
+        catchUp = catchesUp ? InboxCatchUp(inbox: model, service: service.roomListService()) : nil
         let states = AsyncSDKListener<RoomListServiceState>()
-        stateHandle = service.roomListService().state(listener: states)
-        listener = states.deliver { [weak self] state in
+        handles.append(service.roomListService().state(listener: states))
+        listeners.append(states.deliver { [weak self] state in
+            self?.catchUp?.note(state)
             guard state == .running else { return }
             self?.hasRun = true
             await self?.model.refresh()
-        }
+        })
+        let syncStates = AsyncSDKListener<SyncServiceState>()
+        handles.append(service.state(listener: syncStates))
+        listeners.append(syncStates.deliver { [weak self] state in
+            guard state == .offline else { return }
+            await self?.catchUp?.begin()
+        })
         model.startWatching(tracker)
         await tracker.start(roomListService: service.roomListService())
         _ = await model.read()
-        await service.start()
+        await resume()
+    }
+
+    /// Stops sync, as the iOS app does in the background.
+    func pause() async {
+        await service?.stop()
+    }
+
+    /// Starts sync, as `SyncStart.run(_:)` does.
+    func resume() async {
+        await catchUp?.begin()
+        await service?.start()
     }
 
     func stop() async {
         tracker.stop()
         await service?.stop()
         service = nil
-        stateHandle?.cancel()
-        listener?.cancel()
+        catchUp = nil
+        handles.forEach { $0.cancel() }
+        listeners.forEach { $0.cancel() }
     }
 
     /// Signs out and removes the store.
@@ -191,4 +222,15 @@ final class LocalDevice {
         else { return nil }
         return text.body
     }
+}
+
+/// A client with the locks of iOS needs a delegate.
+private final class NoSavedSession: ClientSessionDelegate {
+    private struct Unused: Error {}
+
+    func retrieveSessionFromKeychain(userId _: String) throws -> Session {
+        throw Unused()
+    }
+
+    func saveSessionInKeychain(session _: Session) {}
 }

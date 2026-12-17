@@ -44,6 +44,8 @@ struct SyncStart {
     /// again: the stop of the sign-out can be earlier than this start.
     func run(_ syncService: SyncService) async throws {
         do {
+            // MATRIX-314: before the start, so the first request has them.
+            try await step { await session.inboxCatchUp?.begin() }
             try await step { await syncService.start() }
         } catch {
             await syncService.stop()
@@ -80,6 +82,7 @@ struct SyncStart {
         try await readAccountModels()
         connectNotifications()
         try await readInbox()
+        session.inboxCatchUp = session.inbox.map { InboxCatchUp(inbox: $0, service: roomListService) }
 
         // MATRIX-119, MATRIX-244: the Dock badge on macOS, the app icon
         // badge on iOS. Restart sync keeps the room list service

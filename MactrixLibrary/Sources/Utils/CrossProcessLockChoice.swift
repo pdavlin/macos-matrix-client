@@ -11,7 +11,8 @@ public enum ClientProcess: Sendable {
     /// message of a chat, and the event of a read receipt. Only the Mac app
     /// does it. On iOS the SDK's queue continues after the sync stops and
     /// holds locks on the App Group store, so the system can end the app at
-    /// a suspension (MATRIX-314).
+    /// a suspension. The archived chats get their events with the sync there
+    /// (`InboxCatchUp`, MATRIX-314).
     public func loadsMissingEvents(on platform: ClientPlatform = .current) -> Bool {
         self == .app && platform == .macOS
     }
