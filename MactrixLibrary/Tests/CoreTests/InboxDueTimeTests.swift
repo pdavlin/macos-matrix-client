@@ -22,7 +22,7 @@ struct InboxDueTimeTests {
         let mac = InboxFakeDevice(.mac, server), phone = InboxFakeDevice(.iphone, server)
         let end = Date.now.addingTimeInterval(3600)
         var time = end.addingTimeInterval(-0.1)
-        phone.model.shownTime = { time }
+        phone.model.dueClock.now = { time }
         #expect(await mac.model.snooze(roomIds: [Self.room], until: end).value)
         await phone.sync()
         #expect(phone.placement(of: Self.room) == .snoozed)

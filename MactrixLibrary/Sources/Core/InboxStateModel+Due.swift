@@ -19,6 +19,17 @@ import OSLog
 // least every 30 seconds while sync runs, and the due time is handled when
 // the answer is new enough (`syncedThrough`).
 
+/// The time for the due timers.
+struct DueClock {
+    var now: @MainActor () -> Date = { .now }
+    /// The wait of the due timer. It ends early when the timer is canceled.
+    var sleep: @MainActor (_ seconds: TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// For the tests: gets each due timer with its due time. A timer that
+    /// another one replaced can still be in `resolveDue`, and `dueTimer` does
+    /// not have it.
+    var timerDidStart: @MainActor (_ timer: Task<Void, Never>, _ due: Date) -> Void = { _, _ in }
+}
+
 public extension InboxStateModel {
     /// Starts the due timer.
     ///
@@ -67,7 +78,7 @@ extension InboxStateModel {
     ///   (`SyncRequestTime`). It counts only when the read is good.
     func refresh(requestedAt: Date?) async {
         guard await read() else { return }
-        syncedThrough.note(requestedAt: requestedAt, now: shownTime())
+        syncedThrough.note(requestedAt: requestedAt, now: dueClock.now())
         await checkActivity()
     }
 
@@ -79,8 +90,8 @@ extension InboxStateModel {
         dueTimer?.cancel()
         shownDueDate = document.nextDueDate
         dueTimer = shownDueDate.map { next in
-            Task { [weak self, shownTime] in
-                try? await Task.sleep(for: .seconds(max(0, next.timeIntervalSince(shownTime()))))
+            Task { [weak self, dueClock] in
+                try? await Task.sleep(for: .seconds(max(0, next.timeIntervalSince(dueClock.now()))))
                 guard !Task.isCancelled, let self else { return }
                 shownDueDate = nil
                 publish()
@@ -90,6 +101,9 @@ extension InboxStateModel {
 
     /// Arms the timer for the next due time. Reads the document inside
     /// Observation tracking, so a change arms it again.
+    ///
+    /// The cancel ends only the wait. A run of `resolveDue` that started goes
+    /// on to its notifications.
     func armDueTimer() {
         guard dueNotify != nil else { return }
         dueGeneration += 1
@@ -107,13 +121,13 @@ extension InboxStateModel {
             dueTimer = nil
             return
         }
-        dueTimer = Task { [weak self, shownTime] in
-            let delay = next.timeIntervalSince(shownTime())
+        let timer = Task { [weak self, dueClock] in
+            let delay = next.timeIntervalSince(dueClock.now())
             if delay > 0 {
-                try? await Task.sleep(for: .seconds(delay))
+                await dueClock.sleep(delay)
             }
             guard !Task.isCancelled, let self else { return }
-            var now = shownTime()
+            var now = dueClock.now()
             if now.timeIntervalSince(next) > Self.lateAfter {
                 guard let synced = syncedThrough.date(at: now), next <= synced else {
                     Logger.inbox.info("due: late, waits for a newer sync answer")
@@ -123,6 +137,8 @@ extension InboxStateModel {
             }
             await resolveDue(now: now)
         }
+        dueTimer = timer
+        dueClock.timerDidStart(timer, next)
     }
 
     /// Fires what came due at `now`.

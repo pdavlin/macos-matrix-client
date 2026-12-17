@@ -33,60 +33,14 @@ struct InboxWakeTests {
     /// A whole second: the event stores milliseconds.
     private let due = Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 + 3600).rounded())
 
-    /// A Mac with a clock that the test moves.
-    @MainActor
-    private final class Mac {
-        let device: InboxFakeDevice
-        var time: Date
-        var notes: [String] = []
-
-        init(_ server: InboxFakeServer, time: Date) {
-            device = InboxFakeDevice(.mac, server)
-            self.time = time
-            device.model.shownTime = { [weak self] in self?.time ?? .now }
-        }
-
-        /// The room list is `running` again: an answer to a request from
-        /// `requestedAt`. It has the changes that the server has now, or with
-        /// `isOld` none of them.
-        func answer(requestedAt: Date, isOld: Bool = false) async {
-            await receive(requestedAt: requestedAt, isOld: isOld)
-            await fire()
-        }
-
-        /// `answer(requestedAt:)`, and does not wait for the timer.
-        func receive(requestedAt: Date, isOld: Bool = false) async {
-            if !isOld { device.client.sync() }
-            await device.model.refresh(requestedAt: requestedAt)
-            device.model.startDueTimer { [weak self] _, _, roomId in self?.notes.append(roomId) }
-        }
-
-        /// Waits for the timer when its due time is in the past.
-        private func fire() async {
-            guard let next = device.model.document.nextDueDate, next <= time else { return }
-            await device.model.dueTimer?.value
-        }
-
-        /// The Mac sleeps while the timer waits, and wakes at `time`.
-        func wake(at time: Date) async {
-            let timer = device.model.dueTimer
-            self.time = time
-            await timer?.value
-            // `NSWorkspace.didWakeNotification`.
-            device.model.armDueTimer()
-            await fire()
-        }
-    }
-
-    /// A Mac whose timer waits for `due`, 20 milliseconds before it.
-    private func macBeforeDue(reminder: Bool = false) async -> Mac {
-        let mac = Mac(server, time: due.addingTimeInterval(-0.02))
+    /// A Mac whose timer waits for `due`, one second before it.
+    private func macBeforeDue(reminder: Bool = false) async -> InboxFakeMac {
+        let mac = InboxFakeMac(server, time: due.addingTimeInterval(-1))
         let model = mac.device.model
         let change = reminder ? model.remind(roomIds: [Self.room], at: due) : model.snooze(roomIds: [Self.room], until: due)
         #expect(await change.value)
         await mac.receive(requestedAt: due.addingTimeInterval(-30))
-        // The timer starts to wait.
-        await Task.yield()
+        await mac.timerWaits()
         return mac
     }
 
@@ -176,9 +130,8 @@ struct InboxWakeTests {
     @Test(arguments: [(0.0, true), (4, true), (6, false)])
     func aBusyMacNotifiesAfterTheNextAnswer(secondsLate: Double, isAtOnce: Bool) async {
         let mac = await macBeforeDue()
-        let timer = mac.device.model.dueTimer
         mac.time = due.addingTimeInterval(secondsLate)
-        await timer?.value
+        await mac.runsEnd()
         #expect(mac.notes.count == (isAtOnce ? 1 : 0))
         mac.time = due.addingTimeInterval(30)
         await mac.answer(requestedAt: due.addingTimeInterval(7))
@@ -191,7 +144,7 @@ struct InboxWakeTests {
     func aLaunchNotifiesAfterItsFirstAnswer() async {
         _ = await macBeforeDue()
         let launch = due.addingTimeInterval(7200)
-        let mac = Mac(server, time: launch.addingTimeInterval(2))
+        let mac = InboxFakeMac(server, time: launch.addingTimeInterval(2))
         await mac.answer(requestedAt: launch)
         #expect(mac.notes == [Self.room])
     }
@@ -213,11 +166,11 @@ struct InboxWakeTests {
     /// of these answers does not count, with or without an answer after it.
     @Test(arguments: [true, false])
     func aClockThatWasAheadDoesNotMakeOldDataNew(answersAfterIt: Bool) async {
-        let mac = Mac(server, time: due.addingTimeInterval(86400))
+        let mac = InboxFakeMac(server, time: due.addingTimeInterval(86400))
         await mac.answer(requestedAt: mac.time.addingTimeInterval(-30))
         await mac.answer(requestedAt: mac.time)
 
-        mac.time = due.addingTimeInterval(-0.02)
+        mac.time = due.addingTimeInterval(-1)
         let model = mac.device.model
         #expect(await model.snooze(roomIds: [Self.room], until: due).value)
         #expect(await model.snooze(roomIds: [Self.other], until: due.addingTimeInterval(36000)).value)
@@ -226,7 +179,7 @@ struct InboxWakeTests {
         } else {
             model.armDueTimer()
         }
-        await Task.yield()
+        await mac.timerWaits()
 
         await mac.wake(at: due.addingTimeInterval(60))
         #expect(mac.notes.isEmpty)
@@ -246,7 +199,7 @@ struct InboxWakeTests {
         await mac.device.model.refresh(requestedAt: mac.time)
         mac.device.client.isStoreBroken = false
         mac.device.model.armDueTimer()
-        await mac.device.model.dueTimer?.value
+        await mac.runsEnd()
         #expect(mac.notes.isEmpty)
         #expect(mac.device.placement(of: Self.room) == .snoozed)
 
@@ -263,20 +216,39 @@ struct InboxWakeTests {
         server.writes = []
         let (silence, end) = AsyncStream<Void>.makeStream()
         mac.device.client.silence = silence
-        var timers: [Task<Void, Never>?] = []
         for _ in 0 ..< 2 {
             await mac.receive(requestedAt: mac.time)
-            timers.append(mac.device.model.dueTimer)
             // The run goes on until it waits for the write.
             for _ in 0 ..< 50 { await Task.yield() }
         }
         #expect(server.writes.isEmpty)
         mac.device.client.silence = nil
         end.finish()
-        for timer in timers { await timer?.value }
+        await mac.runsEnd()
         #expect(mac.notes == [Self.room])
         #expect(server.unreadMarks == [Self.room])
         #expect(server.writes.count == 1)
+    }
+
+    /// Another timer cancels the run while the server is slow to answer the
+    /// unread mark. The states have no due time now, so no later run gives the
+    /// note: the canceled one does.
+    @Test
+    func aCanceledRunStillGivesItsNote() async {
+        let mac = await macBeforeDue()
+        await mac.wake(at: due.addingTimeInterval(1800))
+        let (silence, end) = AsyncStream<Void>.makeStream()
+        mac.device.client.markSilence = silence
+        await mac.receive(requestedAt: mac.time)
+        let run = mac.device.model.dueTimer
+        await waitUntil { !server.unreadMarks.isEmpty }
+        mac.device.model.armDueTimer()
+        #expect(run?.isCancelled == true)
+        #expect(mac.device.model.document.nextDueDate == nil)
+        #expect(mac.notes.isEmpty)
+        end.finish()
+        await mac.runsEnd()
+        #expect(mac.notes == [Self.room])
     }
 
     /// The server takes the write, sync brings the change back, and then the
@@ -290,12 +262,11 @@ struct InboxWakeTests {
         let (silence, end) = AsyncStream<Void>.makeStream()
         mac.device.client.silence = silence
         mac.device.client.losesAnswers = true
-        var timers: [Task<Void, Never>?] = []
         for _ in 0 ..< 2 {
             await mac.receive(requestedAt: mac.time, isOld: true)
-            timers.append(mac.device.model.dueTimer)
             for _ in 0 ..< 50 { await Task.yield() }
         }
+        await waitUntil { !server.writes.isEmpty }
         #expect(server.writes.count == 1)
         await mac.receive(requestedAt: mac.time)
         #expect(mac.device.model.document.nextDueDate == nil)
@@ -303,7 +274,7 @@ struct InboxWakeTests {
 
         mac.device.client.silence = nil
         end.finish()
-        for timer in timers { await timer?.value }
+        await mac.runsEnd()
         mac.device.client.losesAnswers = false
         for _ in 0 ..< 3 { await mac.answer(requestedAt: mac.time) }
         #expect(mac.notes == [Self.room])

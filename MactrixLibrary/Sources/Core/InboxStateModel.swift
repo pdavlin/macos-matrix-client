@@ -77,7 +77,7 @@ public final class InboxStateModel {
     /// The time that the timer of the iPhone and the iPad waits for.
     @ObservationIgnored var shownDueDate: Date?
     /// The clock of the due timers and the shown states. A test sets its own.
-    @ObservationIgnored var shownTime: @MainActor () -> Date = { .now }
+    @ObservationIgnored var dueClock = DueClock()
     @ObservationIgnored var dueGeneration = 0
     /// How new the states are, for a timer that fires late (MATRIX-313).
     @ObservationIgnored var syncedThrough = SyncedThrough()
@@ -190,7 +190,7 @@ public final class InboxStateModel {
         if replicas.problem != problem {
             problem = replicas.problem
         }
-        let shown = device == .mac ? stored : expected.shown(messages: messages, at: shownTime())
+        let shown = device == .mac ? stored : expected.shown(messages: messages, at: dueClock.now())
         if shown != document {
             document = shown
         }

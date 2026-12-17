@@ -28,6 +28,89 @@ struct InboxFakeDevice {
     }
 }
 
+/// A Mac with a clock that the test moves. Its timers wait for this clock,
+/// and not for the real time.
+@MainActor
+final class InboxFakeMac {
+    let device: InboxFakeDevice
+    var time: Date {
+        didSet {
+            for alarm in alarms where alarm.time <= time { alarm.ring.finish() }
+            alarms.removeAll { $0.time <= time }
+        }
+    }
+
+    var notes: [String] = []
+    /// The timers that wait.
+    private var alarms: [(time: Date, ring: AsyncStream<Void>.Continuation)] = []
+    /// Each timer that `runsEnd()` did not wait for yet.
+    private var timers: [(task: Task<Void, Never>, due: Date)] = []
+
+    init(_ server: InboxFakeServer, time: Date) {
+        device = InboxFakeDevice(.mac, server)
+        self.time = time
+        device.model.dueClock = DueClock(
+            now: { [weak self] in self?.time ?? .now },
+            sleep: { [weak self] seconds in
+                guard let alarm = self?.alarm(after: seconds) else { return }
+                for await _ in alarm {}
+            },
+            timerDidStart: { [weak self] in self?.timers.append(($0, $1)) }
+        )
+    }
+
+    private func alarm(after seconds: TimeInterval) -> AsyncStream<Void> {
+        let (alarm, ring) = AsyncStream<Void>.makeStream()
+        alarms.append((time.addingTimeInterval(seconds), ring))
+        return alarm
+    }
+
+    /// The room list is `running` again: an answer to a request from
+    /// `requestedAt`. It has the changes that the server has now, or with
+    /// `isOld` none of them.
+    func answer(requestedAt: Date, isOld: Bool = false) async {
+        await receive(requestedAt: requestedAt, isOld: isOld)
+        await runsEnd()
+    }
+
+    /// `answer(requestedAt:)`, and does not wait for the timer.
+    func receive(requestedAt: Date, isOld: Bool = false) async {
+        if !isOld { device.client.sync() }
+        await device.model.refresh(requestedAt: requestedAt)
+        device.model.startDueTimer { [weak self] _, _, roomId in self?.notes.append(roomId) }
+    }
+
+    /// Waits for the end of each timer whose due time is in the past, also
+    /// of one that another timer replaced: it can still be in its run.
+    /// Each change of the states starts the timer again, so one answer can
+    /// have more than one run.
+    func runsEnd() async {
+        while let index = timers.firstIndex(where: { $0.due <= time || $0.task.isCancelled }) {
+            await timers.remove(at: index).task.value
+        }
+    }
+
+    /// Waits until a timer waits for its due time.
+    func timerWaits() async {
+        await waitUntil { !alarms.isEmpty }
+    }
+
+    /// The Mac sleeps while the timer waits, and wakes at `time`.
+    func wake(at time: Date) async {
+        self.time = time
+        await runsEnd()
+        // `NSWorkspace.didWakeNotification`.
+        device.model.armDueTimer()
+        await runsEnd()
+    }
+}
+
+/// Waits for `condition`. It stops when the time limit cancels the test.
+@MainActor
+func waitUntil(_ condition: () -> Bool) async {
+    while !condition(), !Task.isCancelled { await Task.yield() }
+}
+
 final class InboxFakeServer: @unchecked Sendable {
     struct Latest {
         var date: Date
@@ -67,6 +150,8 @@ final class InboxFakeClient: Client, @unchecked Sendable {
     nonisolated(unsafe) var hold: AsyncStream<Void>?
     /// The server answers the writes when it ends.
     nonisolated(unsafe) var silence: AsyncStream<Void>?
+    /// The server took the unread mark of a room, and answers when it ends.
+    nonisolated(unsafe) var markSilence: AsyncStream<Void>?
     /// Runs after the read of the Mac's event, the first of the three.
     nonisolated(unsafe) var betweenReads: (@MainActor () -> Void)?
     private nonisolated(unsafe) var events: [String: String] = [:]
@@ -115,6 +200,7 @@ final class InboxFakeClient: Client, @unchecked Sendable {
         let room = InboxFakeRoom(noHandle: .init())
         room.latest = latest[roomId]
         room.markUnread = { [server] in server?.unreadMarks.append(roomId) }
+        room.markSilence = markSilence
         return room
     }
 }
@@ -122,6 +208,7 @@ final class InboxFakeClient: Client, @unchecked Sendable {
 private final class InboxFakeRoom: MatrixRustSDK.Room, @unchecked Sendable {
     nonisolated(unsafe) var latest: InboxFakeServer.Latest?
     nonisolated(unsafe) var markUnread: () -> Void = {}
+    nonisolated(unsafe) var markSilence: AsyncStream<Void>?
 
     override func latestEvent() async -> LatestEventValue {
         guard let latest else { return .none }
@@ -140,5 +227,8 @@ private final class InboxFakeRoom: MatrixRustSDK.Room, @unchecked Sendable {
 
     override func setUnreadFlag(newValue: Bool) async throws {
         if newValue { markUnread() }
+        guard let markSilence else { return }
+        // A task of its own: the SDK does not stop when the caller is canceled.
+        await Task { for await _ in markSilence {} }.value
     }
 }
