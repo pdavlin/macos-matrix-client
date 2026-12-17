@@ -22,6 +22,9 @@ extension View {
     /// - `-RoomListFixtureLarge`: the list has 300 chats (MATRIX-305).
     /// - `-RoomListFixtureNewerMac`: every action fails, and the message
     ///   tells the reason (MATRIX-306).
+    /// - `-RoomListFixtureMessages`: shows the note with Undo and the message
+    ///   of a failure at the same time, and they stay (MATRIX-299).
+    ///   `-RoomListFixtureUndoNote` shows only the note.
     /// - `-RoomListFixtureSplit`: shows the iPad split view, not the stack.
     /// - `-RoomListFixtureUnread`: filters the list to the unread chats.
     /// - `-RoomListFixtureBanner`: shows the in-app banner of a message in a
@@ -88,6 +91,7 @@ extension View {
 
         @State private var rooms = RoomListFixtureRooms.launched
         @State private var inbox = InboxStateDocument()
+        @State private var actionRunner = Self.launchedRunner
 
         var body: some View {
             Group {
@@ -100,6 +104,7 @@ extension View {
             .modifier(InAppMessageFixture(prefix: "-RoomListFixture"))
             .environment(\.firstLoadStart, firstLoad.start)
             .onAppear { firstLoad.show(step == .restoring ? .restoring : .signedIn) }
+            .task { await showMessages() }
             .task {
                 guard step == .restoring else { return }
                 let stepTime = Duration.seconds(Self.isLaunched("-RoomListFixtureSlow") ? 7 : 2)
@@ -111,6 +116,36 @@ extension View {
                 } catch {
                     // Cancelled: the view went away.
                 }
+            }
+        }
+
+        private static var showsMessages: Bool {
+            isLaunched("-RoomListFixtureMessages")
+        }
+
+        private static var showsUndoNote: Bool {
+            showsMessages || isLaunched("-RoomListFixtureUndoNote")
+        }
+
+        /// The messages of the launch flags do not go away.
+        private static var launchedRunner: RoomListActionRunner {
+            showsUndoNote ? RoomListActionRunner { try? await Task.sleep(for: .seconds(3600)) } : RoomListActionRunner()
+        }
+
+        private func showMessages() async {
+            if Self.showsMessages {
+                let service = RoomListChatService(perform: { request, name in
+                    request.action.failure(chat: name, because: DeviceEventProblem.newerVersion(.mac).reason(on: .iphone))
+                })
+                let mute = RoomListActionRequest(action: .mute, roomIDs: ["!tomas"])
+                await actionRunner.perform(mute, chat: "Tomás Rivera", service: service)
+            }
+            if Self.showsUndoNote {
+                await actionRunner.perform(
+                    RoomListActionRequest(action: .inbox(.archive), roomIDs: ["!maya"]),
+                    chat: "Maya Okafor",
+                    service: RoomListChatService(perform: perform)
+                )
             }
         }
 
@@ -207,7 +242,8 @@ extension View {
                     selection: $railSelection,
                     name: nil
                 ),
-                drawer: ChatListRailDrawer(isOpen: Self.isLaunched("-RoomListFixtureDrawer"))
+                drawer: ChatListRailDrawer(isOpen: Self.isLaunched("-RoomListFixtureDrawer")),
+                actionRunner: actionRunner
             ) { _ in
                 TimelineFixtureConversation(feed: TimelineFixtureFeed())
             }

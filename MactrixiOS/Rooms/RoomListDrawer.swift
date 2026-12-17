@@ -25,7 +25,10 @@ struct RoomListDrawerOverlay: View {
 
     /// The space between the panel and the screen edges.
     static let margin: CGFloat = 8
-    private static let cornerRadius: CGFloat = 32
+    /// The leading corners are concentric with the corners of the display
+    /// (MATRIX-299), and the trailing ones are the same. 32 pt is for a
+    /// display with square corners.
+    private static let shape = ConcentricRectangle(corners: .concentric(minimum: .fixed(32)), isUniform: true)
     private static let dimOpacity = 0.25
 
     var body: some View {
@@ -64,8 +67,8 @@ struct RoomListDrawerOverlay: View {
         .padding(.vertical, Self.margin)
         .background {
             Color.clear
-                .contentShape(.rect(cornerRadius: Self.cornerRadius))
-                .glassEffect(.regular, in: .rect(cornerRadius: Self.cornerRadius))
+                .contentShape(Self.shape)
+                .glassEffect(.regular, in: Self.shape)
                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }, action: { frame in
                     reportPanelFrame?(frame)
                 })

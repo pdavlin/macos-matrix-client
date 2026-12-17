@@ -15,6 +15,8 @@ import SwiftUI
     /// (`InAppMessageFixture`). `-TimelineFixtureKeyboard` opens the
     /// keyboard, `-TimelineFixtureSettings` opens Settings over the timeline,
     /// and `-TimelineFixtureViewer` opens the media viewer.
+    /// `-TimelineFixtureNotifications refused` gives Settings a
+    /// `NotificationStatus` by its name (MATRIX-299).
     ///
     /// MATRIX-301: `-TimelineFixtureScrolled` scrolls away from the newest end,
     /// `-TimelineFixtureText` and `-TimelineFixtureAttachments` fill the
@@ -28,6 +30,11 @@ import SwiftUI
         @State private var showsSettings = false
         @State private var viewerItem: MediaViewerItem?
 
+        private static var notifications: NotificationStatus? {
+            let name = UserDefaults.standard.string(forKey: "TimelineFixtureNotifications")
+            return NotificationStatus.allCases.first { name == "\($0)" }
+        }
+
         private static func isLaunched(_ argument: String) -> Bool {
             ProcessInfo.processInfo.arguments.contains(argument)
         }
@@ -39,7 +46,7 @@ import SwiftUI
                     .navigationTitle("Timeline fixture")
                     .navigationBarTitleDisplayMode(.inline)
             }
-            .sheet(isPresented: $showsSettings) { SettingsView() }
+            .sheet(isPresented: $showsSettings) { SettingsView(fixtureNotifications: Self.notifications) }
             .fullScreenCover(item: $viewerItem) { MediaViewerScreen(item: $0) }
             .modifier(InAppMessageReportedChat(chat: .room("!fixture")))
             .modifier(InAppMessageFixture(prefix: "-TimelineFixture"))

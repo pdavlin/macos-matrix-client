@@ -322,6 +322,13 @@ Tooling
   A note with Undo shows after Archive and Snooze (MATRIX-306). An action
   that fails shows a short message at the bottom of the list, with the
   reason when another device has a newer version of Round.
+- The messages under the chat list (the Undo note, a failure, and the sync
+  line) are plain text in one bar over the bottom toolbar, with no glass of
+  their own. The rows are faint behind them, and the last chat stays over
+  them (MATRIX-299).
+- Settings > Notifications says whether notifications are on, off, allowed
+  but shown nowhere, in setup, or not checked, and opens iOS Settings.
+  Settings and the media viewer close with an X at the top left (MATRIX-299).
 - A merged chat opens as one merged timeline of every member room, with
   the source notes, day dividers, read marker, and back-pagination of the
   Mac. Each message acts on its own member room. The composer shows the
@@ -397,6 +404,8 @@ Tooling
   the tests (MATRIX-158). MATRIX-160 covers the report to Apple.
 - Animated custom emoji draw as a still image. A long emoticon alt text is
   cut to fit the square while the image loads.
+- iOS: if a message comes while a finger holds the chat list at its end, the
+  bar covers 24 pt of the last row until the next scroll (MATRIX-299).
 
 ### Not started
 

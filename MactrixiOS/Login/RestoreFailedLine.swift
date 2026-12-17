@@ -7,8 +7,10 @@ import SwiftUI
 /// keychain or the store on this device failed. Retry runs the restore
 /// again. Sign In is the way out when the session never opens.
 ///
-/// It has the place and the look of the sync line (`RoomListSyncLine`). It is
-/// not in the shell, because the shell of the restore takes no touch.
+/// It has the place of the sync line (`RoomListSyncLine`). It is not in the
+/// shell, because the shell of the restore takes no touch. So it is not in the
+/// list's bottom bar and has no scroll edge effect behind it: the text is on
+/// glass of its own (MATRIX-299).
 struct RestoreFailedLine: View {
     /// Whether a restore runs now: after Retry, or when the app becomes
     /// active. The buttons then do nothing.

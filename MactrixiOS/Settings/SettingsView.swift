@@ -20,15 +20,21 @@ struct SettingsAccount: Equatable {
     }
 }
 
-/// The minimal iOS settings: account, sign out, and a placeholder for push
-/// notifications (MATRIX-89).
+/// The minimal iOS settings: account, notifications (MATRIX-299), and sign
+/// out.
 struct SettingsView: View {
+    /// The status to show in place of the app's, for the DEBUG fixture.
+    var fixtureNotifications: NotificationStatus?
+
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var confirmsSignOut = false
     @State private var isSigningOut = false
     @State private var signOutError: String?
+
+    private let push = PushRegistration.shared
 
     private var account: SettingsAccount? {
         (try? appState.matrixClient?.userSession()).map(SettingsAccount.init(session:))
@@ -38,16 +44,23 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 accountSection
-                notificationsSection
+                NotificationSettingsSection(status: fixtureNotifications ?? push.status) {
+                    Task { await push.requestPermission() }
+                }
                 signOutSection
             }
             .inAppMessages(on: .settings)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { dismiss() }
                 }
+            }
+            // Also when the user comes back from iOS Settings.
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                await push.refresh()
             }
         }
     }
@@ -65,17 +78,6 @@ struct SettingsView: View {
                 Text("Not signed in")
                     .foregroundStyle(.secondary)
             }
-        }
-    }
-
-    private var notificationsSection: some View {
-        Section {
-            Label("Push notifications are not available yet.", systemImage: "bell.badge")
-                .foregroundStyle(.secondary)
-        } header: {
-            Text("Notifications")
-        } footer: {
-            Text("The app shows new messages only while it is open.")
         }
     }
 

@@ -76,7 +76,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     @State private var isSearchPresented = false
     @State private var drawer: ChatListRailDrawer
     /// MATRIX-305: how the list's actions ended.
-    @State private var actionRunner = RoomListActionRunner()
+    @State private var actionRunner: RoomListActionRunner
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.inAppMessageScene) private var inAppMessages
@@ -87,6 +87,8 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
     ///     selected it. Tests use it; the app starts on the list.
     ///   - drawer: The drawer's state at first appearance. Tests use it;
     ///     the app starts with the drawer closed.
+    ///   - actionRunner: What the list's messages show. Tests and the DEBUG
+    ///     fixture use it; the app starts with no message.
     ///   - roomDetail: The detail screen for one selected room.
     init(
         rooms: [Item],
@@ -108,6 +110,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         reportDrawerFrame: ((CGRect) -> Void)? = nil,
         holdsEveryFavourite: Bool = true,
         mergedChats: RoomListMergedChats? = nil,
+        actionRunner: RoomListActionRunner? = nil,
         @ViewBuilder roomDetail: @escaping (Item) -> RoomDetail
     ) {
         self.rooms = rooms
@@ -129,6 +132,7 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
         self.mergedChats = mergedChats
         self.roomDetail = roomDetail
         _drawer = State(initialValue: drawer)
+        _actionRunner = State(initialValue: actionRunner ?? RoomListActionRunner())
         _path = State(initialValue: usesStack ? openedRoomID.map { [$0] } ?? [] : [])
         _selection = State(initialValue: usesStack ? nil : openedRoomID)
     }
@@ -269,9 +273,9 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
                 inAppMessages?.showList(rowIds: list.rowIDs, showsSearchResults: list.showsSearchResults)
             }
             .inAppMessages(on: .chatList)
-            // MATRIX-242, MATRIX-306: chrome under the rows, not a row. No
-            // spacing, so the hidden line takes no space.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            // MATRIX-242, MATRIX-299, MATRIX-306: chrome under the rows, not
+            // a row. No spacing, so an empty bar takes no space.
+            .safeAreaBar(edge: .bottom, spacing: 0) {
                 RoomListMessages(runner: actionRunner, service: chatService, sync: sync)
             }
             // MATRIX-274: the banner is a bar of the list's own screen,

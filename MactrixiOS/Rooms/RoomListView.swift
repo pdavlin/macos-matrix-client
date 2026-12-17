@@ -65,6 +65,7 @@ struct RoomListView<Item: RoomListItem>: View {
             }
         }
         .listStyle(.plain)
+        .modifier(RoomListEndOverBar(lastRowID: searchResults.map { $0.last?.id } ?? layout.lastChatID))
         .overlay {
             if let searchResults {
                 if searchResults.isEmpty {
@@ -167,6 +168,41 @@ struct RoomListView<Item: RoomListItem>: View {
 
     private func perform(_ request: RoomListActionRequest, on chat: RoomListChat<Item>) {
         Task { await actionRunner.perform(request, chat: chat.model.title, service: service) }
+    }
+}
+
+/// Keeps the last row over the bar under the list (MATRIX-299). When a
+/// message comes while the list is scrolled to its end, the list moves up
+/// with the bar. Else the bar would cover the last chat until the user
+/// scrolls. A list at its top does not move.
+private struct RoomListEndOverBar: ViewModifier {
+    let lastRowID: String?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct End: Equatable {
+        let inset: CGFloat
+        let isScrolledTo: Bool
+    }
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content
+                .onScrollGeometryChange(for: End.self) { geometry in
+                    let inset = geometry.contentInsets.bottom
+                    let top = geometry.contentOffset.y
+                    let end = top + geometry.containerSize.height - inset
+                    return End(
+                        inset: inset,
+                        isScrolledTo: top > 1 - geometry.contentInsets.top && end >= geometry.contentSize.height - 1
+                    )
+                } action: { old, new in
+                    guard old.isScrolledTo, !new.isScrolledTo, new.inset > old.inset, let lastRowID else { return }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                        proxy.scrollTo(lastRowID, anchor: .bottom)
+                    }
+                }
+        }
     }
 }
 

@@ -40,7 +40,7 @@ struct EmojiVerificationSheet<Emoji: SessionVerificationEmoji>: View {
             }
             .navigationTitle("Verify Session")
             .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom) {
+            .safeAreaBar(edge: .bottom) {
                 VStack(spacing: 8) {
                     Button {
                         onAnswer(true)
@@ -59,7 +59,7 @@ struct EmojiVerificationSheet<Emoji: SessionVerificationEmoji>: View {
                     .controlSize(.large)
                     .accessibilityIdentifier("verificationNoMatch")
                 }
-                .padding()
+                .padding([.horizontal, .bottom])
             }
         }
     }

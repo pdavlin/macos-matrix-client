@@ -86,9 +86,9 @@ struct RoomListSyncLineContent {
 
 /// The sync line at the bottom of the chat list (MATRIX-242).
 ///
-/// Navigation chrome, not a row: the shell puts it in the list's bottom
-/// safe-area inset, so the rows scroll under it. It draws nothing while sync
-/// runs, and nothing for a first load of normal length (MATRIX-297).
+/// Navigation chrome, not a row: it is in the bar under the list
+/// (`RoomListMessages`). It draws nothing while sync runs, and nothing for a
+/// first load of normal length (MATRIX-297).
 struct RoomListSyncLine: View {
     let sync: RoomListSync
     /// MATRIX-305: the message of an action that failed. It shows in place
@@ -111,57 +111,40 @@ struct RoomListSyncLine: View {
     }
 
     private func failureLine(_ text: String) -> some View {
-        Label {
-            // It can tell the reason too (MATRIX-306).
-            Text(text)
-                .lineLimit(6)
-        } icon: {
-            Image(systemName: "exclamationmark.triangle")
+        RoomListMessageLine {
+            Label {
+                // It can tell the reason too (MATRIX-306).
+                Text(text)
+                    .lineLimit(6)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }
         }
-        .modifier(StatusCapsule())
-        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("actionFailureLine")
     }
 
     @ViewBuilder
     private func line(firstLoadIsLong: Bool) -> some View {
         if let content = RoomListSyncLineContent(sync.shownLine(firstLoadIsLong: firstLoadIsLong)) {
-            HStack(spacing: 12) {
+            let canRetry = content.showsRetry || sync.canRetryConnecting(firstLoadIsLong: firstLoadIsLong)
+            RoomListMessageLine(button: canRetry ? .init(title: "Retry", identifier: "syncRetryButton", action: retry) : nil) {
                 Label {
                     Text(content.title)
                 } icon: {
                     Image(systemName: content.systemImage)
                 }
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-
-                if content.showsRetry || sync.canRetryConnecting(firstLoadIsLong: firstLoadIsLong) {
-                    Button("Retry") {
-                        Task {
-                            isRetrying = true
-                            defer { isRetrying = false }
-                            await sync.retry()
-                        }
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(isRetrying)
-                    .accessibilityIdentifier("syncRetryButton")
-                }
             }
-            .modifier(StatusCapsule())
+            .disabled(isRetrying)
             .accessibilityIdentifier("syncStatusLine")
         }
     }
 
-    private struct StatusCapsule: ViewModifier {
-        func body(content: Content) -> some View {
-            content
-                .font(.subheadline)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: .capsule)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
+    private func retry() {
+        Task {
+            isRetrying = true
+            defer { isRetrying = false }
+            await sync.retry()
         }
     }
 }
