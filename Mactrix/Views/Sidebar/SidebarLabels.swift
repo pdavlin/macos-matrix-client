@@ -52,6 +52,16 @@ struct SidebarLabelRail: View {
                     windowState.railFilter = .inbox
                 }
                 labels?.mutate { $0.delete(label.id) }
+            },
+            // MATRIX-321.
+            unread: { item in
+                appState.matrixClient?.railUnreadGroup(of: item, filter: windowState.chatListFilter) ?? ChatListUnreadGroup()
+            },
+            markAsRead: { group in
+                Task {
+                    guard let failure = await appState.matrixClient?.markAsRead(group) else { return }
+                    windowState.inboxNotice = failure
+                }
             }
         )
     }

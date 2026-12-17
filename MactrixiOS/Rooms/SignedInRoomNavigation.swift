@@ -91,6 +91,8 @@ struct SignedInRoomNavigation: View {
 
     @State private var isSearching = false
     @State private var directory: QuickSwitcherRoomDirectory?
+    /// How the actions of the list and of the drawer ended.
+    @State private var actionRunner = RoomListActionRunner()
 
     var body: some View {
         let imageLoader = RoomListImageLoader(matrixClient: matrixClient)
@@ -127,7 +129,8 @@ struct SignedInRoomNavigation: View {
             banner: banner,
             rail: rail,
             holdsEveryFavourite: paging.isComplete,
-            mergedChats: mergedChats(imageLoader: imageLoader)
+            mergedChats: mergedChats(imageLoader: imageLoader),
+            actionRunner: actionRunner
         ) { sidebarRoom in
             LiveRoomScreen(sidebarRoom: sidebarRoom, imageLoader: imageLoader)
         }
@@ -232,21 +235,6 @@ struct SignedInRoomNavigation: View {
     /// The scene's stored rail selection.
     private var railSelection: ChatListRailFilter {
         ChatListRailFilter(storageValue: storedRail)
-    }
-
-    /// The rail choices (MATRIX-277): the Mac rail's items and badges, with
-    /// the selection resolved as the Mac resolves it.
-    private var rail: RoomListRail {
-        RoomListRail(
-            spaces: matrixClient.railSpaces,
-            labels: matrixClient.labels?.document.labels ?? [],
-            labelBadges: matrixClient.railLabelBadges,
-            selection: Binding(
-                get: { matrixClient.resolvedRailFilter(ChatListRailFilter(storageValue: storedRail)) },
-                set: { storedRail = $0.storageValue }
-            ),
-            name: matrixClient.railFilterName(railSelection)
-        )
     }
 
     /// The list's rows: the shared chat list (the Mac sidebar's rule) for
@@ -384,6 +372,30 @@ struct SignedInRoomNavigation: View {
         // The field closed while the list opened: the next task already
         // ran, so close this directory here.
         if Task.isCancelled { directory.stop() }
+    }
+}
+
+private extension SignedInRoomNavigation {
+    /// The rail choices (MATRIX-277): the Mac rail's items and badges, with
+    /// the selection resolved as the Mac resolves it.
+    var rail: RoomListRail {
+        RoomListRail(
+            spaces: matrixClient.railSpaces,
+            labels: matrixClient.labels?.document.labels ?? [],
+            labelBadges: matrixClient.railLabelBadges,
+            selection: Binding(
+                get: { matrixClient.resolvedRailFilter(ChatListRailFilter(storageValue: storedRail)) },
+                set: { storedRail = $0.storageValue }
+            ),
+            name: matrixClient.railFilterName(railSelection),
+            marking: RoomListRailMarking(
+                unread: { [matrixClient, filter = ChatListFilter.iosChoice(restoring: storedFilter)] choice in
+                    matrixClient.railUnreadGroup(of: choice, filter: filter)
+                },
+                markAsRead: matrixClient.markAsRead,
+                runner: actionRunner
+            )
+        )
     }
 }
 

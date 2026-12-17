@@ -102,25 +102,12 @@ struct RoomListSyncLine: View {
             // A stack, so the timer also runs while there is no line.
             VStack(spacing: 0) {
                 if let actionFailure {
-                    failureLine(actionFailure)
+                    RoomListFailureLine(text: actionFailure)
                 } else {
                     line(firstLoadIsLong: firstLoadIsLong)
                 }
             }
         }
-    }
-
-    private func failureLine(_ text: String) -> some View {
-        RoomListMessageLine {
-            Label {
-                // It can tell the reason too (MATRIX-306).
-                Text(text)
-                    .lineLimit(6)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle")
-            }
-        }
-        .accessibilityIdentifier("actionFailureLine")
     }
 
     @ViewBuilder
@@ -146,5 +133,24 @@ struct RoomListSyncLine: View {
             defer { isRetrying = false }
             await sync.retry()
         }
+    }
+}
+
+/// The message of an action that failed, in the bar under the chat list and
+/// in the drawer (MATRIX-321).
+struct RoomListFailureLine: View {
+    let text: String
+
+    var body: some View {
+        RoomListMessageLine {
+            Label {
+                // It can tell the reason too (MATRIX-306).
+                Text(text)
+                    .lineLimit(6)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }
+        }
+        .accessibilityIdentifier("actionFailureLine")
     }
 }

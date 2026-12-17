@@ -54,6 +54,11 @@ final class RoomListActionRunner {
         end(notice, roomIDs: Set(request.roomIDs))
     }
 
+    /// Marks the chats of a rail entry as read (MATRIX-321).
+    func markAsRead(_ group: ChatListUnreadGroup, with markAsRead: @MainActor (ChatListUnreadGroup) async -> InboxNotice?) async {
+        await end(markAsRead(group), roomIDs: Set(group.roomIds))
+    }
+
     /// The Undo button of the note.
     func undo(service: RoomListChatService) async {
         guard let message = undoNote, let undo = message.notice.undo else { return }

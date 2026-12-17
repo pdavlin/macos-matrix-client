@@ -192,6 +192,27 @@ extension View {
             return nil
         }
 
+        /// The unread chats of each rail choice. The sample rooms are in no
+        /// space and in no label, so each choice but Family shows all rooms.
+        private func unread(_ choice: ChatListRailFilter) -> ChatListUnreadGroup {
+            guard choice != .space("!family") else { return ChatListUnreadGroup() }
+            let chats = SampleRoomListItem.chats(rooms, merges: RoomListFixtureRooms.merges, inbox: inbox, filter: filter)
+            return ChatListUnreadGroup(items: chats.compactMap { chat in
+                switch chat {
+                case let .room(_, row): row.map { .room(ChatListEntry(row: $0)) }
+                case let .merged(merged, _): .merged(merged)
+                }
+            })
+        }
+
+        /// With `-RoomListFixtureActionFailure`, three chats fail.
+        private func markAsRead(_ group: ChatListUnreadGroup) async -> InboxNotice? {
+            guard !Self.isLaunched("-RoomListFixtureActionFailure") else {
+                return group.failure(ofRooms: Set(group.chats.prefix(3).joined()))
+            }
+            return await perform(RoomListActionRequest(action: .markAsRead, roomIDs: group.roomIds), chat: "")
+        }
+
         private func change(_ action: InboxMenuAction, rooms: [String], chat name: String) -> InboxNotice? {
             let previous = Dictionary(uniqueKeysWithValues: rooms.map { ($0, inbox.state(of: $0)) })
             switch action {
@@ -240,7 +261,8 @@ extension View {
                     ],
                     labelBadges: ["work": .count(3)],
                     selection: $railSelection,
-                    name: nil
+                    name: nil,
+                    marking: RoomListRailMarking(unread: unread, markAsRead: markAsRead, runner: actionRunner)
                 ),
                 drawer: ChatListRailDrawer(isOpen: Self.isLaunched("-RoomListFixtureDrawer")),
                 actionRunner: actionRunner

@@ -105,3 +105,50 @@ public extension MatrixClient {
         }
     }
 }
+
+// MARK: - Mark as Read for a rail entry (MATRIX-321)
+
+public extension MatrixClient {
+    /// The unread chats that the chat list shows after a click on a rail
+    /// entry, with the list filter that the window or the scene has now.
+    func railUnreadGroup(of rail: ChatListRailFilter, filter: ChatListFilter) -> ChatListUnreadGroup {
+        ChatListMerging.unreadGroup(
+            rail: rail,
+            filter: filter,
+            states: dockBadge.unreadChats.chats,
+            labels: labels?.document ?? ChatLabelDocument(),
+            spaces: roomAccounts.spaceMap,
+            merges: mergedChats?.document ?? MergedChatDocument(),
+            inbox: inbox?.document ?? InboxStateDocument(),
+            drafts: composerDrafts.drafts,
+            loadedEntries: { chatListEntries(rooms: chatRooms) }
+        )
+    }
+
+    /// The most rooms that `markAsRead(_:)` marks at one time. The SDK opens
+    /// a timeline for each one, and a server can refuse many requests.
+    internal static let mostRoomsReadAtOneTime = 4
+
+    /// Marks each chat of the group as read (`markAsRead(roomIds:)`), a few
+    /// rooms at a time. The SDK reads up to the newest message of each room,
+    /// also one that came after the menu was made.
+    ///
+    /// - Returns: the note that tells how many chats failed, or nil.
+    func markAsRead(_ group: ChatListUnreadGroup) async -> InboxNotice? {
+        var waiting = group.roomIds.makeIterator()
+        var failed: Set<String> = []
+        await withTaskGroup(of: [String].self) { tasks in
+            for _ in 0 ..< Self.mostRoomsReadAtOneTime {
+                guard let roomId = waiting.next() else { break }
+                tasks.addTask { await self.markAsRead(roomIds: [roomId]) }
+            }
+            for await rooms in tasks {
+                failed.formUnion(rooms)
+                if let roomId = waiting.next() {
+                    tasks.addTask { await self.markAsRead(roomIds: [roomId]) }
+                }
+            }
+        }
+        return group.failure(ofRooms: failed)
+    }
+}

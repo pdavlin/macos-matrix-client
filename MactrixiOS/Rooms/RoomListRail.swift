@@ -23,6 +23,9 @@ struct RoomListRail {
     let selection: Binding<ChatListRailFilter>
     /// The selected space's or label's name, or nil for the Inbox.
     var name: String?
+    /// Mark as Read for the chats of a choice (MATRIX-321). Nil: the drawer's
+    /// rows have no menu.
+    var marking: RoomListRailMarking?
 
     /// One choice: what it selects, its name, its menu symbol, and its badge.
     struct Choice: Identifiable {
@@ -62,6 +65,57 @@ struct RoomListRail {
     }
 }
 
+/// Mark as Read for the chats of a rail choice (MATRIX-321).
+struct RoomListRailMarking {
+    /// The unread chats that the list shows after a tap on the choice.
+    let unread: @MainActor (ChatListRailFilter) -> ChatListUnreadGroup
+    /// Returns the message of a failure.
+    let markAsRead: @MainActor (ChatListUnreadGroup) async -> InboxNotice?
+    /// Tells how it ended, as for the actions of one chat.
+    let runner: RoomListActionRunner
+}
+
+/// The long-press menu of a drawer row, with the same action for VoiceOver.
+/// With no unread chat the item is dimmed, as on the Mac: without a menu, the
+/// end of the long press would choose the row.
+private struct RoomListRailRowMenu: ViewModifier {
+    let choice: ChatListRailFilter
+    let marking: RoomListRailMarking?
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu {
+                if let marking {
+                    RoomListRailMarkButton(choice: choice, marking: marking, hidesWhenEmpty: false)
+                }
+            }
+            .accessibilityActions {
+                if let marking {
+                    RoomListRailMarkButton(choice: choice, marking: marking, hidesWhenEmpty: true)
+                }
+            }
+    }
+}
+
+/// "Mark 12 Chats as Read" of a drawer row. A view of its own, so the
+/// chats are counted only when the menu or VoiceOver asks for the item, and
+/// not at each change of the unread chats.
+private struct RoomListRailMarkButton: View {
+    let choice: ChatListRailFilter
+    let marking: RoomListRailMarking
+    let hidesWhenEmpty: Bool
+
+    var body: some View {
+        let group = marking.unread(choice)
+        if !hidesWhenEmpty || !group.isEmpty {
+            Button(group.title, systemImage: RoomListAction.markAsRead.systemImage) {
+                Task { await marking.runner.markAsRead(group, with: marking.markAsRead) }
+            }
+            .disabled(group.isEmpty)
+        }
+    }
+}
+
 /// The drawer's list (MATRIX-277): the Inbox, then a Spaces section and a
 /// Labels section, as the Mac rail stacks them. Each row draws the rail
 /// item's icon (the space's picture or initials, the label's icon), its
@@ -94,6 +148,7 @@ struct RoomListRailList: View {
                                 .font(.system(size: LabelToken.railGlyphSize * iconSize / LabelToken.railIconSize, weight: .semibold))
                         }
                 }
+                .modifier(RoomListRailRowMenu(choice: .inbox, marking: rail.marking))
             } footer: {
                 if rail.spaces.isEmpty, rail.labels.isEmpty {
                     Text("Your spaces, and the labels you make on your Mac, show here.")
@@ -110,6 +165,7 @@ struct RoomListRailList: View {
                         } icon: {
                             SpaceRailIcon(space: space, imageLoader: imageLoader, size: iconSize)
                         }
+                        .modifier(RoomListRailRowMenu(choice: .space(space.id), marking: rail.marking))
                     }
                 }
                 .listRowInsets(.horizontal, Self.rowInset)
@@ -127,6 +183,7 @@ struct RoomListRailList: View {
                         } icon: {
                             LabelIcon(label: label, size: iconSize)
                         }
+                        .modifier(RoomListRailRowMenu(choice: .label(label.id), marking: rail.marking))
                     }
                 }
                 .listRowInsets(.horizontal, Self.rowInset)
@@ -135,6 +192,12 @@ struct RoomListRailList: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .accessibilityIdentifier("railDrawerList")
+        // The open drawer covers the message under the chat list.
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            if let failure = rail.marking?.runner.failure {
+                RoomListFailureLine(text: failure.notice.message)
+            }
+        }
     }
 }
 

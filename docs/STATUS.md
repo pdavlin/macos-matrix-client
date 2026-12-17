@@ -309,7 +309,10 @@ Tooling
   (MATRIX-254). Matrix links open in the iOS navigation (MATRIX-257).
 - The space and label picker: on iPhone a swipe from the left edge or the
   toolbar button opens a drawer with the Inbox, the spaces, and the labels;
-  on iPad a sidebar menu has the same choices (MATRIX-277).
+  on iPad a sidebar menu has the same choices (MATRIX-277). A long press on
+  a choice in the drawer has "Mark 12 Chats as Read" for the unread chats
+  that the choice shows. The Mac's rail has it in the menu of each item
+  (MATRIX-321).
 - On iPhone the drawer button and the filter button are at the bottom
   left, in the system bottom toolbar beside the search field. Settings is
   at the top right. The iPad toolbar does not change (MATRIX-296).

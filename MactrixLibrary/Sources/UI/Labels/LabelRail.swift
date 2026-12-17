@@ -15,6 +15,9 @@ public struct LabelRailActions {
     public var toggleShowInInbox: (ChatLabel) -> Void
     /// Called after the user confirms.
     public var delete: (ChatLabel) -> Void
+    /// The unread chats that a click on the item shows (MATRIX-321).
+    public var unread: (ChatListRailFilter) -> ChatListUnreadGroup
+    public var markAsRead: (ChatListUnreadGroup) -> Void
 
     public init(
         select: @escaping (ChatListRailFilter) -> Void,
@@ -23,7 +26,9 @@ public struct LabelRailActions {
         edit: @escaping (ChatLabel) -> Void,
         toggleMute: @escaping (ChatLabel) -> Void,
         toggleShowInInbox: @escaping (ChatLabel) -> Void,
-        delete: @escaping (ChatLabel) -> Void
+        delete: @escaping (ChatLabel) -> Void,
+        unread: @escaping (ChatListRailFilter) -> ChatListUnreadGroup = { _ in ChatListUnreadGroup() },
+        markAsRead: @escaping (ChatListUnreadGroup) -> Void = { _ in }
     ) {
         self.select = select
         self.browseSpace = browseSpace
@@ -32,6 +37,8 @@ public struct LabelRailActions {
         self.toggleMute = toggleMute
         self.toggleShowInInbox = toggleShowInInbox
         self.delete = delete
+        self.unread = unread
+        self.markAsRead = markAsRead
     }
 
     /// Actions that do nothing, for previews and snapshots.
@@ -108,6 +115,9 @@ public struct LabelRail: View {
                     )
                     // MATRIX-227: each item's place, for the name peek.
                     .labelRailItemAnchor(.inbox, title: "Inbox")
+                    .contextMenu {
+                        MarkChatsReadButton(item: .inbox, actions: actions)
+                    }
 
                     ForEach(Array(spaces.enumerated()), id: \.element.id) { offset, space in
                         LabelRailItem(
@@ -120,6 +130,8 @@ public struct LabelRail: View {
                         )
                         .labelRailItemAnchor(.space(space.id), title: space.name)
                         .contextMenu {
+                            MarkChatsReadButton(item: .space(space.id), actions: actions)
+                            Divider()
                             Button("Browse Rooms…") { actions.browseSpace(space) }
                         }
                     }
@@ -181,6 +193,8 @@ public struct LabelRail: View {
 
     @ViewBuilder
     private func menu(for label: ChatLabel) -> some View {
+        MarkChatsReadButton(item: .label(label.id), actions: actions)
+        Divider()
         Group {
             Button("Edit Label…") { actions.edit(label) }
             Button(label.isMuted ? "Unmute Label" : "Mute Label") { actions.toggleMute(label) }
@@ -192,6 +206,20 @@ public struct LabelRail: View {
             Button("Delete Label…", role: .destructive) { pendingDelete = label }
         }
         .disabled(!isEditable)
+    }
+}
+
+/// "Mark 12 Chats as Read" of a rail item (MATRIX-321), dimmed with no
+/// unread chat. A view of its own, so a change of the unread chats does not
+/// draw the rail again.
+private struct MarkChatsReadButton: View {
+    let item: ChatListRailFilter
+    let actions: LabelRailActions
+
+    var body: some View {
+        let group = actions.unread(item)
+        Button(group.title) { actions.markAsRead(group) }
+            .disabled(group.isEmpty)
     }
 }
 

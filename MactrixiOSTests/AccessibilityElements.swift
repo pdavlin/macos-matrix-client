@@ -20,20 +20,23 @@ enum AccessibilityElements {
     }
 
     /// The elements in the order of VoiceOver.
-    static func all(in root: NSObject, depth: Int = 0) -> [Element] {
+    static func all(in root: NSObject) -> [Element] {
+        objects(in: root).map { Element(label: $0.accessibilityLabel ?? "", frame: $0.accessibilityFrame) }
+    }
+
+    /// The objects behind `all(in:)`, for their custom actions.
+    static func objects(in root: NSObject, depth: Int = 0) -> [NSObject] {
         guard depth < 80 else { return [] }
-        if root.isAccessibilityElement {
-            return [Element(label: root.accessibilityLabel ?? "", frame: root.accessibilityFrame)]
-        }
+        if root.isAccessibilityElement { return [root] }
         if let view = root as? UIView, view.isHidden || view.accessibilityElementsHidden { return [] }
         if let children = root.accessibilityElements, !children.isEmpty {
-            return children.compactMap { $0 as? NSObject }.flatMap { all(in: $0, depth: depth + 1) }
+            return children.compactMap { $0 as? NSObject }.flatMap { objects(in: $0, depth: depth + 1) }
         }
         let count = root.accessibilityElementCount()
         if count > 0, count != NSNotFound {
             return (0 ..< count).compactMap { root.accessibilityElement(at: $0) as? NSObject }
-                .flatMap { all(in: $0, depth: depth + 1) }
+                .flatMap { objects(in: $0, depth: depth + 1) }
         }
-        return (root as? UIView)?.subviews.flatMap { all(in: $0, depth: depth + 1) } ?? []
+        return (root as? UIView)?.subviews.flatMap { objects(in: $0, depth: depth + 1) } ?? []
     }
 }
