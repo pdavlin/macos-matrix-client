@@ -65,12 +65,18 @@ Chat list (sidebar)
   clears the read chats (MATRIX-222). ⌘E acts on the selected chat
   (MATRIX-235). An archived or snoozed chat also comes back when a reaction,
   a name change, or a topic change follows the new message while the Mac
-  app is closed (MATRIX-312). After a first load that is interrupted, the
-  archived and snoozed chats come back at the next start (MATRIX-314). The
-  last message and the unread count of other chats can stay old until the
-  next message. The unread count of an archived chat can stop at about 20
-  until you open the chat and scroll up. The unread marker can then be in the
-  wrong row.
+  app is closed (MATRIX-312, MATRIX-316).
+- The unread number of a chat also counts the messages that came while the
+  app was closed (MATRIX-316). After a start it can stop at about 20 until
+  you open the chat and scroll up. It is then too low, and the unread marker
+  can be in the wrong row. The Mac gives one notification for each chat with
+  new messages, for the newest one, and none for read messages. The first
+  start after an update or a sign-in gives none for the messages from
+  before it. A message also gives none when more than about 20 reactions
+  follow it while the app is closed; its number still shows (MATRIX-317).
+- At the first start after the update of MATRIX-316, a chat that is open
+  before the first answer can lose its unread marker and show only the
+  newest 20 rows. A scroll up loads the others.
 - Rows show a Draft prefix and a typing state. Unanswered and Drafts
   filters (MATRIX-224). The active filter is a tinted chip in the header
   (MATRIX-226).
@@ -287,9 +293,10 @@ Tooling
   merges them (MATRIX-306). With the Mac off, a new message from another
   person brings an archived or snoozed chat back on the phone. This is also
   true when a reaction, a name change, or a topic change follows the message
-  while the app is closed (MATRIX-314), for up to 20 events. The first 50
-  chats come back at once, and the others follow 25 at a time, each in 30
-  seconds or less. The end of a snooze and a due
+  while the app is closed (MATRIX-314), for up to 20 events. All chats come
+  back with the first load (MATRIX-316). When more than 20 reactions or
+  thread replies follow the last message, the phone can show no unread
+  number or an old one until you open the chat. The end of a snooze and a due
   reminder also show the chat on the phone. Only the Mac notifies for them
   (MATRIX-256). After a wake, the Mac can handle a due time before it reads
   the changes of the phone (MATRIX-313).

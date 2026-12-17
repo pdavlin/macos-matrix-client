@@ -70,18 +70,23 @@ import Utils
     /// The iOS app does not read it.
     @ObservationIgnored public weak var communicationSource: (any CommunicationNotificationSource)?
 
-    public typealias NotificationEvent = (item: MatrixRustSDK.NotificationItem, roomId: String)
-
-    @ObservationIgnored private let notificationContinuation: AsyncStream<NotificationEvent>.Continuation
+    /// MATRIX-317: the notifications of sync, at most one for each chat and
+    /// answer.
+    @ObservationIgnored let syncQueue: SyncNotificationQueue
+    /// The SDK client, for the unread counts and the receipts. `startSync()`
+    /// sets it.
+    @ObservationIgnored var client: @MainActor () -> (any ClientProtocol)? = { nil }
     @ObservationIgnored private var streamTask: Task<Void, Never>?
+    private static let memoryKey = "syncNotificationMemory"
 
     /// - Parameter settingsStore: the defaults store that Settings >
     ///   Notifications writes with `@AppStorage`.
     public init(settingsStore: UserDefaults = .standard) {
         self.settingsStore = settingsStore
-        let (stream, continuation) = AsyncStream<NotificationEvent>.makeStream()
-        notificationContinuation = continuation
-
+        syncQueue = SyncNotificationQueue(
+            memory: settingsStore.data(forKey: Self.memoryKey).flatMap { try? JSONDecoder().decode(SyncNotificationMemory.self, from: $0) },
+            save: { settingsStore.set($0.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.memoryKey) }
+        )
         super.init()
         #if os(macOS)
             UNUserNotificationCenter.current().delegate = self
@@ -94,12 +99,18 @@ import Utils
         // to the session's `MatrixNotifications`. It also registers
         // `categories`.
 
-        streamTask = Task { [weak self] in
-            for await (notification, roomId) in stream {
-                guard let self else { break }
-                await self.sendNotification(notification: notification, roomId: roomId)
-            }
+        streamTask = Task { [weak self, syncQueue] in
+            await syncQueue.run(.init(
+                replyArrived: { self?.followThread(of: $0.notification, roomId: $0.roomId) },
+                show: { await self?.sendNotification(notification: $0.notification, roomId: $0.roomId) ?? true },
+                unreadCount: { try? await self?.client()?.getRoom(roomId: $0)?.roomInfo().numUnreadNotifications },
+                receipts: { await self?.client()?.ownReceipts(in: $0, threadRoot: $1) ?? [] }
+            ))
         }
+    }
+
+    deinit {
+        syncQueue.finish()
     }
 }
 
@@ -280,21 +291,25 @@ extension MatrixNotifications {
 
 extension MatrixNotifications: MatrixRustSDK.SyncNotificationListener {
     public nonisolated func onNotification(notification: MatrixRustSDK.NotificationItem, roomId: String) {
-        notificationContinuation.yield((notification, roomId))
+        syncQueue.onNotification(notification: notification, roomId: roomId)
     }
 }
 
 public extension MatrixNotifications {
-    func sendNotification(notification: MatrixRustSDK.NotificationItem, roomId: String) async {
-        // MATRIX-286: a mention in a thread follows the thread, also in a
-        // chat that shows no banner. It does not wait for the server.
-        if case let .timeline(event: event) = notification.event {
-            ThreadFollowStore.shared.notificationArrived(
-                roomId: roomId,
-                threadRoot: event.threadRootEventId() ?? notification.threadId,
-                hasMention: notification.hasMention
-            )
-        }
+    /// MATRIX-286: a mention in a thread follows the thread, also in a chat
+    /// that shows no banner. It does not wait for the server.
+    func followThread(of notification: MatrixRustSDK.NotificationItem, roomId: String) {
+        guard case let .timeline(event: event) = notification.event else { return }
+        ThreadFollowStore.shared.notificationArrived(
+            roomId: roomId,
+            threadRoot: event.threadRootEventId() ?? notification.threadId,
+            hasMention: notification.hasMention
+        )
+    }
+
+    /// - Returns: false when the message shows nothing because its thread is
+    ///   not followed. Then another message of the chat can show.
+    func sendNotification(notification: MatrixRustSDK.NotificationItem, roomId: String) async -> Bool {
         let decision = await NotificationDecision.decide(
             isMutedByLabel: labelMutedRoomIds.contains(roomId),
             isLowPriority: isLowPriority(roomId),
@@ -306,13 +321,13 @@ public extension MatrixNotifications {
             playsSound = withSound
         case .suppress(.lowPriority):
             Logger.notification.debug("skipping notification from room \(roomId): low priority")
-            return
+            return true
         case .suppress(.mutedByLabel):
             Logger.notification.debug("skipping notification from room \(roomId): muted by label")
-            return
+            return true
         case .suppress(.notificationsOff):
             Logger.notification.debug("skipping notification from room \(roomId): notifications are off in Settings")
-            return
+            return true
         }
 
         // MATRIX-261: no banner for a reply in a thread that the account does
@@ -326,7 +341,7 @@ public extension MatrixNotifications {
             )
             guard shows else {
                 Logger.notification.debug("skipping notification from room \(roomId): thread not followed")
-                return
+                return false
             }
         }
 
@@ -370,10 +385,11 @@ public extension MatrixNotifications {
                     remap: remap
                 )
                 await post(communication, roomId: roomId)
-                return
+                return true
             }
         #endif
         await post(content, roomId: roomId)
+        return true
     }
 
     /// Posts a local notification that no Matrix event carries: a snooze

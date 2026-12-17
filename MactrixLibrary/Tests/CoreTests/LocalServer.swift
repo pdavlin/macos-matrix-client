@@ -92,7 +92,13 @@ struct LocalUser {
         try await send("m.room.message", ["msgtype": "m.text", "body": body], in: room)
     }
 
-    func react(_ key: String, to event: String, in room: String) async throws {
+    /// The account read up to `event` on another device.
+    func read(_ event: String, in room: String) async throws {
+        try await call("POST", "rooms/\(room)/receipt/m.read/\(event)", [:])
+    }
+
+    @discardableResult
+    func react(_ key: String, to event: String, in room: String) async throws -> String {
         try await send("m.reaction", ["m.relates_to": ["rel_type": "m.annotation", "event_id": event, "key": key]], in: room)
     }
 
@@ -118,7 +124,19 @@ final class LocalDevice {
     private(set) var hasRun = false
     let kind: DeviceKind
     private var service: SyncService?
-    private var catchUp: InboxCatchUp?
+    /// The messages that sync gave: the app keeps this in its settings.
+    private final class Settings {
+        var memory: SyncNotificationMemory?
+    }
+
+    private let settings: Settings
+    private let notifications: SyncNotificationQueue
+    /// The messages that gave a Mac notification: "<room> <text>".
+    private(set) var shown: [String] = []
+    /// The new replies in threads, which the follow rule gets.
+    private(set) var replies: [String] = []
+    /// The texts of replies in threads that the account does not follow.
+    var notFollowed: Set<String> = []
     private var handles: [TaskHandle] = []
     private var listeners: [Task<Void, Never>] = []
 
@@ -127,8 +145,12 @@ final class LocalDevice {
     ///     on this Mac.
     ///   - earlier: a stopped device. The new one opens its store, as a
     ///     second launch of the app does.
-    init(_ user: LocalUser, _ kind: DeviceKind = .mac, after earlier: LocalDevice? = nil) async throws {
+    ///   - forgetsMessages: the earlier app did not remember its messages:
+    ///     the first launch after the update, or a lost memory.
+    init(_ user: LocalUser, _ kind: DeviceKind = .mac, after earlier: LocalDevice? = nil, forgetsMessages: Bool = false) async throws {
         self.kind = kind
+        settings = forgetsMessages ? Settings() : earlier?.settings ?? Settings()
+        notifications = SyncNotificationQueue(memory: settings.memory) { [settings] in settings.memory = $0 }
         folder = earlier?.folder ?? FileManager.default.temporaryDirectory.appending(path: "LocalDevice-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = try #require(LocalServer.url)
@@ -149,28 +171,37 @@ final class LocalDevice {
 
     /// Starts sync, the unread tracker, and the inbox model.
     ///
-    /// - Parameter catchesUp: whether the archived rooms get their events
-    ///   (`InboxCatchUp`).
-    func start(catchesUp: Bool = true) async throws {
-        let service = try await client.syncService().withOfflineMode().finish()
+    /// - Parameter limit: the events that the server sends for each chat.
+    func start(limit: UInt32 = RoomListEvents.limit) async throws {
+        let service = try await client.roundSyncService(limit: limit)
         self.service = service
         model = InboxStateModel(client: client, device: kind, waitForFirstSync: { [weak self] in
             await self?.waits { $0.hasRun } ?? false
         }, mergedChats: { MergedChatDocument() })
-        catchUp = catchesUp ? InboxCatchUp(inbox: model, service: service.roomListService()) : nil
+        if kind == .mac {
+            notifications.start()
+            handles.append(service.roomListService().state(listener: notifications))
+            await client.registerNotificationHandler(listener: notifications)
+            listeners.append(Task { [weak self, client, notifications] in
+                await notifications.run(.init(
+                    replyArrived: { self?.replies.append("\($0.roomId) \($0.notification.text ?? "")") },
+                    show: {
+                        guard let text = $0.notification.text, let self else { return true }
+                        if self.notFollowed.contains(text) { return false }
+                        self.shown.append("\($0.roomId) \(text)")
+                        return true
+                    },
+                    unreadCount: { try? await client.getRoom(roomId: $0)?.roomInfo().numUnreadNotifications },
+                    receipts: { await client.ownReceipts(in: $0, threadRoot: $1) }
+                ))
+            })
+        }
         let states = AsyncSDKListener<RoomListServiceState>()
         handles.append(service.roomListService().state(listener: states))
         listeners.append(states.deliver { [weak self] state in
-            self?.catchUp?.note(state)
             guard state == .running else { return }
             self?.hasRun = true
             await self?.model.refresh()
-        })
-        let syncStates = AsyncSDKListener<SyncServiceState>()
-        handles.append(service.state(listener: syncStates))
-        listeners.append(syncStates.deliver { [weak self] state in
-            guard state == .offline else { return }
-            await self?.catchUp?.begin()
         })
         model.startWatching(tracker)
         await tracker.start(roomListService: service.roomListService())
@@ -185,7 +216,6 @@ final class LocalDevice {
 
     /// Starts sync, as `SyncStart.run(_:)` does.
     func resume() async {
-        await catchUp?.begin()
         await service?.start()
     }
 
@@ -193,7 +223,6 @@ final class LocalDevice {
         tracker.stop()
         await service?.stop()
         service = nil
-        catchUp = nil
         handles.forEach { $0.cancel() }
         listeners.forEach { $0.cancel() }
     }
@@ -233,4 +262,13 @@ private final class NoSavedSession: ClientSessionDelegate {
     }
 
     func saveSessionInKeychain(session _: Session) {}
+}
+
+private extension MatrixRustSDK.NotificationItem {
+    var text: String? {
+        guard case let .timeline(event: event) = event,
+              case let .messageLike(content: .roomMessage(messageType: type, inReplyToEventId: _)) = try? event.content(),
+              case let .text(content: text) = type else { return nil }
+        return text.body
+    }
 }

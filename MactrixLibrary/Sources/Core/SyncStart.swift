@@ -44,8 +44,6 @@ struct SyncStart {
     /// again: the stop of the sign-out can be earlier than this start.
     func run(_ syncService: SyncService) async throws {
         do {
-            // MATRIX-314: before the start, so the first request has them.
-            try await step { await session.inboxCatchUp?.begin() }
             try await step { await syncService.start() }
         } catch {
             await syncService.stop()
@@ -60,7 +58,7 @@ struct SyncStart {
         // syncs with it. Its listener tasks go with it.
         session.cancelListenerTasks()
 
-        let syncService = try await step { try await client.syncService().withOfflineMode().finish() }
+        let syncService = try await step { try await client.roundSyncService() }
         session.syncService = syncService
 
         let roomListService = syncService.roomListService()
@@ -82,7 +80,6 @@ struct SyncStart {
         try await readAccountModels()
         connectNotifications()
         try await readInbox()
-        session.inboxCatchUp = session.inbox.map { InboxCatchUp(inbox: $0, service: roomListService) }
 
         // MATRIX-119, MATRIX-244: the Dock badge on macOS, the app icon
         // badge on iOS. Restart sync keeps the room list service
@@ -128,6 +125,8 @@ struct SyncStart {
         let roomListStateListener = AsyncSDKListener<RoomListServiceState>()
         session.listenerTasks.append(roomListStateListener.deliver { [weak session] in session?.applyRoomListState($0) })
         session.roomListServiceStateHandle = roomListService.state(listener: roomListStateListener)
+        // MATRIX-317: a new state ends the answer before it.
+        session.syncNotificationStateHandle = roomListService.state(listener: session.notifications.syncQueue)
 
         let syncIndicatorListener = AsyncSDKListener<RoomListServiceSyncIndicator>()
         session.listenerTasks.append(syncIndicatorListener.deliver { [weak session] in session?.applySyncIndicator($0) })
@@ -157,7 +156,11 @@ struct SyncStart {
     /// every message banner, so the sync listener would show a second one.
     /// The Mac has no push: its listener posts the banners.
     private func registerSyncBanners() async throws {
-        guard MessageBannerSource.current == .syncListener else { return }
+        guard MessageBannerSource.current == .syncListener, !session.hasSyncBanners else { return }
+        // A start that failed runs again with the same client, and the SDK
+        // keeps each listener.
+        session.hasSyncBanners = true
+        session.notifications.syncQueue.start()
         try await step { await client.registerNotificationHandler(listener: session.notifications) }
     }
 
@@ -257,6 +260,8 @@ struct SyncStart {
         session.dockBadge.mergedChats = { [weak session] in session?.mergedChats?.document ?? MergedChatDocument() }
         // MATRIX-272: a Low Priority room shows no message notification.
         notifications.isLowPriority = { [weak session] roomId in await session?.isLowPriority(roomId: roomId) ?? false }
+        // MATRIX-317: a message that the user read shows no notification.
+        notifications.client = { [weak session] in session?.client }
         // MATRIX-298: the name and avatar of the iOS in-app banner.
         notifications.chatRow = { [weak session] roomId in session?.chatRow(showing: roomId) }
         // MATRIX-221: Reply, Mark as Read, and Remind in 1 Hour on a

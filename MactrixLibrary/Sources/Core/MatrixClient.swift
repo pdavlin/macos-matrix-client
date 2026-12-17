@@ -164,6 +164,10 @@ public class MatrixClient {
     @ObservationIgnored var roomEntriesTask: Task<Void, Never>?
     @ObservationIgnored var roomListSubscription: RoomListSubscription?
     @ObservationIgnored var roomListServiceStateHandle: TaskHandle?
+    /// MATRIX-317: the state tells the Mac notifications that an answer ended.
+    @ObservationIgnored var syncNotificationStateHandle: TaskHandle?
+    /// The SDK client has the listener of the Mac notifications.
+    @ObservationIgnored var hasSyncBanners = false
     @ObservationIgnored var syncIndicatorHandle: TaskHandle?
     @ObservationIgnored var syncStateHandle: TaskHandle?
     @ObservationIgnored var verificationStateHandle: TaskHandle?
@@ -204,9 +208,6 @@ public class MatrixClient {
 
     /// MATRIX-206: the account's inbox states (archived, snoozed, reminders).
     public var inbox: InboxStateModel?
-    /// MATRIX-314: asks for the events of the archived and snoozed rooms at
-    /// each sync start. Belongs to `roomListService`.
-    @ObservationIgnored var inboxCatchUp: InboxCatchUp?
     /// MATRIX-208: the account's bookmarked messages. Created when sync
     /// starts, refreshed on the same triggers as `labels`.
     public var bookmarks: BookmarksModel?

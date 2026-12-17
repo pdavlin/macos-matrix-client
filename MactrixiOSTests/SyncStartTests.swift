@@ -22,35 +22,13 @@ final class SyncStartTests: XCTestCase {
         XCTAssertTrue(client.syncServiceStarted)
         XCTAssertNotNil(client.inbox)
         XCTAssertEqual(waits.names.first, "finish")
-        // MATRIX-314: the first request has the archived rooms.
-        XCTAssertEqual(Array(waits.names.suffix(2)), ["setRoomSubscriptions", "start"])
+        XCTAssertEqual(waits.names.last, "start")
+        // MATRIX-316: the server sends more than the last event.
+        XCTAssertEqual(waits.roomListLimit, RoomListEvents.limit)
         XCTAssertGreaterThan(waits.names.count, 8, "\(waits.names)")
 
         try await client.reset()
         XCTAssertEqual(Array(waits.names.suffix(3)), ["start", "stop", "logout"])
-    }
-
-    /// MATRIX-314: the SDK starts sync again by itself after a network loss
-    /// or a lost position. The app asks for the archived rooms again, and
-    /// removes them after the answer.
-    func testTheStatesOfTheSDKReachTheInboxCatchUp() async throws {
-        let waits = WaitLog()
-        let client = try await makeClient(waits)
-        try await client.startSync()
-        func waitForSets(_ count: Int) async throws {
-            while waits.names.filter({ $0 == "setRoomSubscriptions" }).count < count {
-                try await Task.sleep(for: .milliseconds(5))
-            }
-        }
-
-        client.applySyncState(.offline)
-        try await waitForSets(2)
-        client.applyRoomListState(.recovering)
-        client.applyRoomListState(.running)
-        try await waitForSets(3)
-
-        try await client.reset()
-        XCTAssertNil(client.inboxCatchUp)
     }
 
     func testASignOutAtEachWaitOfTheStartEndsIt() async throws {
@@ -253,7 +231,6 @@ final class SyncStartTests: XCTestCase {
         XCTAssertNil(client.ignoredUsersHandle, message, line: line)
         XCTAssertNil(client.labels, message, line: line)
         XCTAssertNil(client.inbox, message, line: line)
-        XCTAssertNil(client.inboxCatchUp, message, line: line)
         XCTAssertNil(client.lowPriorityMute, message, line: line)
         XCTAssertTrue(client.listenerTasks.isEmpty, message, line: line)
         XCTAssertFalse(client.syncServiceStarted, message, line: line)
@@ -267,6 +244,7 @@ final class SyncStartTests: XCTestCase {
 @MainActor
 private final class WaitLog {
     private(set) var names: [String] = []
+    nonisolated(unsafe) var roomListLimit: UInt32?
     private var endIndex: Int?
     private var end: () async -> Void = {}
 
@@ -370,6 +348,13 @@ private final class HookedSyncServiceBuilder: SyncServiceBuilder, @unchecked Sen
         return builder
     }
 
+    override func withRoomListTimelineLimit(limit: UInt32) -> SyncServiceBuilder {
+        waits.roomListLimit = limit
+        let builder = HookedSyncServiceBuilder(unsafeFromHandle: super.withRoomListTimelineLimit(limit: limit).uniffiCloneHandle())
+        builder.waits = waits
+        return builder
+    }
+
     override func finish() async throws -> SyncService {
         await waits.wait("finish")
         let service = try await HookedSyncService(unsafeFromHandle: super.finish().uniffiCloneHandle())
@@ -403,9 +388,5 @@ private final class HookedRoomListService: RoomListService, @unchecked Sendable 
     override func allRooms() async throws -> RoomList {
         await waits.wait("allRooms")
         return try await super.allRooms()
-    }
-
-    override func setRoomSubscriptions(roomIds _: [String]) async throws {
-        await waits.wait("setRoomSubscriptions")
     }
 }
