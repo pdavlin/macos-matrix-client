@@ -73,6 +73,25 @@ final class RoomListDrawerTests: XCTestCase {
         XCTAssertEqual(panel.minY, RoomListDrawerOverlay.margin, accuracy: 0.5, "the glass does not reach the top")
     }
 
+    /// MATRIX-315: the icons, the badges, and the headers have the same
+    /// distance from the panel's edges on every iOS version. On iOS 27.3 the
+    /// list's default put the badges on the trailing edge.
+    func testTheDrawerRowsKeepTheirDistanceFromThePanelEdges() throws {
+        let box = FrameBox()
+        try host(drawer: ChatListRailDrawer(isOpen: true), box: box)
+        // The first space: an icon at the start, a count at the end.
+        let row = IndexPath(item: 0, section: 1)
+        XCTAssertTrue(waitUntil { self.drawnFrame(ofRow: row) != nil }, "the drawer rows did not lay out")
+        RunLoop.main.run(until: Date.now.addingTimeInterval(0.3))
+
+        let panel = try XCTUnwrap(box.frame)
+        let content = try XCTUnwrap(drawnFrame(ofRow: row))
+        let header = try XCTUnwrap(drawnFrame(ofHeader: 1))
+        XCTAssertEqual(content.minX - panel.minX, 16, accuracy: 1, "the icon: \(content) in \(panel)")
+        XCTAssertEqual(panel.maxX - content.maxX, 16, accuracy: 1, "the badge: \(content) in \(panel)")
+        XCTAssertEqual(header.minX - panel.minX, 16, accuracy: 1, "the header: \(header) in \(panel)")
+    }
+
     // MARK: Edge swipe and the Back gesture
 
     func testTheEdgeSwipeIsOnAtTheRootOfTheStack() {
@@ -180,6 +199,27 @@ final class RoomListDrawerTests: XCTestCase {
     private var firstDrawerRowFrame: CGRect? {
         guard let list = drawerList, let cell = list.cellForItem(at: IndexPath(item: 0, section: 0)) else { return nil }
         return cell.convert(cell.bounds, to: nil)
+    }
+
+    /// What a drawer row draws, in window coordinates. The cell itself is as
+    /// wide as the list.
+    private func drawnFrame(ofRow path: IndexPath) -> CGRect? {
+        (drawerList?.cellForItem(at: path)?.contentView.layer).flatMap(Self.drawnFrame)
+    }
+
+    private func drawnFrame(ofHeader section: Int) -> CGRect? {
+        let path = IndexPath(item: 0, section: section)
+        let header = drawerList?.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: path)
+        return (header as? UICollectionViewCell).flatMap { Self.drawnFrame(of: $0.contentView.layer) }
+    }
+
+    /// The area of the layers with no sublayers: the icon, the text, and the
+    /// badge.
+    private static func drawnFrame(of layer: CALayer) -> CGRect? {
+        guard let sublayers = layer.sublayers, !sublayers.isEmpty else {
+            return layer.bounds.isEmpty ? nil : layer.convert(layer.bounds, to: nil)
+        }
+        return sublayers.compactMap { drawnFrame(of: $0) }.reduce(nil) { $0?.union($1) ?? $1 }
     }
 
     private static func collectionViews(in view: UIView) -> [UICollectionView] {

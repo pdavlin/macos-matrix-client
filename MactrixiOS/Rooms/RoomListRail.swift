@@ -73,6 +73,12 @@ struct RoomListRailList: View {
 
     @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 28
 
+    /// The space between the panel's edges and the rows and headers. The
+    /// list's default is not the same on each iOS version (MATRIX-315): on
+    /// 27.0 it is 16 pt, and on 27.3 it gets smaller with the list's
+    /// distance from the screen's edge, to 0 at the panel's trailing edge.
+    private static let rowInset: CGFloat = 16
+
     var body: some View {
         let selection = rail.selection.wrappedValue
         List {
@@ -91,8 +97,11 @@ struct RoomListRailList: View {
             } footer: {
                 if rail.spaces.isEmpty, rail.labels.isEmpty {
                     Text("Your spaces, and the labels you make on your Mac, show here.")
+                        .listRowSeparator(.hidden, edges: .bottom)
+                        .listRowBackground(Color.clear)
                 }
             }
+            .listRowInsets(.horizontal, Self.rowInset)
             if !rail.spaces.isEmpty {
                 Section("Spaces") {
                     ForEach(rail.spaces) { space in
@@ -103,6 +112,7 @@ struct RoomListRailList: View {
                         }
                     }
                 }
+                .listRowInsets(.horizontal, Self.rowInset)
             }
             if !rail.labels.isEmpty {
                 Section("Labels") {
@@ -119,6 +129,7 @@ struct RoomListRailList: View {
                         }
                     }
                 }
+                .listRowInsets(.horizontal, Self.rowInset)
             }
         }
         .listStyle(.plain)
@@ -168,6 +179,8 @@ private struct RoomListRailRow<Icon: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // The separator does not follow the row insets.
+        .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
         .listRowBackground(
             RoundedRectangle(cornerRadius: LabelToken.railItemCornerRadius, style: .continuous)
                 .fill(Color.primary.opacity(isSelected ? LabelToken.railSelectedOpacity : 0))
