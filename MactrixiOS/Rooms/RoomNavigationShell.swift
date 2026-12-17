@@ -277,10 +277,8 @@ struct RoomNavigationShell<Item: RoomListItem, RoomDetail: View>: View {
             }
             .inAppMessages(on: .chatList)
             // MATRIX-242, MATRIX-299, MATRIX-306: chrome under the rows, not
-            // a row. No spacing, so an empty bar takes no space.
-            .safeAreaBar(edge: .bottom, spacing: 0) {
-                RoomListMessages(runner: actionRunner, service: chatService, sync: sync)
-            }
+            // a row.
+            .modifier(RoomListMessageBar(runner: actionRunner, service: chatService, sync: sync, isSearching: isSearchPresented))
             // MATRIX-274: the banner is a bar of the list's own screen,
             // inside the navigation container, so it sits under the
             // navigation bar and pushes the rows down. Rows that scroll

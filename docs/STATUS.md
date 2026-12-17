@@ -342,6 +342,10 @@ Tooling
   line) are plain text in one bar over the bottom toolbar, with no glass of
   their own. The rows are faint behind them, and the last chat stays over
   them (MATRIX-299).
+- When TestFlight has a newer build, a small glass pill over these messages
+  says so, with Update, which opens Round in TestFlight, and a close button
+  that hides it for 4 hours. The app asks GitHub at most one time each hour.
+  Settings > Build shows the installed and the newer build (MATRIX-320).
 - Settings > Notifications says whether notifications are on, off, allowed
   but shown nowhere, in setup, or not checked, and opens iOS Settings.
   Settings and the media viewer close with an X at the top left (MATRIX-299).
@@ -371,6 +375,7 @@ Tooling
 | MATRIX-294 | Smoke on the Mac: a DM text, a group text, a merged chat text, and an image each show the message text in the banner; Reply from the banner still works |
 | MATRIX-284 | Smoke on the phone (TestFlight): a DM push shows the sender's picture and a group push the group's name and picture; with Round closed, a label-muted chat's push shows no banner. With Round open, no push shows an iOS banner (MATRIX-298) |
 | MATRIX-298 | Smoke on the phone (TestFlight): with a chat open, another person writes in a different chat: the in-app banner shows, with no iOS banner and no sound; a tap opens the chat; a swipe up removes the banner. On the chat list only the row changes; with a filter that leaves the chat out, the banner shows. With the photo picker open, the banner comes after the picker closes. With Round closed, pushes come as before |
+| MATRIX-320 | Smoke on the phone (TestFlight): with an older build installed and a newer one out, the pill shows over the bottom toolbar of the chat list, and a tap opens Round in TestFlight. The close button hides it for 4 hours, and Settings > Build still has the newer build |
 | MATRIX-266 | Smoke on the running app: the main window columns stop at a maximum width and the window does not grow |
 | MATRIX-237 | Smoke on the running app: the sidebar sync line shows the state of the sync that runs |
 | MATRIX-171 | Smoke on the running app: space data survives an offline launch, and the own service image follows a new Slack login |

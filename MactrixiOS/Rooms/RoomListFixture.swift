@@ -27,6 +27,8 @@ extension View {
     ///   `-RoomListFixtureUndoNote` shows only the note.
     /// - `-RoomListFixtureSplit`: shows the iPad split view, not the stack.
     /// - `-RoomListFixtureUnread`: filters the list to the unread chats.
+    /// - `-RoomListFixtureUpdate`: shows the pill for a newer build
+    ///   (MATRIX-320), and Settings has the same build.
     /// - `-RoomListFixtureBanner`: shows the in-app banner of a message in a
     ///   chat that the list does not have (`InAppMessageFixture`).
     @ViewBuilder
@@ -66,6 +68,19 @@ extension View {
         }
     }
 
+    extension TestFlightUpdates {
+        /// Build 147.1 is installed, and 148.1 is in TestFlight. It asks
+        /// nobody and keeps nothing.
+        static func fixture(available: TestFlightBuild? = TestFlightBuild(run: 148, attempt: 1)) -> TestFlightUpdates? {
+            TestFlightUpdates(
+                installed: "147.1",
+                memory: TestFlightUpdateMemory(newest: available),
+                save: { _ in },
+                newestBuild: { nil }
+            )
+        }
+    }
+
     private struct RoomListFixtureScreen: View {
         /// The steps of `-RoomListFixtureLaunch`.
         private enum Step {
@@ -92,6 +107,7 @@ extension View {
         @State private var rooms = RoomListFixtureRooms.launched
         @State private var inbox = InboxStateDocument()
         @State private var actionRunner = Self.launchedRunner
+        @State private var updates = Self.isLaunched("-RoomListFixtureUpdate") ? TestFlightUpdates.fixture() : nil
 
         var body: some View {
             Group {
@@ -102,6 +118,7 @@ extension View {
                 }
             }
             .modifier(InAppMessageFixture(prefix: "-RoomListFixture"))
+            .environment(\.testFlightUpdates, updates)
             .environment(\.firstLoadStart, firstLoad.start)
             .onAppear { firstLoad.show(step == .restoring ? .restoring : .signedIn) }
             .task { await showMessages() }

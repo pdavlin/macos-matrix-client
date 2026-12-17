@@ -21,6 +21,7 @@ struct RootView: View {
                 ) {
                     await model.session.retrySync()
                 }
+                .checksForUpdates()
             } else {
                 signedOut
             }

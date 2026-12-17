@@ -20,8 +20,8 @@ struct SettingsAccount: Equatable {
     }
 }
 
-/// The minimal iOS settings: account, notifications (MATRIX-299), and sign
-/// out.
+/// The minimal iOS settings: account, notifications (MATRIX-299), the build
+/// (MATRIX-320), and sign out.
 struct SettingsView: View {
     /// The status to show in place of the app's, for the DEBUG fixture.
     var fixtureNotifications: NotificationStatus?
@@ -29,6 +29,7 @@ struct SettingsView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.testFlightUpdates) private var updates
 
     @State private var confirmsSignOut = false
     @State private var isSigningOut = false
@@ -46,6 +47,11 @@ struct SettingsView: View {
                 accountSection
                 NotificationSettingsSection(status: fixtureNotifications ?? push.status) {
                     Task { await push.requestPermission() }
+                }
+                if let installed = updates?.installed.text ?? Bundle.main.buildNumber {
+                    UpdateSettingsSection(installed: installed, available: updates?.available) {
+                        Task { await TestFlightPage.show() }
+                    }
                 }
                 signOutSection
             }
