@@ -4,11 +4,14 @@ import QuartzCore
 import UIKit
 import Utils
 
-/// The anchor a width change holds: the anchor row, and where the viewport
-/// sat before the change.
+/// The anchor a width change holds: the content at the composer's top edge.
+///
+/// A row and a share of its height, not a distance in points: the row gets a
+/// new height at the new width.
 struct WidthChangeAnchor {
-    let anchor: ScrollAnchor
-    let originYBefore: CGFloat
+    let rowId: String
+    /// 0 is the row's newest edge (its bottom on the screen), 1 its oldest.
+    let fraction: CGFloat
 }
 
 /// Width changes without a synchronous full re-measure (MATRIX-98).
@@ -40,9 +43,8 @@ extension TimelineCollectionController {
         let started = CACurrentMediaTime()
         let missesBefore = heightCache.stats.misses
         // Read against the old geometry: the frames the reader still sees.
-        let anchor = currentScrollAnchor()
-        widthChangeAnchor = anchor.map { WidthChangeAnchor(anchor: $0, originYBefore: originY) }
-        let pivot = widthChangePivot(anchor: anchor)
+        widthChangeAnchor = currentWidthChangeAnchor()
+        let pivot = rowAtComposerEdge() ?? 0
 
         var heights: [CGFloat] = []
         heights.reserveCapacity(rows.count)
@@ -89,6 +91,37 @@ extension TimelineCollectionController {
             """
         )
         return heights
+    }
+
+    /// What a width change holds still: the content at the composer's top edge
+    /// (MATRIX-301).
+    ///
+    /// A rotation changes the height of the viewport too, so the row at the
+    /// top edge in portrait is far above the screen in landscape. Held still,
+    /// it moved the rows that the reader does see. The composer's edge is on
+    /// the screen in both, and a message that is taller than the screen keeps
+    /// its place there too.
+    ///
+    /// Nil at the newest end, which the geometry holds, and while the user
+    /// drags, as for `currentScrollAnchor()`.
+    func currentWidthChangeAnchor() -> WidthChangeAnchor? {
+        guard !TimelineScrollMetrics.isAtBottom(originY: distanceFromNewestEnd), !collectionView.isTracking,
+              let row = rowAtComposerEdge(),
+              let minY = layout.geometry.minY(ofRow: row)
+        else { return nil }
+        let height = layout.geometry.heights[row]
+        return WidthChangeAnchor(
+            rowId: rows[row].uniqueId,
+            fraction: height > 0 ? (distanceFromNewestEnd - minY) / height : 0
+        )
+    }
+
+    /// The row that crosses the composer's top edge. At the newest end that
+    /// is the newest row.
+    private func rowAtComposerEdge() -> Int? {
+        let edge = max(0, distanceFromNewestEnd)
+        let row = layout.geometry.rows(intersectingMinY: edge, maxY: edge + 1).first
+        return row.flatMap { rows.indices.contains($0) ? $0 : nil }
     }
 
     /// Holds the width change's anchor once the pass at the new width ran,
@@ -150,20 +183,6 @@ extension TimelineCollectionController {
         return height(of: rows[index], width: width)
     }
 
-    /// The row the exact window centers on: the anchor row, or at the newest
-    /// end the lowest visible row.
-    private func widthChangePivot(anchor: ScrollAnchor?) -> Int {
-        if let anchor, let row = snapshot.indexOfItem(anchor.rowId), rows.indices.contains(row) {
-            return row
-        }
-        let viewport = collectionView.bounds
-        let visible = layout.geometry.rows(intersectingMinY: viewport.minY, maxY: viewport.maxY)
-        if let first = visible.first, rows.indices.contains(first) {
-            return first
-        }
-        return 0
-    }
-
     /// Owed rows outside the exact window, alternating outward from it, in
     /// pop order (the nearest last).
     private func widthRemeasureOrder(outside window: ClosedRange<Int>) -> [String] {
@@ -184,20 +203,15 @@ extension TimelineCollectionController {
         return order.reversed()
     }
 
-    private func restoreWidthChangeAnchor(_ pending: WidthChangeAnchor) {
-        guard let row = snapshot.indexOfItem(pending.anchor.rowId),
-              let originAfter = layout.geometry.minY(ofRow: row)
+    private func restoreWidthChangeAnchor(_ anchor: WidthChangeAnchor) {
+        guard let row = snapshot.indexOfItem(anchor.rowId),
+              let minY = layout.geometry.minY(ofRow: row)
         else { return }
-        // From the viewport's position before the change, not its current
-        // one: UIKit can clamp the offset to the new content size first.
-        let target = ScrollAnchorMath.originRestoringAnchor(
-            currentOriginY: pending.originYBefore,
-            anchorOriginBefore: pending.anchor.originBefore,
-            anchorOriginAfter: originAfter,
-            maximumOriginY: ScrollAnchorMath.maximumOriginY(
-                documentHeight: layout.geometry.contentHeight,
-                viewportHeight: collectionView.bounds.height
-            )
+        let distance = minY + anchor.fraction * layout.geometry.heights[row]
+        let target = ScrollAnchorMath.clamped(
+            newestEndOriginY + distance,
+            minimumOriginY: newestEndOriginY,
+            maximumOriginY: oldestEndOriginY
         )
         guard target != originY else { return }
         isAdjustingScrollAnchor = true

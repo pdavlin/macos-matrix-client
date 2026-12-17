@@ -318,6 +318,11 @@ Tooling
 - Media send (MATRIX-285): paste, the attach menu (Photo Library, Files),
   and drag and drop on iPad, with the Mac's chips, caption, and gallery.
   HEIC photos go as JPEG. The media row shows the upload badge.
+- The composer floats as Liquid Glass over the timeline, and the messages
+  scroll under it and fade out there (MATRIX-301). The reply or edit
+  bar, the attachments, and the target chip are in the same glass field. A
+  taller field, the keyboard, and a rotation keep the reading position. With
+  Reduce Transparency it is opaque.
 - No device test has run. Every device check waits on MATRIX-92.
 
 ## Incomplete work

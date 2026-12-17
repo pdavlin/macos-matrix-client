@@ -177,17 +177,19 @@ struct MergedComposerTargetChip: View {
     let onSelect: (String?) -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
+        // The chip has its own width, and a long room name can be wider than
+        // the composer's field (MATRIX-301).
+        ScrollView(.horizontal, showsIndicators: false) {
             UI.ComposerTargetPicker(
                 options: options,
                 selectedRoomId: target.roomId,
                 reason: target.reason,
                 onSelect: onSelect
             )
-            Spacer(minLength: 0)
+            .padding(.horizontal, 12)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .padding(.top, 10)
         .accessibilityIdentifier("mergedComposerTarget")
     }
 }

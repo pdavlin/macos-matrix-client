@@ -267,20 +267,34 @@ struct TimelineContainer: View {
     }
 
     var body: some View {
-        TimelineCollectionRepresentable(
-            feed: feed,
-            rowContext: rowContext
-        )
+        // MATRIX-301: the composer is in the bottom safe area
+        // (`ConversationLayout`), over the home indicator or the keyboard.
+        // The timeline goes under all of it, and takes it as an inset.
+        GeometryReader { proxy in
+            TimelineCollectionRepresentable(
+                feed: feed,
+                rowContext: rowContext,
+                bottomInset: TimelineComposerInset.bottomInset(coveredHeight: proxy.safeAreaInsets.bottom)
+            )
+            .ignoresSafeArea(edges: .bottom)
+        }
+        // In the safe area, so the chip stays above the composer.
         .overlay(alignment: .bottomTrailing) {
             if !feed.isAtBottom {
-                // An opaque control, not glass: it floats over the timeline,
-                // and the glass rule keeps glass off scrollable content.
-                UI.ScrollToBottomChip(unseenCount: feed.unseenArrivals) {
-                    feed.requestScrollToBottom()
+                // A phone in landscape with the keyboard and a reply can have
+                // no space for the chip. Then it does not show: it would be on
+                // the navigation bar.
+                ViewThatFits(in: .vertical) {
+                    // An opaque control, not glass: it floats over the timeline,
+                    // and the glass rule keeps glass off scrollable content.
+                    UI.ScrollToBottomChip(unseenCount: feed.unseenArrivals) {
+                        feed.requestScrollToBottom()
+                    }
+                    .environment(\.timelineTypography, typography)
+                    .padding(.vertical, DensityToken.scrollChipMargin)
+                    .padding(.trailing, DensityToken.scrollChipMargin)
+                    Color.clear.frame(width: 0, height: 0)
                 }
-                .environment(\.timelineTypography, typography)
-                .padding(.trailing, DensityToken.scrollChipMargin)
-                .padding(.bottom, DensityToken.scrollChipMargin)
                 .transition(.opacity)
             }
         }
@@ -302,20 +316,28 @@ struct TimelineContainer: View {
     }
 }
 
-/// The timeline above the composer (MATRIX-86).
+/// The timeline with the composer over its bottom edge (MATRIX-86,
+/// MATRIX-301).
 ///
-/// The keyboard shrinks the stack from the bottom. The collection view is
-/// flipped, so its content offset is measured from the newest message, and a
-/// timeline at the bottom stays there as its height changes.
+/// The composer is a bottom safe area inset, so it stays over the home
+/// indicator and the keyboard, and the timeline reads one number for all that
+/// covers it. `TimelineContainer` goes under the composer and applies that
+/// number as its content inset.
+///
+/// The composer has one place here for the life of the screen. iOS keeps no
+/// drafts (MATRIX-253), so a composer that is made again loses its text.
 struct ConversationLayout<TimelineContent: View, ComposerContent: View>: View {
     @ViewBuilder let timeline: TimelineContent
     @ViewBuilder let composer: ComposerContent
 
     var body: some View {
-        VStack(spacing: 0) {
-            timeline
-            composer
-        }
+        timeline
+            // The messages come before the composer for VoiceOver.
+            .accessibilitySortPriority(1)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                composer
+                    .background(alignment: .top) { ComposerFade() }
+            }
     }
 }
 
@@ -323,6 +345,9 @@ struct ConversationLayout<TimelineContent: View, ComposerContent: View>: View {
 struct TimelineCollectionRepresentable: UIViewRepresentable {
     let feed: TimelineFeed
     let rowContext: TimelineRowContext
+    /// The height at the newest end that the composer and the keyboard cover,
+    /// with the gap over it (`TimelineComposerInset`).
+    let bottomInset: CGFloat
 
     func makeCoordinator() -> TimelineCollectionController {
         TimelineCollectionController(feed: feed, rowContext: rowContext)
@@ -333,12 +358,15 @@ struct TimelineCollectionRepresentable: UIViewRepresentable {
     }
 
     /// Feed changes reach the controller through observation tracking, not
-    /// through here. This only hands over a new row context.
+    /// through here. This only hands over a new row context and the inset.
     func updateUIView(_: UICollectionView, context: Context) {
         let controller = context.coordinator
         let old = controller.rowContext
         controller.rowContext = rowContext
         controller.rowContextDidChange(from: old)
+        // The keyboard changes the inset in UIKit's keyboard animation, and this
+        // runs in it, so the rows move with the composer.
+        controller.setBottomInset(bottomInset)
     }
 
     static func dismantleUIView(_: UICollectionView, coordinator: TimelineCollectionController) {

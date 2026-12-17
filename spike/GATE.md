@@ -616,6 +616,13 @@ compensation holds it. The probe's middle-row drift is the Mac gate's metric, an
 real content growth between the anchor and the tracked row, so a 282pt worst is not an
 anchoring error (SCENARIOS.md says the same of the Mac's S2).
 
+Since MATRIX-301 `width-change` follows the content at the composer's top edge (a row and a share
+of its height), not the top-most visible row. The gate reads it from the geometry alone, so a
+wrong anchor in the container shows as drift. With the next older row as the anchor, held at its
+distance in points (the first version of MATRIX-301), the drift is 361pt for the rotation and
+278pt for the way back. The bar is the same. The gate has no composer, so its inset is 0.
+`TimelineComposerInsetTests` and `ConversationLayoutTests` check the inset.
+
 Recorded, not barred, in the simulator, Debug builds (three runs each):
 
 | | MATRIX-87 | MATRIX-98 |

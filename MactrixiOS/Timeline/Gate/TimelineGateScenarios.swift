@@ -4,6 +4,7 @@
     import QuartzCore
     import TimelineSpikeCore
     import UIKit
+    import Utils
 
     /// The gate scenarios (MATRIX-87). Names follow `spike/SCENARIOS.md`
     /// where a Mac scenario has an iOS twin; the rest are iOS-only.
@@ -267,13 +268,13 @@
         ///
         /// Records the longest gap between two display-link callbacks from
         /// the frame before the change to the end of the drain, which is the
-        /// longest the main thread was blocked, and the anchor row's movement
-        /// on screen at every frame of it.
+        /// longest the main thread was blocked, and how far the content
+        /// at the composer's edge moved, at every frame of it.
         func widthChange(to size: CGSize) async -> TimelineGateMeasurements.LayoutPass {
             let collectionView = controller.collectionView
             let fromWidth = collectionView.bounds.width
             await nextFrame()
-            let anchor = anchorEdge()
+            let content = contentAtComposerEdge()
             let missesBefore = controller.heightCache.stats.misses
             var previousFrame = CACurrentMediaTime()
 
@@ -291,8 +292,8 @@
             // The first frame after the change always counts: the gap before
             // it holds the pass that changed the width.
             repeat {
-                if let anchor, let after = edge(ofRowId: anchor.rowId) {
-                    drift.record(Double(after - anchor.edge))
+                if let content, let distance = distanceFromComposerEdge(of: content) {
+                    drift.record(distance)
                 }
                 await nextFrame()
                 let now = CACurrentMediaTime()
@@ -304,8 +305,8 @@
                     drainFrames += 1
                 }
             } while !drained && drainFrames < TimelineGatePlan.widthDrainFrameCap
-            if let anchor, let after = edge(ofRowId: anchor.rowId) {
-                drift.record(Double(after - anchor.edge))
+            if let content, let distance = distanceFromComposerEdge(of: content) {
+                drift.record(distance)
             }
             let seconds = CACurrentMediaTime() - started
             let remeasured = controller.heightCache.stats.misses - missesBefore
@@ -321,8 +322,27 @@
                 drainFrames: drainFrames,
                 drained: drained,
                 longestBlockMilliseconds: longestBlock * 1000,
-                anchorDrift: anchor == nil ? nil : drift
+                anchorDrift: content == nil ? nil : drift
             )
+        }
+
+        /// The content at the composer's top edge: the row there, and the share
+        /// of its height that is under the edge. Read from the geometry alone,
+        /// so a wrong choice of anchor in the container shows as drift
+        /// (MATRIX-301).
+        func contentAtComposerEdge() -> (rowId: String, fraction: CGFloat)? {
+            let geometry = controller.layout.geometry
+            let edge = controller.originY + controller.collectionView.contentInset.top
+            guard let row = geometry.offsets.lastIndex(where: { $0 <= edge }), geometry.heights[row] > 0 else { return nil }
+            return (controller.rows[row].uniqueId, (edge - geometry.offsets[row]) / geometry.heights[row])
+        }
+
+        /// How far that content is from the composer's top edge now.
+        func distanceFromComposerEdge(of content: (rowId: String, fraction: CGFloat)) -> Double? {
+            let geometry = controller.layout.geometry
+            guard let row = controller.snapshot.indexOfItem(content.rowId) else { return nil }
+            let edge = controller.originY + controller.collectionView.contentInset.top
+            return Double(geometry.offsets[row] + content.fraction * geometry.heights[row] - edge)
         }
 
         // MARK: - Report

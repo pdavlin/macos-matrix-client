@@ -29,6 +29,8 @@ extension View {
         let feed: TimelineFixtureFeed
         /// Raised to put the keyboard focus in the composer.
         var focusRequest = 0
+        /// The composer's text and attachments at the start.
+        var composer = ComposerModel()
 
         var body: some View {
             ConversationLayout {
@@ -42,7 +44,7 @@ extension View {
                     fallbackActions: feed
                 )
             } composer: {
-                ComposerBar(target: feed, placeholder: "Message fixture", focusRequest: focusRequest)
+                ComposerBar(target: feed, placeholder: "Message fixture", focusRequest: focusRequest, model: composer)
             }
         }
     }
@@ -211,13 +213,20 @@ extension View {
         /// The composer's reply target.
         private(set) var reply: ComposerReply?
 
+        /// The item the timeline scrolls to (MATRIX-301), as for a Matrix link.
+        var focusedItem: Int?
+
         init(opensReply: Bool = false) {
             items = (0 ..< 30).map { _ in olderRow() }
             items.insert(.virtual(uniqueId: "fixture.readMarker", item: .readMarker), at: 6)
             items.insert(contentsOf: showcaseRows(), at: 0)
-            if opensReply, let target = events.values.first(where: { $0.formattedBody != nil }) {
-                reply = Self.reply(to: target)
-            }
+            if opensReply { openReply() }
+        }
+
+        /// Replies to the row with the HTML body.
+        func openReply() {
+            guard let target = events.values.first(where: { $0.formattedBody != nil }) else { return }
+            reply = Self.reply(to: target)
         }
 
         /// The MATRIX-86 surfaces, newest first: a failed send, an HTML body,
@@ -277,11 +286,12 @@ extension View {
             _ = isPaginating
             _ = paginationFailure
             _ = scrollToBottomRequests
+            _ = focusedItem
         }
 
-        var focusRequestId: String? { nil }
+        var focusRequestId: String? { focusedItem.map { "fixture.focus.\($0)" } }
         func itemIndexOfFocusRequest() -> Int? {
-            nil
+            focusedItem
         }
 
         func setAtBottom(_ atBottom: Bool) {

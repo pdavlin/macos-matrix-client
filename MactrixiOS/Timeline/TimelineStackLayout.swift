@@ -157,16 +157,34 @@ final class TimelineCell: UICollectionViewCell {
     ) -> UICollectionViewLayoutAttributes {
         layoutAttributes
     }
+
+    /// No safe area for the row (MATRIX-301). The timeline goes under the
+    /// home indicator, where UIKit gives a cell a safe area. The hosted row
+    /// obeyed it, and moved up out of its cell.
+    override var safeAreaInsets: UIEdgeInsets {
+        .zero
+    }
 }
 
 /// The timeline's collection view: reports each finished layout pass, so a
 /// width change can hold its anchor after the pass that re-laid every row
-/// (MATRIX-98).
-final class TimelineCollectionView: UICollectionView {
+/// (MATRIX-98). Not final: a test takes the place of the finger.
+class TimelineCollectionView: UICollectionView {
     var didLayoutSubviews: (() -> Void)?
 
     override func layoutSubviews() {
         super.layoutSubviews()
         didLayoutSubviews?()
+    }
+
+    /// A row that the composer's fade hides gets no touch (MATRIX-301): a tap
+    /// in the empty area under the field could discard a failed message that
+    /// nobody sees. The touch hits this view itself, so a drag from there
+    /// still scrolls.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        // The view is flipped: its minimum y is the bottom of the screen.
+        let height = point.y - bounds.minY
+        return hit != nil && height < TimelineComposerInset.hiddenHeight(forInset: contentInset.top) ? self : hit
     }
 }

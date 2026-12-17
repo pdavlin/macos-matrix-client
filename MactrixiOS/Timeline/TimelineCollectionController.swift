@@ -67,6 +67,11 @@ final class TimelineCollectionController: NSObject {
     /// True while a compensation writes the content offset.
     var isAdjustingScrollAnchor = false
     var scrollReportScheduled = false
+    /// True while an animation scrolls to the newest end (MATRIX-301).
+    var isScrollingToNewestEnd = false
+    /// The newest end before the composer grew under a finger that drags, or
+    /// nil (MATRIX-301): `setBottomInset(_:)`.
+    var newestEndUnderDrag: CGFloat?
     var timelineFetchTask: Task<Void, Never>?
     var handledScrollToBottomRequests: Int
     var handledFocusRequestId: String?

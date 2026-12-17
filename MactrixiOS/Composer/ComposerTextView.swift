@@ -29,7 +29,12 @@ struct ComposerTextView: UIViewRepresentable {
         textView.font = .preferredFont(forTextStyle: .body)
         textView.adjustsFontForContentSizeCategory = true
         textView.backgroundColor = .clear
-        textView.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        textView.textContainerInset = UIEdgeInsets(
+            top: ComposerGlassMetrics.textInset,
+            left: 0,
+            bottom: ComposerGlassMetrics.textInset,
+            right: 0
+        )
         textView.textContainer.lineFragmentPadding = 0
         textView.isScrollEnabled = false
         textView.returnKeyType = .default
@@ -51,13 +56,17 @@ struct ComposerTextView: UIViewRepresentable {
         }
     }
 
-    /// The text's height at `width`, capped at `maxLines`. Past the cap the
-    /// view scrolls inside its fixed height.
+    /// The text's height at `width`, capped at `maxLines` and at the height
+    /// that the screen has left (MATRIX-301: the largest text size, or a phone
+    /// in landscape with the keyboard). Past the cap the view scrolls inside
+    /// its fixed height. One line always shows.
     func sizeThatFits(_ proposal: ProposedViewSize, uiView textView: ComposerFocusableTextView, context _: Context) -> CGSize? {
         guard let width = proposal.width, width > 0, width.isFinite else { return nil }
         let fitting = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         let lineHeight = textView.font?.lineHeight ?? UIFont.preferredFont(forTextStyle: .body).lineHeight
-        let cap = ceil(lineHeight * CGFloat(maxLines)) + textView.textContainerInset.top + textView.textContainerInset.bottom
+        let insets = textView.textContainerInset.top + textView.textContainerInset.bottom
+        let oneLine = ceil(lineHeight) + insets
+        let cap = min(ceil(lineHeight * CGFloat(maxLines)) + insets, max(oneLine, proposal.height ?? .infinity))
         let scrolls = fitting.height > cap
         if textView.isScrollEnabled != scrolls {
             textView.isScrollEnabled = scrolls

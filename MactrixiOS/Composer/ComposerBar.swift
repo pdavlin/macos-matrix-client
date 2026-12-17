@@ -5,12 +5,12 @@ import PhotosUI
 import SwiftUI
 import UI
 
-/// The bar under the iOS timeline (MATRIX-86): the reply preview, when there
-/// is a reply target, or the edit preview in edit mode (MATRIX-252), above
-/// the text field and the send button.
+/// The composer over the iOS timeline (MATRIX-86): the reply preview, when
+/// there is a reply target, or the edit preview in edit mode (MATRIX-252),
+/// above the text field and the send button.
 ///
-/// It sits on the standard bar material: it is navigation chrome, not
-/// timeline content, so the glass rule allows it.
+/// MATRIX-301: it floats as Liquid Glass, and the messages scroll under it
+/// (`ComposerGlassChrome`, `ConversationLayout`).
 ///
 /// MATRIX-280: a merged chat's composer shows the member room it sends to
 /// over the bars (`MergedComposerTargetRow`).
@@ -29,7 +29,9 @@ struct ComposerBar: View {
     /// Loads the account icons of the target picker's badges.
     var badgeImageLoader: (any UI.ImageLoader)?
 
-    @State private var model = ComposerModel()
+    /// The text and the send state. A caller gives a model only to start with
+    /// one that has content: the DEBUG fixture and the tests.
+    @State var model = ComposerModel()
     /// Raised when an edit starts, so the keyboard comes up on the original
     /// text (MATRIX-252), as the Mac composer takes the focus.
     @State private var editFocusRequests = 0
@@ -37,68 +39,17 @@ struct ComposerBar: View {
     @State private var isPhotoPickerShown = false
     @State private var isFileImporterShown = false
     @State private var photoSelection: [PhotosPickerItem] = []
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let mergedSession {
-                MergedComposerTargetRow(session: mergedSession)
-                    .environment(\.chatBadgeImageLoader, badgeImageLoader)
+        ComposerGlassChrome(usesGlass: !reduceTransparency) {
+            if model.canAttach {
+                attachButton
             }
-            if let edit = model.edit {
-                ComposerEditPreview(previewText: edit.previewText) {
-                    model.endEdit(target: target)
-                }
-                Divider()
-            } else if let reply = target.reply {
-                ComposerReplyPreview(reply: reply) {
-                    target.cancelReply()
-                }
-                Divider()
-            }
-            if model.canAttach, !model.attachments.isEmpty {
-                // MATRIX-285: the Mac chips, with a remove button each.
-                UI.ComposerAttachmentStrip(attachments: model.attachments.attachments) {
-                    model.attachments.remove($0)
-                }
-                .accessibilityIdentifier("composerAttachments")
-            }
-            HStack(alignment: .bottom, spacing: 8) {
-                if model.canAttach {
-                    attachButton
-                }
-                ComposerTextView(
-                    text: $model.text,
-                    placeholder: placeholder,
-                    focusRequest: focusRequest + editFocusRequests,
-                    // Edit mode pastes text only, as on the Mac.
-                    onPasteItems: model.canAttach ? { providers, plan in importItems(providers, plan: plan) } : nil
-                )
-                .overlay(alignment: .topLeading) {
-                    if model.text.isEmpty {
-                        Text(placeholder)
-                            .foregroundStyle(.tertiary)
-                            .padding(.vertical, 8)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 18))
-                Button {
-                    Task { await model.send(to: target) }
-                } label: {
-                    Image(systemName: model.edit == nil ? "arrow.up.circle.fill" : "checkmark.circle.fill")
-                        .font(.system(size: 32))
-                        .symbolRenderingMode(.hierarchical)
-                }
-                .disabled(!model.canSend)
-                .accessibilityLabel(model.edit == nil ? "Send" : "Save Edit")
-                .accessibilityIdentifier("composerSend")
-                .padding(.bottom, 2)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+        } field: {
+            fieldRows
         }
-        .background(.bar)
         .task(id: ComposerContentKey(text: model.text, attachmentCount: model.attachments.attachments.count)) {
             // As the Mac composer: a notice on every non-empty change. The
             // SDK times it out, and sending clears it. A merged chat's
@@ -167,6 +118,66 @@ struct ComposerBar: View {
 }
 
 extension ComposerBar {
+    /// What the field holds, from the top: the merged chat's target, the edit
+    /// or reply bar, the attachments, and the text with the send button.
+    private var fieldRows: some View {
+        VStack(spacing: 0) {
+            if let mergedSession {
+                MergedComposerTargetRow(session: mergedSession)
+                    .environment(\.chatBadgeImageLoader, badgeImageLoader)
+            }
+            if let edit = model.edit {
+                ComposerEditPreview(previewText: edit.previewText) {
+                    model.endEdit(target: target)
+                }
+                Divider()
+            } else if let reply = target.reply {
+                ComposerReplyPreview(reply: reply) {
+                    target.cancelReply()
+                }
+                Divider()
+            }
+            if model.canAttach, !model.attachments.isEmpty {
+                // MATRIX-285: the Mac chips, with a remove button each.
+                UI.ComposerAttachmentStrip(attachments: model.attachments.attachments) {
+                    model.attachments.remove($0)
+                }
+                .accessibilityIdentifier("composerAttachments")
+            }
+            HStack(alignment: .bottom, spacing: 0) {
+                ComposerTextView(
+                    text: $model.text,
+                    placeholder: placeholder,
+                    // Six lines of the largest text cover the whole timeline.
+                    maxLines: dynamicTypeSize.isAccessibilitySize ? 3 : 6,
+                    focusRequest: focusRequest + editFocusRequests,
+                    // Edit mode pastes text only, as on the Mac.
+                    onPasteItems: model.canAttach ? { providers, plan in importItems(providers, plan: plan) } : nil
+                )
+                .overlay(alignment: .topLeading) {
+                    if model.text.isEmpty {
+                        Text(placeholder)
+                            // The color, not `.secondary`: on glass that
+                            // style mixes with what is behind it, and its
+                            // contrast falls under 3:1.
+                            .foregroundStyle(Color(.secondaryLabel))
+                            .lineLimit(1)
+                            .padding(.vertical, ComposerGlassMetrics.textInset)
+                            .allowsHitTesting(false)
+                            // The text view has the same label.
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.leading, ComposerGlassMetrics.contentInset)
+                ComposerSendButton(isEditing: model.edit != nil, canSend: model.canSend) {
+                    Task { await model.send(to: target) }
+                }
+            }
+        }
+        // A row that scrolls sideways stops at the field's round corners.
+        .clipShape(.rect(cornerRadius: ComposerGlassMetrics.cornerRadius, style: .continuous))
+    }
+
     /// The attach button (MATRIX-285): a menu with the photo library and
     /// the files. Camera capture is out of scope.
     private var attachButton: some View {
@@ -178,13 +189,15 @@ extension ComposerBar {
                 isFileImporterShown = true
             }
         } label: {
-            Image(systemName: "plus.circle.fill")
-                .font(.system(size: 32))
-                .symbolRenderingMode(.hierarchical)
+            Image(systemName: "plus")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: ComposerGlassMetrics.controlSize, height: ComposerGlassMetrics.controlSize)
+                .contentShape(.circle)
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Attach")
         .accessibilityIdentifier("composerAttach")
-        .padding(.bottom, 2)
     }
 
     /// Attaches the items of a paste or a drop that the paste rule takes.
@@ -261,10 +274,12 @@ private struct ComposerPreviewBar: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.footnote.bold())
+                    .lineLimit(1)
                 if !detail.isEmpty {
                     Text(detail)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        // As the placeholder: 3:1 or more on glass.
+                        .foregroundStyle(Color(.secondaryLabel))
                         .lineLimit(1)
                 }
             }
@@ -273,10 +288,21 @@ private struct ComposerPreviewBar: View {
                 Image(systemName: "xmark.circle.fill")
                     .font(.title3)
                     .foregroundStyle(.secondary)
+                    .frame(minWidth: 24, minHeight: 24)
+                    // A target of 44 pt that takes 24 pt of the bar.
+                    .padding(10)
+                    .contentShape(.rect)
+                    .padding(-10)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel(cancelLabel)
         }
+        // With the largest text sizes the bar would push the field off the
+        // screen. The field itself has no limit (MATRIX-301).
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        // The field cuts what is outside its rows, the target too.
+        .frame(minHeight: ComposerGlassMetrics.controlSize)
     }
 }

@@ -14,7 +14,8 @@ struct ScrollAnchor {
 /// Scroll geometry: the anchor compensation (S-33), the pagination trigger,
 /// the at-bottom report, scroll-to-bottom, and focus requests.
 extension TimelineCollectionController: UICollectionViewDelegate {
-    /// The viewport's distance from the document origin (the newest end).
+    /// The viewport's distance from the document origin, where the newest row
+    /// starts. At the newest end it is `newestEndOriginY` (MATRIX-301).
     var originY: CGFloat {
         collectionView.contentOffset.y
     }
@@ -24,9 +25,14 @@ extension TimelineCollectionController: UICollectionViewDelegate {
     /// Nil at the newest end: the flipped geometry already pins it, and moving
     /// the offset there would stop new messages arriving in view. Nil also
     /// while the user drags: a finger owns the offset, and writing it under
-    /// the finger is a visible jump.
+    /// the finger is a visible jump. Nil also while an animation scrolls to the
+    /// newest end: a write then moves the end of the animation, and a message
+    /// that arrives would stay behind the composer (MATRIX-301).
     func currentScrollAnchor() -> ScrollAnchor? {
-        guard !TimelineScrollMetrics.isAtBottom(originY: originY), !collectionView.isTracking else { return nil }
+        guard !isScrollingToNewestEnd,
+              !TimelineScrollMetrics.isAtBottom(originY: distanceFromNewestEnd),
+              !collectionView.isTracking
+        else { return nil }
         let viewport = collectionView.bounds
         guard let row = layout.geometry.anchorRow(viewportMinY: viewport.minY, viewportMaxY: viewport.maxY),
               rows.indices.contains(row),
@@ -50,10 +56,8 @@ extension TimelineCollectionController: UICollectionViewDelegate {
             currentOriginY: originY,
             anchorOriginBefore: anchor.originBefore,
             anchorOriginAfter: originAfter,
-            maximumOriginY: ScrollAnchorMath.maximumOriginY(
-                documentHeight: layout.geometry.contentHeight,
-                viewportHeight: collectionView.bounds.height
-            )
+            minimumOriginY: newestEndOriginY,
+            maximumOriginY: oldestEndOriginY
         )
         guard target != originY else { return }
 
@@ -69,8 +73,35 @@ extension TimelineCollectionController: UICollectionViewDelegate {
         updateScrollPosition()
     }
 
+    func scrollViewDidEndScrollingAnimation(_: UIScrollView) {
+        isScrollingToNewestEnd = false
+    }
+
+    func scrollViewWillBeginDragging(_: UIScrollView) {
+        isScrollingToNewestEnd = false
+        newestEndUnderDrag = nil
+    }
+
+    func scrollViewWillEndDragging(
+        _ scrollView: UIScrollView,
+        withVelocity _: CGPoint,
+        targetContentOffset: UnsafeMutablePointer<CGPoint>
+    ) {
+        if returnsToNewestEnd(afterDragTo: targetContentOffset.pointee.y) {
+            targetContentOffset.pointee = scrollView.contentOffset
+        } else {
+            newestEndUnderDrag = nil
+        }
+    }
+
+    func scrollViewDidEndDragging(_: UIScrollView, willDecelerate _: Bool) {
+        guard newestEndUnderDrag != nil else { return }
+        newestEndUnderDrag = nil
+        scrollToNewestEnd()
+    }
+
     private func updateScrollPosition() {
-        feed.setAtBottom(TimelineScrollMetrics.isAtBottom(originY: originY))
+        feed.setAtBottom(TimelineScrollMetrics.isAtBottom(originY: distanceFromNewestEnd))
 
         guard collectionView.bounds.height > 0,
               TimelineScrollMetrics.shouldPaginate(
@@ -110,8 +141,7 @@ extension TimelineCollectionController: UICollectionViewDelegate {
         let requests = feed.scrollToBottomRequests
         guard requests > handledScrollToBottomRequests else { return }
         handledScrollToBottomRequests = requests
-        // Row 0 is the newest message, at the document origin.
-        collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: 0), animated: true)
+        scrollToNewestEnd()
     }
 
     // MARK: - Focus
@@ -141,6 +171,7 @@ extension TimelineCollectionController: UICollectionViewDelegate {
         let row = itemIndex + leadingDecorationCount
         guard rows.indices.contains(row) else { return }
         pendingFocus = false
+        isScrollingToNewestEnd = false
         Logger.timelineIOS.info("focus event resolved to row \(row): scrolling")
         collectionView.scrollToItem(at: IndexPath(item: row, section: 0), at: .centeredVertically, animated: true)
     }
