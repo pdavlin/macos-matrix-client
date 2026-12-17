@@ -80,7 +80,8 @@ public enum ChatListSearch {
     /// - The name and the avatar follow the chat list's merged row
     ///   (`ChatListMerging`): the merged chat's name, else the avatar
     ///   member's name; the `avatarRoom` member's avatar, else the first
-    ///   member's with an image, else the first member's.
+    ///   member's with an image, else the first member's. The initials and
+    ///   their color follow it too (MATRIX-318).
     ///
     /// - Parameters:
     ///   - merge: the merged chat.
@@ -93,7 +94,7 @@ public enum ChatListSearch {
                   merge: merge,
                   ordered: members,
                   roomId: \.id,
-                  hasAvatarImage: { $0.avatarUrl != nil }
+                  hasAvatarImage: \.avatarModel.hasAvatarImage
               )
         else {
             return nil
@@ -103,7 +104,9 @@ public enum ChatListSearch {
             name: ChatListMerging.title(of: merge, avatarMemberTitle: avatar.name),
             avatarUrl: avatar.avatarUrl,
             isDirect: avatar.isDirect,
-            recencyRank: newest.recencyRank
+            recencyRank: newest.recencyRank,
+            heroes: avatar.heroes,
+            mergedChatId: merge.id
         )
     }
 }

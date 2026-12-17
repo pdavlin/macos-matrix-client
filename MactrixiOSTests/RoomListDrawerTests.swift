@@ -92,6 +92,26 @@ final class RoomListDrawerTests: XCTestCase {
         XCTAssertEqual(header.minX - panel.minX, 16, accuracy: 1, "the header: \(header) in \(panel)")
     }
 
+    /// MATRIX-318: the closed drawer shows no shadow, and no part of the panel
+    /// on the screen is translucent, with or without a leading safe area (the
+    /// landscape notch side).
+    func testThePanelIsOpaqueWhenItReachesTheScreenEdge() {
+        for inset in [0.0, 59] {
+            let width = 320.0
+            let slide = { RoomListDrawerSlide(progress: $0, width: width, leadingInset: inset) }
+            XCTAssertEqual(slide(0).opacity, 0, "the closed drawer has a shadow")
+            XCTAssertEqual(slide(1).offset, 0)
+
+            for step in 1 ... 1000 {
+                let panel = slide(Double(step) / 1000)
+                let trailingEdge = inset + width + panel.offset
+                if trailingEdge > 0 {
+                    XCTAssertEqual(panel.opacity, 1, "translucent at \(trailingEdge) pt with an inset of \(inset) pt")
+                }
+            }
+        }
+    }
+
     // MARK: Edge swipe and the Back gesture
 
     func testTheEdgeSwipeIsOnAtTheRootOfTheStack() {

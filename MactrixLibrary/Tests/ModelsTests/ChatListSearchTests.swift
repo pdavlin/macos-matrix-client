@@ -233,6 +233,35 @@ struct ChatListSearchMergedResultTests {
         #expect(chosen?.avatarUrl == "mxc://c")
     }
 
+    /// MATRIX-318: the color and the initials are the ones of the merged
+    /// chat's row in the chat list, not of the room that the result opens.
+    @Test func initialsAndColorAreTheOnesOfTheChatList() throws {
+        let merge = MergedChat(id: "m", name: "Seth", rooms: ["!a", "!b"])
+        let seth = ChatListHero(userId: "@seth:example.org", displayName: "Seth Sample")
+        for heroes in [[], [seth]] {
+            let row = ChatListMerging.entry(for: merge, members: ["!a", "!b"].map {
+                ChatListEntry(row: ChatListRowModel(id: $0, title: "Seth", isDirect: true, heroes: heroes))
+            })?.row
+            let result = ChatListSearch.mergedResult(merge: merge, members: [
+                QuickSwitcherRoom(id: "!a", name: "Seth", isDirect: true, recencyRank: 1, heroes: heroes),
+                QuickSwitcherRoom(id: "!b", name: "Seth", isDirect: true, recencyRank: 0, heroes: heroes),
+            ])
+
+            #expect(result?.id == "!b")
+            #expect(try #require(result).avatarModel.avatarChoice == #require(row).avatarChoice)
+        }
+    }
+
+    /// MATRIX-318: a direct chat that is not merged follows the list too.
+    @Test func aDirectChatHasTheInitialsOfItsHero() {
+        let heroes = [ChatListHero(userId: "@sam:example.org", displayName: "Sam Sample")]
+        let row = ChatListRowModel(id: "!sam", title: "Sam", isDirect: true, heroes: heroes)
+        let room = QuickSwitcherRoom(id: "!sam", name: "Sam", isDirect: true, recencyRank: 0, heroes: heroes)
+
+        #expect(room.avatarModel.avatarChoice == row.avatarChoice)
+        #expect(room.avatarModel.avatarChoice == .initials(.person(displayName: "Sam Sample", userId: "@sam:example.org")))
+    }
+
     @Test func blankNameShowsTheAvatarMembersName() {
         let members = [QuickSwitcherRoom(id: "!a", name: "Seth (Signal)", recencyRank: 0)]
 

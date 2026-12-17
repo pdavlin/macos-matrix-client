@@ -29,6 +29,12 @@ public struct QuickSwitcherRoom: Hashable, Identifiable, Sendable {
     public var network: ChatListNetwork?
     /// The room's account (MATRIX-148), for the avatar badge.
     public var account: ChatAccount?
+    /// The visible heroes of a direct chat (`ChatListHero.visible`). As in
+    /// the chat list, one hero gives the initials and their color.
+    public let heroes: [ChatListHero]
+    /// The ID of the chat's row in the chat list when that is not the room
+    /// ID: the merged chat's ID (MATRIX-318). It colors the initials.
+    public let mergedChatId: String?
 
     public init(
         id: String,
@@ -39,7 +45,9 @@ public struct QuickSwitcherRoom: Hashable, Identifiable, Sendable {
         directUserId: String? = nil,
         recencyRank: Int,
         detail: String? = nil,
-        network: ChatListNetwork? = nil
+        network: ChatListNetwork? = nil,
+        heroes: [ChatListHero] = [],
+        mergedChatId: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -50,18 +58,22 @@ public struct QuickSwitcherRoom: Hashable, Identifiable, Sendable {
         self.recencyRank = recencyRank
         self.detail = detail
         self.network = network
+        self.heroes = heroes
+        self.mergedChatId = mergedChatId
     }
 
     /// The row model of the result's avatar, with the room's network and
     /// account badge (MATRIX-148). ⌘K and the iOS chat search (MATRIX-278)
-    /// draw it with the chat-list avatar rule.
+    /// draw it with the chat-list avatar rule, from the same IDs as the chat
+    /// list, so a chat has one color in both.
     public var avatarModel: ChatListRowModel {
         var model = ChatListRowModel(
-            id: id,
+            id: mergedChatId ?? id,
             title: name,
             avatarUrl: avatarUrl,
             isDirect: isDirect,
-            network: network
+            network: network,
+            heroes: heroes
         )
         model.account = account
         return model

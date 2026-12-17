@@ -43,9 +43,11 @@ struct RoomListDrawerOverlay: View {
                     .onTapGesture { settle { drawer.close() } }
                     .accessibilityHidden(true)
                 panel(width: width)
-                    // Closed, the panel, its margin, and the leading safe
-                    // area (the landscape notch side) are past the edge.
-                    .offset(x: (progress - 1) * (width + Self.margin + proxy.safeAreaInsets.leading))
+                    .modifier(RoomListDrawerSlide(
+                        progress: progress,
+                        width: width,
+                        leadingInset: proxy.safeAreaInsets.leading
+                    ))
             }
             .simultaneousGesture(closingDrag(width: width))
         }
@@ -104,6 +106,47 @@ struct RoomListDrawerOverlay: View {
 
     private func settle(_ change: () -> Void) {
         withAnimation(RoomListDrawerMotion.settle(reduceMotion: reduceMotion), change)
+    }
+}
+
+/// Moves the panel with the drawer's progress.
+///
+/// The panel starts after the leading safe area (the landscape notch side).
+/// Closed, its trailing edge is the margin past the screen edge. The shadow
+/// of the glass is wider than the margin, so it would show at the edge of the
+/// closed drawer (MATRIX-318). The panel fades in while it moves through the
+/// margin, and is opaque when it reaches the screen edge, so no part of it on
+/// the screen is translucent.
+///
+/// `Animatable`: SwiftUI then calculates the two values from the progress in
+/// each frame of the settle animation. Else the panel would fade all the way.
+struct RoomListDrawerSlide: ViewModifier, Animatable {
+    var progress: CGFloat
+    let width: CGFloat
+    /// The leading safe area, which the panel also moves through.
+    let leadingInset: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private var distance: CGFloat {
+        width + RoomListDrawerOverlay.margin + leadingInset
+    }
+
+    var offset: CGFloat {
+        (progress - 1) * distance
+    }
+
+    var opacity: CGFloat {
+        min(max(progress * distance / RoomListDrawerOverlay.margin, 0), 1)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(opacity)
+            .offset(x: offset)
     }
 }
 

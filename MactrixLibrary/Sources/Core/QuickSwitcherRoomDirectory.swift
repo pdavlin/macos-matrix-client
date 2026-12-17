@@ -143,7 +143,8 @@ public final class QuickSwitcherRoomDirectory {
             // `MatrixClient.recentDirectContacts`).
             directUserId: isDirect ? roomInfo?.heroes.first?.userId : nil,
             recencyRank: recencyRank,
-            network: roomInfo.flatMap { ChatListNetwork.detect(heroUserIds: $0.heroes.map(\.userId) + $0.serviceMembers) }
+            network: roomInfo.flatMap { ChatListNetwork.detect(heroUserIds: $0.heroes.map(\.userId) + $0.serviceMembers) },
+            heroes: isDirect ? roomInfo?.chatListHeroes ?? [] : []
         )
     }
 }

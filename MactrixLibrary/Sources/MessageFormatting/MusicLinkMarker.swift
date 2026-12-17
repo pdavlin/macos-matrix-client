@@ -168,6 +168,20 @@ final class MusicLinkGlyph: NSTextAttachment {
         fatalError("MusicLinkGlyph is never archived")
     }
 
+    #if canImport(UIKit)
+        /// The text view asks for the image each time it draws, also after a
+        /// change between light and dark. The body is not parsed again then.
+        override func image(
+            for bounds: CGRect,
+            attributes: [NSAttributedString.Key: Any],
+            location: any NSTextLocation,
+            textContainer: NSTextContainer?
+        ) -> UIImage? {
+            image?.imageAsset?.image(with: .current)
+                ?? super.image(for: bounds, attributes: attributes, location: location, textContainer: textContainer)
+        }
+    #endif
+
     private static func symbol(pointSize: CGFloat) -> PlatformImage? {
         #if canImport(AppKit)
             NSImage(systemSymbolName: MusicLinkToken.glyphSymbolName, accessibilityDescription: "Music link")?
@@ -180,8 +194,10 @@ final class MusicLinkGlyph: NSTextAttachment {
         #endif
     }
 
-    /// The symbol drawn in the glyph color. The color resolves when the
-    /// glyph draws, so it follows light and dark mode.
+    /// The symbol drawn in the glyph color, which follows light and dark
+    /// mode: AppKit resolves the color when the glyph draws. UIKit resolves
+    /// it here, when the body is parsed, so the image has one variant for
+    /// each mode (MATRIX-318).
     private static func tinted(_ symbol: PlatformImage, size: CGSize) -> PlatformImage {
         #if canImport(AppKit)
             NSImage(size: size, flipped: false) { rect in
@@ -191,10 +207,16 @@ final class MusicLinkGlyph: NSTextAttachment {
                 return true
             }
         #elseif canImport(UIKit)
-            UIGraphicsImageRenderer(size: size).image { _ in
-                symbol.withTintColor(MusicLinkToken.glyphColor, renderingMode: .alwaysOriginal)
-                    .draw(in: CGRect(origin: .zero, size: size))
+            let asset = UIImageAsset()
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let traits = UITraitCollection(userInterfaceStyle: style)
+                let color = MusicLinkToken.glyphColor.resolvedColor(with: traits)
+                let image = UIGraphicsImageRenderer(size: size).image { _ in
+                    symbol.withTintColor(color, renderingMode: .alwaysOriginal).draw(in: CGRect(origin: .zero, size: size))
+                }
+                asset.register(image, with: traits)
             }
+            return asset.image(with: .current)
         #endif
     }
 }

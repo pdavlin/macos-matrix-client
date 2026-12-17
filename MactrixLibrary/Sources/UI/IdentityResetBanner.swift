@@ -25,6 +25,10 @@ public struct IdentityResetBanner: View {
         self.onSignOut = onSignOut
     }
 
+    private var textColor: Color {
+        Color.red.mix(with: colorScheme == .light ? .black : .white, by: 0.5)
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
@@ -38,14 +42,17 @@ public struct IdentityResetBanner: View {
                         "Your account's cross-signing identity was reset from another device. "
                             + "Messages may not be secure until you re-verify."
                     )
-                    .lineLimit(9)
+                    // Without a limit, the Mac sidebar shows one line of the
+                    // text. The number is more than the largest text size
+                    // needs.
+                    .lineLimit(20)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack {
                 Button("Re-verify…", action: onVerify)
-                    .buttonStyle(.borderedProminent)
+                    .bannerProminentButton(textColor: textColor)
                 Button("Sign out", role: .destructive) {
                     confirmingSignOut = true
                 }
@@ -53,7 +60,7 @@ public struct IdentityResetBanner: View {
         }
         .padding(10)
         .background(Color.red.opacity(0.2))
-        .foregroundStyle(Color.red.mix(with: colorScheme == .light ? .black : .white, by: 0.5))
+        .foregroundStyle(textColor)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         // Signing out is irreversible from this session's point of view —
         // `AppState.reset()` logs out and deletes the local store — so the

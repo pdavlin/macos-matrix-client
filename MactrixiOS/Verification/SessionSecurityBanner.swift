@@ -79,8 +79,7 @@ struct SessionSecurityBanner: View {
             } else {
                 HStack {
                     Button("Start Verification") { Task { await model.acceptIncomingRequest() } }
-                        .buttonStyle(.borderedProminent)
-                        .foregroundStyle(.white)
+                        .bannerProminentButton(textColor: textColor(.green))
                     Button("Decline") { Task { await model.declineIncomingRequest() } }
                         .buttonStyle(.bordered)
                 }
@@ -103,8 +102,7 @@ struct SessionSecurityBanner: View {
             Button(requested ? "Try Again" : "Verify Session…") {
                 Task { await model.requestVerification() }
             }
-            .buttonStyle(.borderedProminent)
-            .foregroundStyle(.white)
+            .bannerProminentButton(textColor: textColor(.red))
             .accessibilityIdentifier("verifySessionButton")
         }
     }
@@ -135,8 +133,8 @@ struct SessionSecurityBanner: View {
         }
     }
 
-    /// The card's text has the tint. A prominent button sets its own white
-    /// text, or it takes the tint too.
+    /// The card's text has the tint. A prominent button sets its own text
+    /// color (`bannerProminentButton`), or it takes the tint too.
     private func card(tint: Color, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             content()
@@ -145,6 +143,10 @@ struct SessionSecurityBanner: View {
         .padding(12)
         .background(tint.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
         .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
-        .foregroundStyle(tint.mix(with: colorScheme == .light ? .black : .white, by: 0.5))
+        .foregroundStyle(textColor(tint))
+    }
+
+    private func textColor(_ tint: Color) -> Color {
+        tint.mix(with: colorScheme == .light ? .black : .white, by: 0.5)
     }
 }
