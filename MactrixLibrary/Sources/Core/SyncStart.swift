@@ -138,9 +138,9 @@ struct SyncStart {
     private func subscribeToRoomEntries(of roomListService: RoomListService) async throws {
         let allRooms = try await step { try await roomListService.allRooms() }
         let listener = AsyncSDKListener<[RoomListEntriesUpdate]>()
-        let handle = allRooms.entriesWithDynamicAdapters(pageSize: 100, listener: listener)
-        _ = handle.controller().setFilter(kind: session.chatListFilter.roomListFilter(labelRooms: session.chatListLabelRooms))
-        session.roomListEntriesHandle = handle
+        let subscription = RoomListSubscription(to: allRooms, pageSize: 100, listener: listener)
+        _ = subscription.controller.setFilter(kind: session.chatListFilter.roomListFilter(labelRooms: session.chatListLabelRooms))
+        session.roomListSubscription = subscription
 
         session.roomEntriesTask = Task { [weak session] in
             for await roomEntries in listener {

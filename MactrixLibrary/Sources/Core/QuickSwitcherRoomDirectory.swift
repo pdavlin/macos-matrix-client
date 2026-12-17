@@ -27,7 +27,7 @@ public final class QuickSwitcherRoomDirectory {
     @ObservationIgnored private var sdkRooms: [MatrixRustSDK.Room] = []
     @ObservationIgnored private var infos: [String: MatrixRustSDK.RoomInfo] = [:]
     @ObservationIgnored private var requestedInfoIds: Set<String> = []
-    @ObservationIgnored private var handle: RoomListEntriesWithDynamicAdaptersResult?
+    @ObservationIgnored private var subscription: RoomListSubscription?
     @ObservationIgnored private var listTask: Task<Void, Never>?
     @ObservationIgnored private var infoTask: Task<Void, Never>?
 
@@ -50,14 +50,14 @@ public final class QuickSwitcherRoomDirectory {
 
     /// Opens the unfiltered room list. Call `stop()` when the switcher closes.
     public func start(roomListService: RoomListService) async {
-        guard handle == nil else { return }
+        guard subscription == nil else { return }
         let listener = AsyncSDKListener<[RoomListEntriesUpdate]>()
         do {
-            let handle = try await roomListService.allRooms().entriesWithDynamicAdapters(pageSize: Self.pageSize, listener: listener)
-            if !handle.controller().setFilter(kind: .nonSpace) {
+            let subscription = try await RoomListSubscription(to: roomListService.allRooms(), pageSize: Self.pageSize, listener: listener)
+            if !subscription.controller.setFilter(kind: .nonSpace) {
                 Logger.matrixClient.error("quick switcher: room list rejected the non-space filter")
             }
-            self.handle = handle
+            self.subscription = subscription
         } catch {
             Logger.matrixClient.error("quick switcher: room directory failed to start: \(String(describing: error), privacy: .public)")
             return
@@ -76,8 +76,7 @@ public final class QuickSwitcherRoomDirectory {
         listTask = nil
         infoTask?.cancel()
         infoTask = nil
-        handle?.entriesStream().cancel()
-        handle = nil
+        subscription = nil
     }
 
     private func apply(_ updates: [RoomListEntriesUpdate]) {

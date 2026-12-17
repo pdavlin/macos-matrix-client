@@ -42,7 +42,7 @@ public final class UnreadChatsTracker {
     @ObservationIgnored private var sdkRooms: [MatrixRustSDK.Room] = []
     @ObservationIgnored private var infoHandles: [String: TaskHandle] = [:]
     @ObservationIgnored private var infoForwarder: RoomInfoForwarder?
-    @ObservationIgnored private var handle: RoomListEntriesWithDynamicAdaptersResult?
+    @ObservationIgnored private var subscription: RoomListSubscription?
     @ObservationIgnored private var listTask: Task<Void, Never>?
     @ObservationIgnored private var infoStreamTask: Task<Void, Never>?
     @ObservationIgnored private var initialReadTask: Task<Void, Never>?
@@ -74,16 +74,16 @@ public final class UnreadChatsTracker {
     /// - Parameter roomListService: the room list service of the sync service
     ///   that `MatrixClient.startSync()` just built.
     public func start(roomListService: RoomListService) async {
-        guard handle == nil else { return }
+        guard subscription == nil else { return }
 
         let (infoStream, infoContinuation) = AsyncStream<MatrixRustSDK.RoomInfo>.makeStream()
         let listener = AsyncSDKListener<[RoomListEntriesUpdate]>()
         do {
-            let handle = try await roomListService.allRooms().entriesWithDynamicAdapters(pageSize: Self.pageSize, listener: listener)
-            if !handle.controller().setFilter(kind: .nonSpace) {
+            let subscription = try await RoomListSubscription(to: roomListService.allRooms(), pageSize: Self.pageSize, listener: listener)
+            if !subscription.controller.setFilter(kind: .nonSpace) {
                 Logger.matrixClient.error("unread chats: room list rejected the non-space filter")
             }
-            self.handle = handle
+            self.subscription = subscription
         } catch {
             Logger.matrixClient.error("unread chats: room list failed to start: \(String(describing: error), privacy: .public)")
             infoContinuation.finish()
@@ -123,8 +123,7 @@ public final class UnreadChatsTracker {
         infoHandles.removeAll()
         infoForwarder?.finish()
         infoForwarder = nil
-        handle?.entriesStream().cancel()
-        handle = nil
+        subscription = nil
 
         sdkRooms.removeAll()
         latest.removeAll()

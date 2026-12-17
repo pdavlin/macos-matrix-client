@@ -18,20 +18,20 @@ public final class LabelChatDirectory {
     private static let pageSize: UInt32 = 1000
 
     @ObservationIgnored private var rooms: [MatrixRustSDK.Room] = []
-    @ObservationIgnored private var handle: RoomListEntriesWithDynamicAdaptersResult?
+    @ObservationIgnored private var subscription: RoomListSubscription?
     @ObservationIgnored private var task: Task<Void, Never>?
 
     public init() {}
 
     public func start(roomListService: RoomListService) async {
-        guard handle == nil else { return }
+        guard subscription == nil else { return }
         let listener = AsyncSDKListener<[RoomListEntriesUpdate]>()
         do {
-            let handle = try await roomListService.allRooms().entriesWithDynamicAdapters(pageSize: Self.pageSize, listener: listener)
-            if !handle.controller().setFilter(kind: .nonSpace) {
+            let subscription = try await RoomListSubscription(to: roomListService.allRooms(), pageSize: Self.pageSize, listener: listener)
+            if !subscription.controller.setFilter(kind: .nonSpace) {
                 Logger.labels.error("label chat directory: room list rejected the non-space filter")
             }
-            self.handle = handle
+            self.subscription = subscription
         } catch {
             Logger.labels.error("label chat directory failed to start: \(String(describing: error), privacy: .public)")
             return
@@ -48,8 +48,7 @@ public final class LabelChatDirectory {
     public func stop() {
         task?.cancel()
         task = nil
-        handle?.entriesStream().cancel()
-        handle = nil
+        subscription = nil
     }
 
     private func apply(_ updates: [RoomListEntriesUpdate]) {

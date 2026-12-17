@@ -224,7 +224,7 @@ final class SyncStartTests: XCTestCase {
         XCTAssertNil(client.client, message, line: line)
         XCTAssertNil(client.syncService, message, line: line)
         XCTAssertNil(client.roomListService, message, line: line)
-        XCTAssertNil(client.roomListEntriesHandle, message, line: line)
+        XCTAssertNil(client.roomListSubscription, message, line: line)
         XCTAssertNil(client.notificationClient, message, line: line)
         XCTAssertNil(client.ignoredUsersHandle, message, line: line)
         XCTAssertNil(client.labels, message, line: line)

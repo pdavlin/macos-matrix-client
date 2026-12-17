@@ -78,8 +78,7 @@ public extension MatrixClient {
         // keeps long-polling with the token that `logout` revokes, observed
         // server-side as a ~5 req/s storm of 401s (S-30).
         cancelListenerTasks()
-        roomListEntriesHandle?.entriesStream().cancel()
-        roomListEntriesHandle = nil
+        roomListSubscription = nil
 
         // MATRIX-119: drop the per-room subscriptions and clear the badge.
         dockBadge.stop()

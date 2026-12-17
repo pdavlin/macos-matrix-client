@@ -26,7 +26,7 @@ final class RoomListLiveTests: XCTestCase {
         pages.addPage = { [weak client] in client?.rooms.append(next.removeFirst()) }
         let entries = FakeSDKRoomEntries(noHandle: .init())
         entries.pages = pages
-        client.roomListEntriesHandle = entries
+        client.roomListSubscription = RoomListSubscription(entries)
 
         show(
             SignedInRoomNavigation(matrixClient: client, sentURL: .constant(nil), notificationOpen: .constant(.init()), banner: nil) {},

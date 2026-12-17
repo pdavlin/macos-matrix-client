@@ -162,7 +162,7 @@ public class MatrixClient {
     // Internal, not private: `startSync()` and `reset()` in `MatrixClient+Sync.swift`
     // set and cancel these handles.
     @ObservationIgnored var roomEntriesTask: Task<Void, Never>?
-    @ObservationIgnored var roomListEntriesHandle: RoomListEntriesWithDynamicAdaptersResult?
+    @ObservationIgnored var roomListSubscription: RoomListSubscription?
     @ObservationIgnored var roomListServiceStateHandle: TaskHandle?
     @ObservationIgnored var syncIndicatorHandle: TaskHandle?
     @ObservationIgnored var syncStateHandle: TaskHandle?
@@ -242,7 +242,7 @@ public class MatrixClient {
         chatListLabelRooms = labelRooms
         // Before `startSync()` there is no handle yet; it picks up
         // `chatListFilter` when it creates one.
-        guard let controller = roomListEntriesHandle?.controller() else { return }
+        guard let controller = roomListSubscription?.controller else { return }
         if !controller.setFilter(kind: filter.roomListFilter(labelRooms: labelRooms)) {
             Logger.matrixClient.error("room list rejected filter \(filter.rawValue, privacy: .public)")
         }
@@ -253,7 +253,7 @@ public class MatrixClient {
     /// list's limit by one page (`addOnePage`). The iOS chat list calls it
     /// when its last row shows. Before `startSync()` it does nothing.
     public func loadMoreRooms() {
-        roomListEntriesHandle?.controller().addOnePage()
+        roomListSubscription?.controller.addOnePage()
     }
 
     public func isUserIgnored(_ userId: String) -> Bool {
