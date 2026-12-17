@@ -1,6 +1,5 @@
 @testable import MactrixiOS
 import Models
-import SnapshotTesting
 import SwiftUI
 import UIKit
 import XCTest
@@ -9,27 +8,16 @@ import XCTest
 /// (`UI.ChatListAvatar`): a room avatar's image placeholder (no loader, so
 /// the initials behind the image show), a DM's hero, a group's bubble
 /// cluster, plain initials, and a merged chat of DMs, in light and dark.
-///
-/// The references hold for one simulator runtime and device
-/// (`SnapshotRuntime`, in `ThreadSnapshotTests.swift`); another runtime, as
-/// on CI, skips these tests. To record again: delete
-/// `__Snapshots__/RoomListAvatarSnapshotTests`, run the tests one time
-/// (they record and fail), then run them again.
 @MainActor
-final class RoomListAvatarSnapshotTests: XCTestCase {
+final class RoomListAvatarSnapshotTests: SnapshotTestCase {
     private typealias Item = SampleRoomListItem
 
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        try XCTSkipUnless(SnapshotRuntime.matchesReferences, SnapshotRuntime.skipReason)
-    }
-
     func testAvatarsLight() {
-        assertSnapshot(of: shell(), as: image(.light), named: "light")
+        assertScreen(of: shell(), .light)
     }
 
     func testAvatarsDark() {
-        assertSnapshot(of: shell(), as: image(.dark), named: "dark")
+        assertScreen(of: shell(), .dark)
     }
 
     // MARK: - Views
@@ -66,12 +54,5 @@ final class RoomListAvatarSnapshotTests: XCTestCase {
         ) { _ in
             EmptyView()
         }
-        .frame(width: 390, height: 500)
-    }
-
-    /// A fixed light or dark appearance, so the image does not follow the
-    /// simulator's.
-    private func image<Content: View>(_ style: UIUserInterfaceStyle) -> Snapshotting<Content, UIImage> {
-        .image(layout: .sizeThatFits, traits: UITraitCollection(userInterfaceStyle: style))
     }
 }

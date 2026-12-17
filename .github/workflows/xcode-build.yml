@@ -34,8 +34,9 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           # The same pin as testflight.yml, so the tests use the SDK and the
-          # compiler of the build that ships. Change both together, and the
-          # simulator's OS in the step "Test iOS (Simulator)".
+          # compiler of the build that ships. Change both together. If the
+          # image then has another iOS version, see "iOS snapshots" in
+          # CLAUDE.md.
           xcode-version: "27.2"
       - name: Checkout
         uses: actions/checkout@v7
@@ -122,13 +123,10 @@ jobs:
             echo "::endgroup::"
             exit "$status"
           fi
-      # The image has an "iPhone 17" on iOS 27.0 and on 27.2. The OS is given
-      # here because the snapshot tests run on iOS 27.0 (`SnapshotRuntime`),
-      # and their references are not in the repo, so they fail there.
+      # All the iOS tests without the snapshot classes, which have their own
+      # step below.
       - name: Test iOS (Simulator)
         timeout-minutes: 30
-        env:
-          IOS_SIM_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.2
         run: |
           set -o pipefail
           destination="$(scripts/ios-sim-destination.sh)"
@@ -138,6 +136,7 @@ jobs:
             -project Mactrix.xcodeproj \
             -destination "$destination" \
             -test-timeouts-enabled YES \
+            $(scripts/ios-snapshots.sh filter skip) \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee ios-test.log | xcbeautify --renderer github-actions || status=$?
           if [ "${status:-0}" -ne 0 ]; then
             echo "::group::Raw xcodebuild output (tail of ios-test.log)"
@@ -145,10 +144,57 @@ jobs:
             echo "::endgroup::"
             exit "$status"
           fi
+      # MATRIX-307: the snapshot classes, from the build of the step above, on
+      # the iOS version of the references (`SnapshotRuntime` in
+      # MactrixiOSTests/SnapshotTestCase.swift). `runtime` prints the exact
+      # builds and fails when the image does not have that version. `check`
+      # prints how much each picture differs, and fails when a snapshot test
+      # failed or skipped.
+      #
+      # Not blocking until one good run shows that the GPU of this machine
+      # draws within the tolerance. Then remove `continue-on-error` and
+      # SNAPSHOT_ANNOTATION. No github-actions renderer here: it writes errors.
+      - name: Test iOS snapshots (Simulator)
+        id: ios_snapshots
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          SNAPSHOT_ANNOTATION: warning
+        run: |
+          set -o pipefail
+          scripts/ios-snapshots.sh runtime
+          xcodebuild test-without-building \
+            -scheme MactrixiOS \
+            -project Mactrix.xcodeproj \
+            -destination "$(scripts/ios-snapshots.sh destination)" \
+            -test-timeouts-enabled YES \
+            $(scripts/ios-snapshots.sh filter only) \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee ios-snapshots.log | xcbeautify || status=$?
+          scripts/ios-snapshots.sh check ios-snapshots.log || status="${status:-$?}"
+          if [ "${status:-0}" -ne 0 ]; then
+            echo "::group::Raw xcodebuild output (tail of ios-snapshots.log)"
+            tail -n 200 ios-snapshots.log
+            echo "::endgroup::"
+            exit "$status"
+          fi
+      # The log, and for each failed test the reference, the actual, and the
+      # difference picture. `scripts/ios-snapshots.sh accept` takes the actual
+      # pictures as the new references.
+      - name: Upload iOS snapshot failures
+        if: ${{ !cancelled() && steps.ios_snapshots.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-snapshot-failures
+          path: |
+            ios-snapshot-failures/
+            ios-snapshots.log
+          if-no-files-found: ignore
+      # This step and the two after it run also after a failed step
+      # (MATRIX-302), so one run shows all the faults. The job still fails.
       - name: Test MactrixLibrary (SPM)
+        if: ${{ !cancelled() }}
         run: swift test --package-path MactrixLibrary
-      # This step and Lint run also after a failed step (MATRIX-302), so one
-      # run shows all the faults. The job still fails.
       - name: Test spike/TimelineSpike (SPM)
         if: ${{ !cancelled() }}
         run: swift test --package-path spike/TimelineSpike

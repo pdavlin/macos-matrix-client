@@ -1,37 +1,22 @@
 @testable import MactrixiOS
-import SnapshotTesting
 import SwiftUI
 import UIKit
 import XCTest
 
 /// MATRIX-252: the edit bar above the iOS composer field, in light and dark,
 /// and with no preview line (a media message with no caption).
-///
-/// The references hold for the runtime and device they were recorded on
-/// (`SnapshotRuntime`); another runtime skips these tests. To record again:
-/// delete `__Snapshots__/ComposerEditSnapshotTests`, run the tests one time
-/// (they record and fail), then run them again.
 @MainActor
-final class ComposerEditSnapshotTests: XCTestCase {
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        try XCTSkipUnless(SnapshotRuntime.matchesReferences, SnapshotRuntime.skipReason)
-    }
-
+final class ComposerEditSnapshotTests: SnapshotTestCase {
     func testEditBarLight() {
-        assertSnapshot(of: ComposerBarRows.edit(), as: image(.light), named: "light")
+        assertPicture(of: ComposerBarRows.edit(), .light)
     }
 
     func testEditBarDark() {
-        assertSnapshot(of: ComposerBarRows.edit(), as: image(.dark), named: "dark")
+        assertPicture(of: ComposerBarRows.edit(), .dark)
     }
 
     func testEditBarWithoutPreview() {
-        assertSnapshot(of: ComposerBarRows.edit(preview: ""), as: image(.light), named: "light")
-    }
-
-    private func image<Content: View>(_ style: UIUserInterfaceStyle) -> Snapshotting<Content, UIImage> {
-        .image(layout: .sizeThatFits, traits: UITraitCollection(userInterfaceStyle: style))
+        assertPicture(of: ComposerBarRows.edit(preview: ""), .light)
     }
 }
 

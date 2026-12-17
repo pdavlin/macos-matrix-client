@@ -1,6 +1,5 @@
 @testable import MactrixiOS
 import Models
-import SnapshotTesting
 import SwiftUI
 import UIKit
 import XCTest
@@ -10,83 +9,72 @@ import XCTest
 /// until" note under each name) and its empty state, and the search
 /// results with a merged chat and the archived and snoozed marks, in light
 /// and dark. MATRIX-290: the Unread empty state and the filter choices.
-///
-/// The references hold for one simulator runtime and device
-/// (`SnapshotRuntime`, in `ThreadSnapshotTests.swift`); another runtime, as
-/// on CI, skips these tests. To record again: delete
-/// `__Snapshots__/RoomListInboxSnapshotTests`, run the tests one time (they
-/// record and fail), then run them again.
 @MainActor
-final class RoomListInboxSnapshotTests: XCTestCase {
+final class RoomListInboxSnapshotTests: SnapshotTestCase {
     private typealias Item = SampleRoomListItem
-
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        try XCTSkipUnless(SnapshotRuntime.matchesReferences, SnapshotRuntime.skipReason)
-    }
 
     // MARK: Merged chat
 
     func testMergedChatRowLight() {
-        assertSnapshot(of: inboxShell(), as: image(.light), named: "light")
+        assertScreen(of: inboxShell(), .light)
     }
 
     func testMergedChatRowDark() {
-        assertSnapshot(of: inboxShell(), as: image(.dark), named: "dark")
+        assertScreen(of: inboxShell(), .dark)
     }
 
     // MARK: Archived and Snoozed
 
     func testArchivedListLight() {
-        assertSnapshot(of: archivedShell(), as: image(.light), named: "light")
+        assertScreen(of: archivedShell(), .light)
     }
 
     func testArchivedListDark() {
-        assertSnapshot(of: archivedShell(), as: image(.dark), named: "dark")
+        assertScreen(of: archivedShell(), .dark)
     }
 
     /// MATRIX-268: each row of the Snoozed list says when its snooze ends,
     /// a room and a merged chat alike.
     func testSnoozedListLight() {
-        assertSnapshot(of: snoozedShell(), as: image(.light), named: "light")
+        assertScreen(of: snoozedShell(), .light)
     }
 
     func testSnoozedListDark() {
-        assertSnapshot(of: snoozedShell(), as: image(.dark), named: "dark")
+        assertScreen(of: snoozedShell(), .dark)
     }
 
     func testNoArchivedChats() {
-        assertSnapshot(of: emptyShell(.archived), as: image(.light), named: "light")
+        assertScreen(of: emptyShell(.archived), .light)
     }
 
     func testNoSnoozedChats() {
-        assertSnapshot(of: emptyShell(.snoozed), as: image(.light), named: "light")
+        assertScreen(of: emptyShell(.snoozed), .light)
     }
 
     // MARK: Unread (MATRIX-290)
 
     func testNoUnreadChats() {
-        assertSnapshot(of: emptyShell(.unread), as: image(.light), named: "light")
+        assertScreen(of: emptyShell(.unread), .light)
     }
 
     /// The filter button's choices, as its popover shows them, with
     /// Unread shown.
     func testFilterChoicesLight() {
-        assertSnapshot(of: filterChoices(), as: image(.light), named: "light")
+        assertPicture(of: filterChoices(), .light)
     }
 
     func testFilterChoicesDark() {
-        assertSnapshot(of: filterChoices(), as: image(.dark), named: "dark")
+        assertPicture(of: filterChoices(), .dark)
     }
 
     // MARK: Search marks
 
     func testSearchResultsWithMarksLight() {
-        assertSnapshot(of: searchList(), as: image(.light), named: "light")
+        assertScreen(of: searchList(), .light)
     }
 
     func testSearchResultsWithMarksDark() {
-        assertSnapshot(of: searchList(), as: image(.dark), named: "dark")
+        assertScreen(of: searchList(), .dark)
     }
 
     // MARK: - Views
@@ -138,7 +126,6 @@ final class RoomListInboxSnapshotTests: XCTestCase {
         ) { _ in
             EmptyView()
         }
-        .frame(width: 390, height: 500)
     }
 
     /// The results as `ChatListSearch` builds them: the merged chat with
@@ -170,12 +157,5 @@ final class RoomListInboxSnapshotTests: XCTestCase {
                 selection: nil
             )
         }
-        .frame(width: 390, height: 320)
-    }
-
-    /// A fixed light or dark appearance, so the image does not follow the
-    /// simulator's.
-    private func image<Content: View>(_ style: UIUserInterfaceStyle) -> Snapshotting<Content, UIImage> {
-        .image(layout: .sizeThatFits, traits: UITraitCollection(userInterfaceStyle: style))
     }
 }

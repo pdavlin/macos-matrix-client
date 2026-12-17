@@ -1,6 +1,5 @@
 @testable import MactrixiOS
 import Models
-import SnapshotTesting
 import SwiftUI
 import Tokens
 import UI
@@ -16,65 +15,50 @@ import XCTest
 /// The row is the iOS `TimelineRowContent` that a cell draws, on its non-SDK
 /// path (an SDK item cannot be built in a test). Both paths draw the chips
 /// with the same shared view.
-///
-/// The references hold for one simulator runtime and device
-/// (`SnapshotRuntime`, in `ThreadSnapshotTests.swift`). Another runtime, as
-/// on CI, skips these tests. To record again: delete
-/// `__Snapshots__/ReactionSnapshotTests`, run the tests one time (they
-/// record and fail), then run them again.
 @MainActor
-final class ReactionSnapshotTests: XCTestCase {
+final class ReactionSnapshotTests: SnapshotTestCase {
     private static let own = "@me:example.org"
-
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        try XCTSkipUnless(SnapshotRuntime.matchesReferences, SnapshotRuntime.skipReason)
-    }
 
     // MARK: Chips on a row
 
     func testChipsOnRowLight() {
-        assertSnapshot(of: reactedRow(), as: image(.light), named: "light")
+        assertPicture(of: reactedRow(), .light)
     }
 
     func testChipsOnRowDark() {
-        assertSnapshot(of: reactedRow(), as: image(.dark), named: "dark")
+        assertPicture(of: reactedRow(), .dark)
     }
 
     // MARK: Who reacted
 
     func testPeopleCardLight() {
-        assertSnapshot(of: card(), as: image(.light), named: "light")
+        assertPicture(of: card(), .light)
     }
 
     func testPeopleCardDark() {
-        assertSnapshot(of: card(), as: image(.dark), named: "dark")
+        assertPicture(of: card(), .dark)
     }
 
     /// A long list wraps inside the card's width.
     func testPeopleCardWithManyPeople() {
         let text = "Ana, Ben, You, Cy, Di, Ed, Flo, Gus, Hal and Ivy"
-        assertSnapshot(of: card(text: text), as: image(.light), named: "light")
+        assertPicture(of: card(text: text), .light)
     }
 
     /// A custom emoji with no loader draws the generic glyph in the box of
     /// an emoji, with its shortcode before the people.
     func testPeopleCardForACustomEmoji() {
-        assertSnapshot(
-            of: card(key: "mxc://example.org/parrot", text: ":partyparrot: · Ana and You"),
-            as: image(.light),
-            named: "light"
-        )
+        assertPicture(of: card(key: "mxc://example.org/parrot", text: ":partyparrot: · Ana and You"), .light)
     }
 
     // MARK: Picker sheet
 
     func testPickerSheetLight() {
-        assertSnapshot(of: picker(), as: image(.light), named: "light")
+        assertPicture(of: picker(), .light)
     }
 
     func testPickerSheetDark() {
-        assertSnapshot(of: picker(), as: image(.dark), named: "dark")
+        assertPicture(of: picker(), .dark)
     }
 
     // MARK: - Views
@@ -118,12 +102,6 @@ final class ReactionSnapshotTests: XCTestCase {
             key: key,
             senders: senderIds.map { TimelineReactionPill.Sender(senderId: $0, date: Date(timeIntervalSince1970: 0)) }
         )
-    }
-
-    /// A fixed light or dark appearance, so the image does not follow the
-    /// simulator's.
-    private func image<Content: View>(_ style: UIUserInterfaceStyle) -> Snapshotting<Content, UIImage> {
-        .image(layout: .sizeThatFits, traits: UITraitCollection(userInterfaceStyle: style))
     }
 }
 

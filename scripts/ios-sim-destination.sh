@@ -4,8 +4,11 @@
 #
 # Order:
 #   1. IOS_SIM_DESTINATION from the environment, as-is
-#   2. "iPhone 17", if `xcrun simctl list devices available` has one
-#   3. the first available iPhone simulator, by UDID
+#   2. "iPhone 17" on the iOS version of the snapshot references
+#      (`SnapshotRuntime`, MATRIX-307), if this machine has it
+#   3. "iPhone 17", if `xcrun simctl list devices available` has one; the
+#      snapshot tests skip there
+#   4. the first available iPhone simulator, by UDID
 # Fails with a clear message if no iPhone simulator is available.
 #
 # Used by scripts/test.sh and the CI workflow.
@@ -20,6 +23,11 @@ if [[ -n "${IOS_SIM_DESTINATION:-}" ]]; then
 fi
 
 devices="$(xcrun simctl list devices available)"
+
+if "$(dirname -- "${BASH_SOURCE[0]}")/ios-snapshots.sh" destination 2>/dev/null; then
+    exit 0
+fi
+echo "warning: no simulator of the iOS snapshot references, so those tests skip" >&2
 
 if grep -Eq '^ +iPhone 17 \(' <<<"$devices"; then
     echo "platform=iOS Simulator,name=iPhone 17"

@@ -1,6 +1,5 @@
 @testable import MactrixiOS
 import Models
-import SnapshotTesting
 import SwiftUI
 import Tokens
 import UIKit
@@ -12,42 +11,31 @@ import XCTest
 /// The row is the iOS `TimelineRowContent` that a cell draws, on its non-SDK
 /// path (an SDK item cannot be built in a test). Both paths draw the chip
 /// with the same shared view and the same rule (`ThreadRootRule.showsChip`).
-///
-/// Pixels differ between simulator runtimes, so the references hold for the
-/// runtime and device they were recorded on (`SnapshotRuntime`). Another
-/// runtime, as on CI, skips these tests, as the Mac snapshot tests skip on
-/// CI. To record again: delete `__Snapshots__/ThreadSnapshotTests`, run the
-/// tests one time (they record and fail), then update `SnapshotRuntime`.
 @MainActor
-final class ThreadSnapshotTests: XCTestCase {
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        try XCTSkipUnless(SnapshotRuntime.matchesReferences, SnapshotRuntime.skipReason)
-    }
-
+final class ThreadSnapshotTests: SnapshotTestCase {
     // MARK: Chip on a root row
 
     func testChipOnRootRowLight() {
-        assertSnapshot(of: rootRow(), as: image(.light), named: "light")
+        assertPicture(of: rootRow(), .light)
     }
 
     func testChipOnRootRowDark() {
-        assertSnapshot(of: rootRow(), as: image(.dark), named: "dark")
+        assertPicture(of: rootRow(), .dark)
     }
 
     // MARK: Thread screen title
 
     func testThreadScreenTitleLight() {
-        assertSnapshot(of: title(), as: image(.light), named: "light")
+        assertPicture(of: title(), .light)
     }
 
     func testThreadScreenTitleDark() {
-        assertSnapshot(of: title(), as: image(.dark), named: "dark")
+        assertPicture(of: title(), .dark)
     }
 
     /// The thread still loads: the room name only.
     func testThreadScreenTitleWhileLoading() {
-        assertSnapshot(of: title(replyCount: nil), as: image(.light), named: "light")
+        assertPicture(of: title(replyCount: nil), .light)
     }
 
     // MARK: - Views
@@ -75,36 +63,6 @@ final class ThreadSnapshotTests: XCTestCase {
             .padding(8)
             .frame(width: 280)
             .background(Color(.systemBackground))
-    }
-
-    /// A fixed light or dark appearance, so the image does not follow the
-    /// simulator's.
-    private func image<Content: View>(_ style: UIUserInterfaceStyle) -> Snapshotting<Content, UIImage> {
-        .image(layout: .sizeThatFits, traits: UITraitCollection(userInterfaceStyle: style))
-    }
-}
-
-/// The runtime and device that recorded the references.
-enum SnapshotRuntime {
-    static let systemVersion = "27.0"
-    static let deviceName = "iPhone 17"
-
-    static var matchesReferences: Bool {
-        runSystemVersion == systemVersion && runDeviceName == deviceName
-    }
-
-    static var skipReason: String {
-        let run = "iOS \(runSystemVersion) on \(runDeviceName ?? "no simulator")"
-        return "references are from iOS \(systemVersion) on \(deviceName), this run is \(run)"
-    }
-
-    private static var runSystemVersion: String {
-        let version = ProcessInfo.processInfo.operatingSystemVersion
-        return "\(version.majorVersion).\(version.minorVersion)"
-    }
-
-    private static var runDeviceName: String? {
-        ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]
     }
 }
 

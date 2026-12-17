@@ -20,8 +20,9 @@
 #      TestHostIdentityTests fails if the host gets the daily identity again.
 #   5. `xcodebuild test -scheme MactrixiOS` — the iOS app's unit tests
 #      (MactrixiOSTests) on an iOS Simulator, code signing off. The device
-#      comes from scripts/ios-sim-destination.sh: "iPhone 17" when available,
-#      else the first available iPhone. Set IOS_SIM_DESTINATION to override.
+#      comes from scripts/ios-sim-destination.sh: the "iPhone 17" of the
+#      snapshot references when available, else another iPhone, where the
+#      snapshot tests skip. Set IOS_SIM_DESTINATION to override.
 #
 # Exits non-zero if any suite fails.
 #

@@ -25,5 +25,9 @@ timeline-spike-*.json
 # Agent build and test logs (reads under build/ are denied to agents)
 .agent-logs/
 
+# Pictures of failed iOS snapshot tests (scripts/ios-snapshots.sh). Not under
+# build/, which agents cannot read.
+/ios-snapshot-failures/
+
 # Icon renders (design/icon/render.sh makes them again)
 design/icon/renders/

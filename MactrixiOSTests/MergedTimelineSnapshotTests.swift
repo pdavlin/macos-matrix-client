@@ -1,6 +1,5 @@
 @testable import MactrixiOS
 import Models
-import SnapshotTesting
 import SwiftUI
 import Tokens
 import UI
@@ -16,36 +15,26 @@ import XCTest
 /// cell draws, on its non-SDK path (an SDK item cannot be built in a test):
 /// the timeline start, the day divider, a source note over each run from
 /// another network, and the messages in time order.
-///
-/// Pixels differ between simulator runtimes, so the references hold for the
-/// runtime and device they were recorded on (`SnapshotRuntime`). Another
-/// runtime, as on CI, skips these tests. To record: run the tests one time
-/// on that runtime (they record and fail), then run them again.
 @MainActor
-final class MergedTimelineSnapshotTests: XCTestCase {
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        try XCTSkipUnless(SnapshotRuntime.matchesReferences, SnapshotRuntime.skipReason)
-    }
-
+final class MergedTimelineSnapshotTests: SnapshotTestCase {
     func testMergedTimelineOfTwoNetworksLight() {
-        assertSnapshot(of: timeline(), as: image(.light), named: "light")
+        assertPicture(of: timeline(), .light)
     }
 
     func testComposerTargetChipLight() {
-        assertSnapshot(of: targetChip(reason: .recentActivity), as: image(.light), named: "light")
+        assertPicture(of: targetChip(reason: .recentActivity), .light)
     }
 
     func testComposerTargetChipWhileReplyingLight() {
-        assertSnapshot(of: targetChip(reason: .reply), as: image(.light), named: "light")
+        assertPicture(of: targetChip(reason: .reply), .light)
     }
 
     func testMergedChatTitleLight() {
-        let title = MergedChatTitle(name: "Justin", subtitle: "Slack • DevObsessed and WhatsApp")
+        let title = MergedChatTitle(name: "Justin", subtitle: "Slack • Acme and WhatsApp")
             .padding(8)
             .frame(width: 280)
             .background(Color(.systemBackground))
-        assertSnapshot(of: title, as: image(.light), named: "light")
+        assertPicture(of: title, .light)
     }
 
     // MARK: - Views
@@ -81,7 +70,7 @@ final class MergedTimelineSnapshotTests: XCTestCase {
     private func targetChip(reason: MergedSendTarget.Reason) -> some View {
         MergedComposerTargetChip(
             options: [
-                ComposerTargetOption(id: MergedSnapshotRows.slackRoom, name: "DevObsessed", network: .slack),
+                ComposerTargetOption(id: MergedSnapshotRows.slackRoom, name: "Acme", network: .slack),
                 ComposerTargetOption(id: MergedSnapshotRows.whatsAppRoom, name: "", network: .whatsApp),
             ],
             target: MergedSendTarget(roomId: MergedSnapshotRows.slackRoom, reason: reason),
@@ -90,10 +79,6 @@ final class MergedTimelineSnapshotTests: XCTestCase {
         .padding(.bottom, 8)
         .frame(width: 390)
         .background(Color(.systemBackground))
-    }
-
-    private func image<Content: View>(_ style: UIUserInterfaceStyle) -> Snapshotting<Content, UIImage> {
-        .image(layout: .sizeThatFits, traits: UITraitCollection(userInterfaceStyle: style))
     }
 }
 
@@ -126,7 +111,7 @@ enum MergedSnapshotRows {
             calendar: calendar
         )
         let labels = [
-            slackRoom: MergedSourceLabel(roomId: slackRoom, network: .slack, roomName: "DevObsessed"),
+            slackRoom: MergedSourceLabel(roomId: slackRoom, network: .slack, roomName: "Acme"),
             whatsAppRoom: MergedSourceLabel(roomId: whatsAppRoom, network: .whatsApp, roomName: nil),
         ]
         return MergedTimelineRowBuilder.displayRows(from: content, labels: labels, calendar: calendar).map(\.row)

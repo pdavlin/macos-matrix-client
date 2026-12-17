@@ -132,6 +132,9 @@
 			exceptions = (
 				5E1A7C0F2F9A4B6C8D3E0A14 /* Exceptions for "MactrixiOSTests" folder in "MactrixiOSTests" target */,
 			);
+			explicitFolders = (
+				__Snapshots__,
+			);
 			path = MactrixiOSTests;
 			sourceTree = "<group>";
 		};

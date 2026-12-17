@@ -231,7 +231,7 @@ extension View {
                 sync: sync,
                 rail: RoomListRail(
                     spaces: [
-                        ChatListRailSpace(id: "!devobsessed", name: "DevObsessed", badge: .count(2)),
+                        ChatListRailSpace(id: "!acme", name: "Acme", badge: .count(2)),
                         ChatListRailSpace(id: "!family", name: "Family", badge: .dot),
                     ],
                     labels: [

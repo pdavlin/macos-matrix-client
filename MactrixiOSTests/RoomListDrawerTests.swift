@@ -143,7 +143,7 @@ final class RoomListDrawerTests: XCTestCase {
 
         XCTAssertEqual(
             choices.map(\.filter),
-            [.inbox, .space("!devobsessed"), .space("!family"), .label("work"), .label("friends")]
+            [.inbox, .space("!acme"), .space("!family"), .label("work"), .label("friends")]
         )
         XCTAssertEqual(choices.map(\.badge), [.none, .count(2), .dot, .count(3), .none])
         XCTAssertEqual(choices.map(\.systemImage), ["tray", "square.grid.2x2", "square.grid.2x2", "briefcase", "tag"])
@@ -248,13 +248,13 @@ extension RoomListRail {
         ]
         let name: String? = switch selection {
         case .inbox: nil
-        case .space("!devobsessed"): "DevObsessed"
+        case .space("!acme"): "Acme"
         case .space: "Family"
         case let .label(id): labels.first { $0.id == id }?.name
         }
         return RoomListRail(
             spaces: [
-                ChatListRailSpace(id: "!devobsessed", name: "DevObsessed", badge: .count(2)),
+                ChatListRailSpace(id: "!acme", name: "Acme", badge: .count(2)),
                 ChatListRailSpace(id: "!family", name: "Family", badge: .dot),
             ],
             labels: labels,

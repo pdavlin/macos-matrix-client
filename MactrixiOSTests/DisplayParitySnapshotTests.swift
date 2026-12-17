@@ -1,6 +1,5 @@
 @testable import MactrixiOS
 import Models
-import SnapshotTesting
 import SwiftUI
 import Tokens
 import UI
@@ -20,72 +19,65 @@ import XCTest
 /// The rows are the iOS `TimelineRowContent` that a cell draws, on its
 /// non-SDK path (an SDK item cannot be built in a test). Both paths draw
 /// through the same shared views and read the same row context.
-///
-/// The references hold for one simulator runtime and device
-/// (`SnapshotRuntime`, in `ThreadSnapshotTests.swift`). Another runtime, as
-/// on CI, skips these tests. To record again: delete
-/// `__Snapshots__/DisplayParitySnapshotTests`, run the tests one time (they
-/// record and fail), then run them again.
 @MainActor
-final class DisplayParitySnapshotTests: XCTestCase {
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        try XCTSkipUnless(SnapshotRuntime.matchesReferences, SnapshotRuntime.skipReason)
-    }
-
+final class DisplayParitySnapshotTests: SnapshotTestCase {
     // MARK: Jumbo emoji
 
     func testJumboEmojiLight() {
-        assertSnapshot(of: DisplayParityRows.row(DisplayParityEvent(body: "👍🎉🚀")), as: image(.light), named: "light")
+        assertPicture(of: DisplayParityRows.row(DisplayParityEvent(body: "👍🎉🚀")), .light)
     }
 
     func testJumboEmojiDark() {
-        assertSnapshot(of: DisplayParityRows.row(DisplayParityEvent(body: "👍🎉🚀")), as: image(.dark), named: "dark")
+        assertPicture(of: DisplayParityRows.row(DisplayParityEvent(body: "👍🎉🚀")), .dark)
     }
 
     /// Text beside the emoji keeps the body size.
     func testEmojiWithTextIsBodySize() {
-        assertSnapshot(of: DisplayParityRows.row(DisplayParityEvent(body: "ship it 🚀")), as: image(.light), named: "light")
+        assertPicture(of: DisplayParityRows.row(DisplayParityEvent(body: "ship it 🚀")), .light)
     }
 
     // MARK: Spotify title
 
     func testSpotifyTitleLight() throws {
-        try assertSnapshot(of: spotifyBody(titled: true), as: image(.light), named: "light")
+        try assertPicture(of: spotifyBody(titled: true), .light)
     }
 
     func testSpotifyTitleDark() throws {
-        try assertSnapshot(of: spotifyBody(titled: true), as: image(.dark), named: "dark")
+        try assertPicture(of: spotifyBody(titled: true), .dark)
     }
 
     /// Before the title is known, the link shows its URL.
     func testSpotifyLinkWithoutTitle() throws {
-        try assertSnapshot(of: spotifyBody(titled: false), as: image(.light), named: "light")
+        try assertPicture(of: spotifyBody(titled: false), .light)
     }
 
     // MARK: Own image of the chat's service
 
     func testOwnServiceImageLight() {
-        assertSnapshot(of: ownServiceRow(), as: image(.light), named: "light")
+        assertPicture(of: ownServiceRow(), .light)
     }
 
     func testOwnServiceImageDark() {
-        assertSnapshot(of: ownServiceRow(), as: image(.dark), named: "dark")
+        assertPicture(of: ownServiceRow(), .dark)
     }
 
     // MARK: Bookmark mark
 
     func testBookmarkMarkLight() {
-        assertSnapshot(of: bookmarkedRow(), as: image(.light), named: "light")
+        assertPicture(of: bookmarkedRow(), .light)
     }
 
     func testBookmarkMarkDark() {
-        assertSnapshot(of: bookmarkedRow(), as: image(.dark), named: "dark")
+        assertPicture(of: bookmarkedRow(), .dark)
     }
 
     // MARK: - Views
 
     private func spotifyBody(titled: Bool) throws -> some View {
+        try XCTSkipUnless(
+            UIApplication.shared.preferredContentSizeCategory == .large,
+            "the HTML parser takes the text size of the simulator, and the reference has the default size"
+        )
         let titles = MusicLinkTitleStore()
         if titled {
             try titles.remember(
@@ -115,12 +107,6 @@ final class DisplayParitySnapshotTests: XCTestCase {
 
     private func bookmarkedRow() -> some View {
         DisplayParityRows.row(DisplayParityEvent(body: "The deploy is green again."), isBookmarked: true)
-    }
-
-    /// A fixed light or dark appearance, so the image does not follow the
-    /// simulator's.
-    private func image<Content: View>(_ style: UIUserInterfaceStyle) -> Snapshotting<Content, UIImage> {
-        .image(layout: .sizeThatFits, traits: UITraitCollection(userInterfaceStyle: style))
     }
 }
 
@@ -200,7 +186,7 @@ private struct SolidImageLoader: UI.ImageLoader {
         guard urls.contains(matrixUrl) else { return nil }
         let side: CGFloat = 64
         let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { context in
-            UIColor.systemPurple.setFill()
+            UIColor(red: 203 / 255, green: 48 / 255, blue: 224 / 255, alpha: 1).setFill()
             context.fill(CGRect(x: 0, y: 0, width: side, height: side))
         }
         return Image(uiImage: image)

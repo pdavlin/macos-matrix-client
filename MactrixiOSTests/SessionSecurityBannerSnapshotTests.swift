@@ -1,6 +1,5 @@
 import Core
 @testable import MactrixiOS
-import SnapshotTesting
 import SwiftUI
 import UIKit
 import XCTest
@@ -8,36 +7,26 @@ import XCTest
 /// MATRIX-274: the security banner on the iPhone room list, under the
 /// navigation bar and above the rows: one item, the first-sign-in pair
 /// (unverified and recovery key), and the identity-reset item.
-///
-/// The references hold for one simulator runtime and device
-/// (`SnapshotRuntime`, in `ThreadSnapshotTests.swift`); another runtime, as
-/// on CI, skips these tests. `SessionSecurityBannerLayoutTests` checks the
-/// same layout by frames on every runtime. To record again: delete
-/// `__Snapshots__/SessionSecurityBannerSnapshotTests`, run the tests one
-/// time (they record and fail), then run them again.
+/// `SessionSecurityBannerLayoutTests` checks the same layout by frames on
+/// every version.
 @MainActor
-final class SessionSecurityBannerSnapshotTests: XCTestCase {
+final class SessionSecurityBannerSnapshotTests: SnapshotTestCase {
     private typealias Item = SampleRoomListItem
 
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        try XCTSkipUnless(SnapshotRuntime.matchesReferences, SnapshotRuntime.skipReason)
-    }
-
     func testOneItemLight() {
-        assertSnapshot(of: shell([.unverified(requested: false)]), as: image(.light), named: "light")
+        assertScreen(of: shell([.unverified(requested: false)]), .light)
     }
 
     func testUnverifiedAndRecoveryLight() {
-        assertSnapshot(of: shell([.unverified(requested: false), .recoveryKeyNeeded]), as: image(.light), named: "light")
+        assertScreen(of: shell([.unverified(requested: false), .recoveryKeyNeeded]), .light)
     }
 
     func testUnverifiedAndRecoveryDark() {
-        assertSnapshot(of: shell([.unverified(requested: false), .recoveryKeyNeeded]), as: image(.dark), named: "dark")
+        assertScreen(of: shell([.unverified(requested: false), .recoveryKeyNeeded]), .dark)
     }
 
     func testIdentityResetLight() {
-        assertSnapshot(of: shell([.identityReset]), as: image(.light), named: "light")
+        assertScreen(of: shell([.identityReset]), .light)
     }
 
     // MARK: - Views
@@ -53,12 +42,5 @@ final class SessionSecurityBannerSnapshotTests: XCTestCase {
         ) { _ in
             EmptyView()
         }
-        .frame(width: 402, height: 874)
-    }
-
-    /// A fixed light or dark appearance, so the image does not follow the
-    /// simulator's.
-    private func image<Content: View>(_ style: UIUserInterfaceStyle) -> Snapshotting<Content, UIImage> {
-        .image(layout: .sizeThatFits, traits: UITraitCollection(userInterfaceStyle: style))
     }
 }
