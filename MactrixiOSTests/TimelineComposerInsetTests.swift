@@ -60,11 +60,6 @@ final class TimelineComposerInsetTests: XCTestCase {
         controller.collectionView.layoutIfNeeded()
     }
 
-    /// Waits until the report after the current update ran.
-    private func settle() async throws {
-        try await Task.sleep(for: .milliseconds(50))
-    }
-
     // MARK: - The inset
 
     func testInsetIsTheCoveredHeightAndTheGap() {
@@ -74,7 +69,7 @@ final class TimelineComposerInsetTests: XCTestCase {
 
     func testATimelineOpensWithTheNewestRowAboveTheComposer() async throws {
         let (controller, feed) = try makeTimeline()
-        try await settle()
+        try await settle(controller)
 
         XCTAssertEqual(controller.originY, -Self.composer, accuracy: 0.01)
         XCTAssertEqual(try height(ofRow: feed.newestId, in: controller), 0, accuracy: 0.01)
@@ -87,7 +82,7 @@ final class TimelineComposerInsetTests: XCTestCase {
 
         controller.setBottomInset(Self.keyboard)
         controller.setBottomInset(Self.composer)
-        try await settle()
+        try await settle(controller)
 
         XCTAssertLessThan(controller.layout.geometry.contentHeight, Self.viewport.height)
         XCTAssertEqual(try height(ofRow: feed.newestId, in: controller), 0, accuracy: 0.01)
@@ -106,7 +101,7 @@ final class TimelineComposerInsetTests: XCTestCase {
             controller.collectionView.layoutIfNeeded()
             XCTAssertEqual(try height(ofRow: feed.newestId, in: controller), 0, accuracy: 0.01, "inset \(inset)")
         }
-        try await settle()
+        try await settle(controller)
         XCTAssertTrue(feed.isAtBottom)
     }
 
@@ -116,7 +111,7 @@ final class TimelineComposerInsetTests: XCTestCase {
 
         feed.arrive()
         controller.update()
-        try await settle()
+        try await settle(controller)
 
         XCTAssertEqual(try height(ofRow: feed.newestId, in: controller), 0, accuracy: 0.01)
         XCTAssertTrue(feed.isAtBottom)
@@ -135,7 +130,7 @@ final class TimelineComposerInsetTests: XCTestCase {
             controller.collectionView.layoutIfNeeded()
             XCTAssertEqual(try height(ofRow: anchor.rowId, in: controller), before, accuracy: 0.01, "inset \(inset)")
         }
-        try await settle()
+        try await settle(controller)
         XCTAssertFalse(feed.isAtBottom)
     }
 
@@ -149,7 +144,7 @@ final class TimelineComposerInsetTests: XCTestCase {
 
         feed.arrive()
         controller.update()
-        try await settle()
+        try await settle(controller)
 
         XCTAssertNotEqual(feed.newestId, reading)
         XCTAssertEqual(try height(ofRow: reading, in: controller), before, accuracy: 0.01)
@@ -198,11 +193,11 @@ final class TimelineComposerInsetTests: XCTestCase {
             }
 
             turn(CGSize(width: 750, height: 340), 89)
-            try await settle()
+            try await settle(controller)
             XCTAssertEqual(try height(ofRow: feed.newestId, in: controller), 0, accuracy: 0.01, "inset first: \(insetFirst)")
 
             turn(Self.viewport, Self.composer)
-            try await settle()
+            try await settle(controller)
             XCTAssertEqual(try height(ofRow: feed.newestId, in: controller), 0, accuracy: 0.01, "inset first: \(insetFirst)")
             XCTAssertTrue(feed.isAtBottom)
         }
@@ -259,7 +254,8 @@ final class TimelineComposerInsetTests: XCTestCase {
     }
 
     private func waitForDrain(_ controller: TimelineCollectionController) async throws {
-        for _ in 0 ..< 200 where controller.hasDrainWork {
+        let deadline = Date.now.addingTimeInterval(10)
+        while controller.hasDrainWork, Date.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertFalse(controller.hasDrainWork)
@@ -299,7 +295,7 @@ final class TimelineComposerInsetTests: XCTestCase {
         var cellIsInTheSafeArea = true
         func image(atDistance distance: CGFloat) async throws -> UIImage {
             scroll(controller, toDistance: distance)
-            try await settle()
+            try await settle(controller)
             let row = try XCTUnwrap(controller.snapshot.indexOfItem(id))
             let cell = try XCTUnwrap(controller.collectionView.cellForItem(at: IndexPath(item: row, section: 0)))
             let safe = root.view.safeAreaLayoutGuide.layoutFrame
@@ -323,9 +319,44 @@ final class TimelineComposerInsetTests: XCTestCase {
     }
 }
 
-// MARK: - Scroll to bottom
+// MARK: - Waits, scroll to bottom
 
+/// The scroll to the newest end animates for 0.33 s, and a slow machine can
+/// end it before a wait of 60 or 100 ms ends. So a test makes its change at
+/// once after the request, while the flag shows the scroll, and then waits
+/// for the end.
 extension TimelineComposerInsetTests {
+    /// Lets the main actor run in steps of 50 ms until `isDone` holds, the
+    /// report after the update ran, and the timeline does not move for 5
+    /// steps. Fails the test after 10 s.
+    private func settle(
+        _ controller: TimelineCollectionController,
+        _ what: String = "The timeline",
+        until isDone: () -> Bool = { true }
+    ) async throws {
+        func rest() -> [CGFloat] {
+            [controller.originY, controller.collectionView.contentInset.top, controller.feed.isAtBottom ? 1 : 0]
+        }
+        let deadline = Date.now.addingTimeInterval(10)
+        var last = rest()
+        var still = 0
+        while still < 5 {
+            guard Date.now < deadline else {
+                XCTFail("\(what) did not settle in 10 s")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(50))
+            let now = rest()
+            still = isDone() && !controller.scrollReportScheduled && now == last ? still + 1 : 0
+            last = now
+        }
+    }
+
+    /// Waits until the scroll to the newest end ended and the timeline rests.
+    private func settleAfterTheScroll(_ controller: TimelineCollectionController) async throws {
+        try await settle(controller, "The scroll to the newest end") { !controller.isScrollingToNewestEnd }
+    }
+
     /// A send makes the field smaller while the timeline scrolls to the new
     /// message. The scroll must end at the new place, with no empty space.
     func testScrollToBottomEndsAboveAComposerThatChanged() async throws {
@@ -334,12 +365,32 @@ extension TimelineComposerInsetTests {
 
         feed.requestScrollToBottom()
         controller.update()
-        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertTrue(controller.isScrollingToNewestEnd)
         controller.setBottomInset(Self.composer)
-        try await Task.sleep(for: .seconds(1))
+        try await settleAfterTheScroll(controller)
 
         XCTAssertEqual(controller.originY, -Self.composer, accuracy: 0.5)
         XCTAssertFalse(controller.isScrollingToNewestEnd)
+        XCTAssertTrue(feed.isAtBottom)
+    }
+
+    /// A send: the field gets smaller while the timeline scrolls to the newest
+    /// end, and then the local echo arrives. The new inset starts a new
+    /// animation, and the timeline must still know that it scrolls, or the
+    /// message stays behind the composer.
+    func testAMessageThatArrivesAfterTheComposerChangedDuringTheScrollShowsAboveIt() async throws {
+        let (controller, feed) = try makeTimeline(inset: 290)
+        scroll(controller, toDistance: 900)
+
+        feed.requestScrollToBottom()
+        controller.update()
+        controller.setBottomInset(Self.composer)
+        XCTAssertTrue(controller.isScrollingToNewestEnd)
+        feed.arrive()
+        controller.update()
+        try await settleAfterTheScroll(controller)
+
+        XCTAssertEqual(try height(ofRow: feed.newestId, in: controller), 0, accuracy: 0.5)
         XCTAssertTrue(feed.isAtBottom)
     }
 
@@ -350,31 +401,37 @@ extension TimelineComposerInsetTests {
 
         feed.requestScrollToBottom()
         controller.update()
-        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertTrue(controller.isScrollingToNewestEnd)
         feed.arrive()
         controller.update()
-        try await Task.sleep(for: .seconds(1))
+        try await settleAfterTheScroll(controller)
 
         XCTAssertEqual(try height(ofRow: feed.newestId, in: controller), 0, accuracy: 0.5)
         XCTAssertTrue(feed.isAtBottom)
     }
 
     /// Something else can end the scroll to the newest end, such as an offset
-    /// that the timeline sets, or a touch. Then the reader can go up, and the
-    /// keyboard must not bring the newest end back.
+    /// that the timeline sets with no animation, or a touch. Then the reader
+    /// can go up, and the keyboard must not bring the newest end back.
+    ///
+    /// `setContentOffset(_:animated: false)` stops UIKit's animation. A
+    /// write of `contentOffset` does not: the animation goes on to the newest
+    /// end.
     func testAScrollToBottomThatStopsDoesNotPullTheReaderBack() async throws {
         let (controller, feed) = try makeTimeline()
         scroll(controller, toDistance: 1500)
         feed.requestScrollToBottom()
         controller.update()
-        try await Task.sleep(for: .milliseconds(100))
         XCTAssertTrue(controller.isScrollingToNewestEnd)
-        scroll(controller, toDistance: 1200)
-        try await Task.sleep(for: .seconds(1))
+        let stop = CGPoint(x: 0, y: controller.newestEndOriginY + 1200)
+        controller.collectionView.setContentOffset(stop, animated: false)
+        try await settle(controller)
+        XCTAssertEqual(controller.distanceFromNewestEnd, 1200, accuracy: 0.01, "the scroll did not stop")
 
         scroll(controller, toDistance: 900)
         controller.setBottomInset(Self.keyboard)
-        try await Task.sleep(for: .seconds(1))
+        XCTAssertFalse(controller.isScrollingToNewestEnd, "the keyboard scrolls to the newest end")
+        try await settleAfterTheScroll(controller)
 
         XCTAssertEqual(controller.distanceFromNewestEnd, 900, accuracy: 0.01)
     }
@@ -397,7 +454,7 @@ extension TimelineComposerInsetTests {
         XCTAssertEqual(controller.originY, offset, "the content stays under the finger")
 
         endDrag(controller)
-        try await Task.sleep(for: .seconds(1))
+        try await settleAfterTheScroll(controller)
         XCTAssertEqual(try height(ofRow: feed.newestId, in: controller), 0, accuracy: 0.01)
     }
 
@@ -408,14 +465,14 @@ extension TimelineComposerInsetTests {
         scroll(controller, toDistance: 600)
         let offset = controller.originY
         endDrag(controller)
-        try await Task.sleep(for: .seconds(1))
+        try await settleAfterTheScroll(controller)
         XCTAssertEqual(controller.originY, offset)
 
         // A reader who holds the timeline away from the newest end.
         beginDrag(controller)
         controller.setBottomInset(Self.keyboard)
         endDrag(controller)
-        try await Task.sleep(for: .seconds(1))
+        try await settleAfterTheScroll(controller)
         XCTAssertEqual(controller.originY, offset)
     }
 

@@ -110,9 +110,13 @@ extension TimelineCollectionController {
     /// Scrolls to the newest row, with an animation.
     func scrollToNewestEnd() {
         let target = newestEndOriginY
-        // No animation runs to the place where the offset already is, so
-        // nothing would report its end.
-        isScrollingToNewestEnd = originY != target
         collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: target), animated: true)
+        // After the call: a new animation stops the running one, and UIKit
+        // reports the end of that one at once. A flag set before would be
+        // false while the new animation runs, and a message that arrives then
+        // would stay behind the composer. From the offset: an animation that
+        // starts has not moved it yet. Off the window, or at the target, UIKit
+        // moves at once with no later report, so the flag must be false.
+        isScrollingToNewestEnd = originY != target
     }
 }
