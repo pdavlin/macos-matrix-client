@@ -81,7 +81,15 @@ struct LocalEchoSendWatchTests {
         #expect(watch.update(echoes: [earlierFailure, Echo(id: "txn", state: .sent, body: "hi")], isSendQueueEnabled: true) == .sent)
     }
 
-    /// No body is the text or its end: no echo is taken.
+    /// A body that is the end of the last line only is not the send.
+    @Test func theEndOfALineIsNoMatch() {
+        var watch = LocalEchoSendWatch(text: "haha lol")
+        #expect(watch.update(echoes: [], isSendQueueEnabled: true) == nil)
+        let echoes = [Echo(id: "a", state: .sent, body: "lol"), Echo(id: "b", state: .sent, body: "ol")]
+        #expect(watch.update(echoes: echoes, isSendQueueEnabled: true) == nil)
+    }
+
+    /// No body is the text or its last lines: no echo is taken.
     @Test func twoNewEchoesWithAnotherTextAreNotTheSend() {
         var watch = LocalEchoSendWatch(text: "> quote\nhi")
         #expect(watch.update(echoes: [], isSendQueueEnabled: true) == nil)

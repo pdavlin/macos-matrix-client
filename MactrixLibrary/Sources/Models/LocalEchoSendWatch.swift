@@ -18,7 +18,8 @@ import Foundation
 /// send's. The watch keeps the echo that it found first.
 ///
 /// The SDK can take lines out of the start of a body (a quote that starts
-/// with "> "), so a body that is the end of the text also matches. A rule
+/// with "> "), so a body that is the last whole lines of the text also
+/// matches. A rule
 /// of "the only new echo" would take an older queued echo that the SDK adds
 /// late, and a failure of that echo would abort this send.
 public struct LocalEchoSendWatch: Sendable {
@@ -62,10 +63,10 @@ public struct LocalEchoSendWatch: Sendable {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Whether `body` is the sent text, or its end.
+    /// Whether `body` is the sent text, or its last whole lines.
     private func matches(_ body: String?) -> Bool {
         guard let body = body.map(Self.trimmed), !body.isEmpty else { return false }
-        return text.hasSuffix(body)
+        return text == body || text.hasSuffix("\n" + body)
     }
 
     /// Reads one update of the timeline.
