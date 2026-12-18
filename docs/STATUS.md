@@ -39,6 +39,12 @@ Accounts and security
   failure. A verification request before that is lost (MATRIX-309).
 - Emoji device verification, recovery setup and use, identity reset.
 - Sign-out closes open rooms and stops the client.
+- A soft logout (the server rejects an expired token and keeps the device)
+  stops sync at the first rejected request and shows the sign-in, on the Mac
+  and on iOS, as a rejected token does. The store with the device's keys and
+  the saved session stay, and the app does not log out. A token rejected
+  before a window or the iPhone scene shows (a background launch, or only
+  room windows open) ends the session when one appears (MATRIX-323).
 
 Chat list (sidebar)
 
@@ -451,10 +457,11 @@ Tooling
   cut to fit the square while the image loads.
 - iOS: if a message comes while a finger holds the chat list at its end, the
   bar covers 24 pt of the last row until the next scroll (MATRIX-299).
-- A soft logout (the server says that the token expired, `soft_logout`)
-  only writes a log line. By read of the code, sync keeps sending the
-  rejected token, many times each second, and no UI shows it, until the user
-  signs out and in (MATRIX-309 report; its own story).
+- After a soft logout, the sign-in makes a new device: the app cannot sign
+  in again with the device that the server kept. The old device stays in
+  the account's device list. By read, each launch before the new sign-in
+  restores the saved session one time, gets the rejected token, and shows
+  the sign-in again (MATRIX-323).
 - Mac (MATRIX-310): only the Inbox filter loads pages for a favourite. With
   People, Groups, or Unanswered, a favourite after the first page of 100
   rooms shows after a scroll to the end of the list.

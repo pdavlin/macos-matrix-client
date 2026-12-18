@@ -123,8 +123,14 @@ final class SessionLifecycle {
     /// MATRIX-286: the launch screen and a notification action (a background
     /// launch) can both ask. A second call waits for the restore that runs,
     /// so only one client restores.
+    ///
+    /// MATRIX-323: at its end it signs out a session whose token the server
+    /// rejected. The token can be rejected in a background launch, before
+    /// `SessionGate` observes the flag, and the gate calls this when it
+    /// appears.
     func restoreOnLaunch() async {
         await startRestore().value
+        await appState.endRejectedSession()
     }
 
     /// The restore that runs, or a new one.
@@ -196,6 +202,12 @@ final class SessionLifecycle {
         hasFinishedRestore = true
         restoreFailed = false
         signsInAgain = false
+        // MATRIX-323: no sync and no push registration for a session whose
+        // token the server rejected. `restoreOnLaunch()` signs it out.
+        guard !client.sessionHasEnded else {
+            Self.logger.info("attach: the session ended; no sync and no push registration")
+            return
+        }
         if scenes.allowsSync {
             await enqueueSyncStep { await self.start(client) }.value
         } else {
@@ -206,7 +218,9 @@ final class SessionLifecycle {
 
     /// Call when `MatrixClient.authenticationFailed` becomes true. A full
     /// reset, not only dropping the reference: otherwise the stale keychain
-    /// session repeats the auth error at the next launch (MATRIX-48).
+    /// session repeats the auth error at the next launch (MATRIX-48). After
+    /// a soft logout the reset keeps the store and the saved session
+    /// (MATRIX-323).
     func handleAuthenticationFailure() async {
         Self.logger.info("auth failed: tearing down the session")
         try? await appState.reset()

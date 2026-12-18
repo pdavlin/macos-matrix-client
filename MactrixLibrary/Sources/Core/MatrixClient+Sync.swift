@@ -173,10 +173,25 @@ public extension MatrixClient {
             Self.sharedStateOwner = nil
         }
 
-        try? await client?.logout()
+        // MATRIX-323: after a soft logout the server keeps the device. A
+        // logout that worked would remove it, so there is none. The store
+        // with the device's keys stays, and the saved session with the store
+        // passphrase and the device ID. A later sign-in with the same device
+        // can use them. The next launch restores the session, the server
+        // rejects the token again, and the sign-in shows. A sign-in replaces
+        // the saved session, and the restore after it removes the store as
+        // an orphan.
+        let keepsDevice = softLogout
+        if !keepsDevice {
+            try? await client?.logout()
+        }
         keychainGate.end()
         client = nil
 
+        guard !keepsDevice else {
+            Logger.matrixClient.info("matrix client sign out after a soft logout: the store and the saved session stay")
+            return
+        }
         try? FileManager.default.removeItem(at: .sessionData(for: storeID))
         try? FileManager.default.removeItem(at: .sessionCaches(for: storeID))
         try removeSavedSession()

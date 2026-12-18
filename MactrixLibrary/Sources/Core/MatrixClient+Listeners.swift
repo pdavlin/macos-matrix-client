@@ -277,19 +277,23 @@ public extension MatrixClient {
 
     nonisolated func didReceiveAuthError(isSoftLogout: Bool) {
         Task { @MainActor in
-            if isSoftLogout {
-                Logger.matrixClient.debug("did receive auth error: soft logout true")
-                return
-            }
             // The sync machinery keeps retrying the rejected token, so this
             // callback re-fires several times per second until sync stops
             // (observed ~7/s, MATRIX-48). Only the first callback may act,
             // and it must stop sync itself: the observer that tears down the
             // session runs later on the main queue, and every retry until
             // then hammers the homeserver.
-            guard !authenticationFailed else { return }
+            //
+            // MATRIX-323: a soft logout too. The token is also rejected, so
+            // sync stops and the sign-in shows. Before, this callback only
+            // logged it, and sync sent the token without end. The server
+            // keeps the device, so `reset()` keeps its store and keys. Not
+            // during a sign-out: a soft logout then must not keep the store
+            // and the saved session that the user wants removed.
+            guard !authenticationFailed, !resetHasBegun else { return }
+            softLogout = isSoftLogout
             authenticationFailed = true
-            Logger.matrixClient.error("auth error: token rejected (not soft logout); stopping sync")
+            Logger.matrixClient.error("auth error: token rejected (soft logout: \(isSoftLogout, privacy: .public)); stopping sync")
             await syncService?.stop()
         }
     }

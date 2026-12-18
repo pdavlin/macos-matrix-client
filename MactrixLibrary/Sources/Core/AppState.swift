@@ -123,19 +123,37 @@ public final class AppState {
     /// no session is saved or the restore failed. A sync start failure is
     /// logged only: the sidebar's "Restart sync" button retries it
     /// (MATRIX-56).
+    ///
+    /// MATRIX-323: at its end it signs out a session whose token the server
+    /// rejected (`endRejectedSession()`), so a window that appears does it.
     public func restoreSavedSession() async {
         if let sessionRestoreTask {
             await sessionRestoreTask.value
-            return
+        } else {
+            // Before the task: a Retry at the same time waits for it.
+            isRestoring = true
+            let task = Task {
+                await performSessionRestore()
+                isRestoring = false
+            }
+            sessionRestoreTask = task
+            await task.value
         }
-        // Before the task: a Retry at the same time waits for it.
-        isRestoring = true
-        let task = Task {
-            await performSessionRestore()
-            isRestoring = false
-        }
-        sessionRestoreTask = task
-        await task.value
+        await endRejectedSession()
+    }
+
+    /// MATRIX-323: signs out the session if the server rejected its token.
+    ///
+    /// The observers of `MatrixClient.authenticationFailed` see only a
+    /// change while their view is on screen. The token can be rejected
+    /// before that: in a background launch on iOS, or on the Mac while only
+    /// room windows are open. So a window or a scene that appears calls
+    /// this. A soft logout keeps the store and the saved session
+    /// (`MatrixClient.reset()`).
+    public func endRejectedSession() async {
+        guard matrixClient?.authenticationFailed == true else { return }
+        Logger.viewCycle.info("the server rejected the token of the session: signing out")
+        try? await reset()
     }
 
     /// MATRIX-309: Retry after a failed restore. It runs the restore again,

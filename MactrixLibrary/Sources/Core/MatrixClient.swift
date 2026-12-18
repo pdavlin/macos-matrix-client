@@ -48,6 +48,10 @@ public class MatrixClient: MatrixRustSDK.ClientDelegate {
     /// Internal, not private: `reset()` in `MatrixClient+Sync.swift` cancels it.
     var clientDelegateHandle: TaskHandle?
     public var authenticationFailed: Bool = false
+    /// MATRIX-323: whether the rejected token was a soft logout. The server
+    /// then keeps the device, so `reset()` keeps the store, its keys, and the
+    /// saved session, and does not log out.
+    var softLogout = false
     /// MATRIX-304: whether `reset()` was called. It sets `client` to nil only
     /// at its end.
     var resetHasBegun = false

@@ -182,13 +182,16 @@ struct MainView: View {
             }
         }
         .modifier(MergeChatsSheetPresenter(windowState: windowState))
-        .onChange(of: appState.matrixClient?.authenticationFailed) { _, authFailed in
+        // MATRIX-323: also when the window appears. The token can be
+        // rejected while only room windows are open.
+        .onChange(of: appState.matrixClient?.authenticationFailed, initial: true) { _, authFailed in
             if authFailed == true {
                 Logger.viewCycle.info("Auth failed: tearing down the session and presenting sign-in")
                 // Full reset, not just dropping the reference: the FFI handle
                 // maps keep the sync machinery alive otherwise, and the stale
                 // keychain session would reproduce the auth error on the next
-                // launch (MATRIX-48).
+                // launch (MATRIX-48). After a soft logout the reset keeps the
+                // store and the saved session (MATRIX-323).
                 Task { try? await appState.reset() }
             }
         }
