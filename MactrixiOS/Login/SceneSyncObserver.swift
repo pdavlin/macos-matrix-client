@@ -12,6 +12,12 @@ import Utils
 /// background begins its background task before iOS can suspend the app.
 ///
 /// It lives as long as the app: it is made one time, with the root model.
+///
+/// MATRIX-325: it must exist before the first scene connects. Sync waits for
+/// the first active scene of the launch, so an activation that it does not
+/// see leaves sync stopped until the next one. The app makes it in its init
+/// (`MactrixiOSApp.model`, `RootViewModel.shared`), before UIKit connects a
+/// scene.
 @MainActor
 final class SceneSyncObserver {
     private var observers: [any NSObjectProtocol] = []

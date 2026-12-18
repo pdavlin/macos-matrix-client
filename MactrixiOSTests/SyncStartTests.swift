@@ -60,6 +60,7 @@ final class SyncStartTests: XCTestCase {
                 restore: { client },
                 registerForPush: { _ in }
             )
+            lifecycle.scene("scene", did: .entered(.active))
             waits.end(at: index) {
                 client.didReceiveAuthError(isSoftLogout: false)
                 while !client.authenticationFailed {

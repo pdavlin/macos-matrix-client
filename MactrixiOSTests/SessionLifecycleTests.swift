@@ -300,6 +300,73 @@ final class SessionLifecycleTests: XCTestCase {
         XCTAssertEqual(lifecycle.phase, .signedOut)
     }
 
+    /// MATRIX-325: a launch to the foreground. The scene is active before the
+    /// restore ends, so the attach starts sync, with no wait.
+    func testAForegroundLaunchStartsSyncAtTheAttach() async throws {
+        let client = try await makeClient()
+        var starts: [MatrixClient] = []
+        let lifecycle = SessionLifecycle(
+            appState: AppState(),
+            restore: { client },
+            startSync: { starts.append($0) },
+            registerForPush: { _ in }
+        )
+        lifecycle.scene("scene", did: .entered(.inactive))
+        lifecycle.scene("scene", did: .entered(.active))
+
+        await lifecycle.restoreOnLaunch()
+
+        XCTAssertEqual(starts.count, 1)
+        XCTAssertTrue(starts.first === client)
+    }
+
+    /// MATRIX-325: a background launch for a notification action has no
+    /// scene. The restore starts no sync, and the first active scene starts
+    /// it one time.
+    func testABackgroundLaunchStartsSyncWhenASceneBecomesActive() async throws {
+        let client = try await makeClient()
+        var starts: [MatrixClient] = []
+        let lifecycle = SessionLifecycle(
+            appState: AppState(),
+            restore: { client },
+            startSync: { starts.append($0) },
+            registerForPush: { _ in }
+        )
+
+        await lifecycle.restoreOnLaunch()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(lifecycle.phase, .signedIn)
+        XCTAssertTrue(starts.isEmpty, "no scene: no sync")
+
+        lifecycle.scene("scene", did: .entered(.inactive))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(starts.isEmpty, "an inactive scene starts no sync")
+
+        lifecycle.scene("scene", did: .entered(.active))
+        lifecycle.scene("scene", did: .entered(.inactive))
+        lifecycle.scene("scene", did: .entered(.active))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while starts.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(starts.count, 1)
+        XCTAssertTrue(starts.first === client)
+    }
+
+    /// MATRIX-325: the app makes its scene observer before UIKit connects a
+    /// scene, so the observer sees the first activation of the test host's
+    /// real scene. If it missed it, sync would wait, and a normal launch
+    /// would not sync.
+    func testTheAppSeesTheFirstActiveSceneOfTheLaunch() async throws {
+        let session = RootViewModel.shared.session
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !session.scenes.allowsSync, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(session.scenes.allowsSync)
+    }
+
     /// MATRIX-304: a start does nothing while the SDK reports that sync runs,
     /// so Retry stops sync first. In the other states it only starts.
     func testRetryStopsSyncThatRuns() async throws {
@@ -312,6 +379,7 @@ final class SessionLifecycleTests: XCTestCase {
             stopSync: { _ in steps.append("stop") },
             registerForPush: { _ in }
         )
+        lifecycle.scene("scene", did: .entered(.active))
         await lifecycle.restoreOnLaunch()
         XCTAssertEqual(lifecycle.phase, .signedIn)
         XCTAssertEqual(steps, ["start"])

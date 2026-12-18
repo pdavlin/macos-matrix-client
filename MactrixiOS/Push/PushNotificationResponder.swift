@@ -13,7 +13,9 @@ import UserNotifications
 /// none exists (`SessionLifecycle.restoreOnLaunch()`, which runs once),
 /// connects the actions if no sync start did, and keeps the app running in
 /// a background task until the action ends. iOS keeps the app running until
-/// the response method returns.
+/// the response method returns. MATRIX-325: the restore starts no sync,
+/// because no scene is active (`SceneSyncLifecycle`). Sync starts when a
+/// scene becomes active.
 ///
 /// MATRIX-287: a tap on the notification itself opens its chat. The
 /// responder keeps the tap in the app model (`RootViewModel.notificationOpen`)

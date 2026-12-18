@@ -75,10 +75,11 @@ final class SoftLogoutTests: XCTestCase {
 
     // MARK: - The token is rejected before a view observes the flag
 
-    /// A notification action restores the session in a background launch
-    /// with no scene, and the token is already rejected when the session
-    /// attaches. It gets no sync and no push registration, and the restore
-    /// signs it out.
+    /// The token is already rejected when the session attaches, for example
+    /// after a notification action restored it in a background launch. It
+    /// gets no sync and no push registration, and the restore signs it out.
+    /// The scene is active here, so only the rejected token stops the sync
+    /// start (MATRIX-325: with no scene, no sync starts).
     func testARejectedClientGetsNoSyncAndNoPushAtTheAttach() async throws {
         let waits = WaitLog()
         let client = try await HookedClient.makeClient(waits)
@@ -96,6 +97,7 @@ final class SoftLogoutTests: XCTestCase {
             restore: { client },
             registerForPush: { _ in pushRegistrations += 1 }
         )
+        lifecycle.scene("scene", did: .entered(.active))
 
         await lifecycle.restoreOnLaunch()
         for _ in 0 ..< 50 {
@@ -245,6 +247,7 @@ final class SoftLogoutTests: XCTestCase {
             restore: { client },
             registerForPush: { _ in }
         )
+        lifecycle.scene("scene", did: .entered(.active))
         let run = Run(waits: waits, client: client, lifecycle: lifecycle)
         client.removeSavedSession = { run.removals += 1 }
         try FileManager.default.createDirectory(at: run.store, withIntermediateDirectories: true)

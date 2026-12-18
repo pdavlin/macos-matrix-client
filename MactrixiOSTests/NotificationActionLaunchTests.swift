@@ -269,15 +269,17 @@ final class NotificationActionLaunchTests: XCTestCase {
 
     // MARK: Background launch
 
-    /// The action arrives before the restore ends, while the scene is in
-    /// the background. It waits for the session, and the actions are
-    /// connected with no sync.
+    /// The action launches the app in the background, with no scene, and
+    /// arrives before the restore ends. It waits for the session, and the
+    /// actions are connected with no sync (MATRIX-325). Sync starts when a
+    /// scene becomes active.
     func testAnActionBeforeTheSessionIsReadyWaitsForIt() async throws {
         let client = try await HookedClient.makeClient(WaitLog())
         let hooked = try XCTUnwrap(client.client as? HookedClient)
         let merged = MergedChatDocument(merges: [MergedChat(id: "merge", name: "Merged", rooms: rooms)])
         hooked.accountData = try [MergedChatDocument.eventType: MergedChatStoredDocument(merged).jsonString()]
         let restoreGate = AsyncStream<Void>.makeStream()
+        var syncStarts: [MatrixClient] = []
         let lifecycle = SessionLifecycle(
             appState: AppState(),
             savedSession: { .saved },
@@ -285,10 +287,9 @@ final class NotificationActionLaunchTests: XCTestCase {
                 for await _ in restoreGate.stream {}
                 return client
             },
-            startSync: { _ in XCTFail("a notification action starts no sync") },
+            startSync: { syncStarts.append($0) },
             registerForPush: { _ in }
         )
-        lifecycle.scene("scene", did: .entered(.background))
         var ranWith: MatrixNotifications?
         var hadPerformer = false
         var merges: [String] = []
@@ -310,6 +311,18 @@ final class NotificationActionLaunchTests: XCTestCase {
         XCTAssertTrue(hadPerformer)
         XCTAssertEqual(merges, ["merge"])
         XCTAssertFalse(client.syncServiceStarted)
+        XCTAssertTrue(syncStarts.isEmpty, "a background launch starts no sync")
+
+        // The user opens the app: the scene becomes active.
+        lifecycle.scene("scene", did: .entered(.inactive))
+        lifecycle.scene("scene", did: .entered(.active))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while syncStarts.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(syncStarts.count, 1)
+        XCTAssertTrue(syncStarts.first === client)
         try await client.reset()
     }
 

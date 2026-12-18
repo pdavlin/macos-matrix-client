@@ -12,6 +12,11 @@ import Foundation
 /// stops only when every scene is in the background, and starts again when
 /// the first scene becomes active. An inactive scene (Control Center, the app
 /// switcher, a system alert) changes nothing.
+///
+/// MATRIX-325: at launch, sync waits for the first active scene. A launch in
+/// the background (a notification action, MATRIX-255 and MATRIX-286) has no
+/// scene, so it starts no sync, and iOS can suspend the app with no sync that
+/// writes to the store.
 public struct SceneSyncLifecycle: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         case active
@@ -30,24 +35,26 @@ public struct SceneSyncLifecycle: Equatable, Sendable {
         /// Every scene is in the background: stop sync before iOS suspends
         /// the app.
         case stopForBackground
-        /// A scene became active after the stop: start sync again.
+        /// A scene became active while sync waits: the first active scene
+        /// of the launch, or the first one after the stop. Start sync.
         case startForForeground
     }
 
     /// The phase of each scene that entered a phase, by scene identifier.
     private var phases: [String: Phase] = [:]
 
-    /// Whether the app stopped sync for the background, and no scene became
-    /// active after that.
-    public private(set) var isStoppedForBackground = false
+    /// Whether sync waits for a scene to become active: from the launch
+    /// until the first active scene (MATRIX-325), and from the stop for the
+    /// background until the next one.
+    public private(set) var waitsForActiveScene = true
 
     public init() {}
 
-    /// Whether the app can start sync now. A session that attaches while
-    /// every scene is in the background starts sync when a scene becomes
-    /// active.
+    /// Whether the app can start sync now. A session that attaches before a
+    /// scene became active, or while every scene is in the background,
+    /// starts sync when a scene becomes active.
     public var allowsSync: Bool {
-        !isStoppedForBackground
+        !waitsForActiveScene
     }
 
     /// Records a change of one scene, and returns what the app must do.
@@ -63,13 +70,13 @@ public struct SceneSyncLifecycle: Equatable, Sendable {
             guard phases.removeValue(forKey: scene) != nil else { return nil }
         }
 
-        if isStoppedForBackground {
+        if waitsForActiveScene {
             guard phases.values.contains(.active) else { return nil }
-            isStoppedForBackground = false
+            waitsForActiveScene = false
             return .startForForeground
         }
         guard phases.values.allSatisfy({ $0 == .background }) else { return nil }
-        isStoppedForBackground = true
+        waitsForActiveScene = true
         return .stopForBackground
     }
 }

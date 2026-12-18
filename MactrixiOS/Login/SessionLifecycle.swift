@@ -19,6 +19,10 @@ import Utils
 /// again when the first scene becomes active (`SceneSyncLifecycle`). Each
 /// start and stop runs after the one before it, so the SDK gets them in the
 /// order the scenes changed.
+///
+/// MATRIX-325: sync also waits for an active scene at launch. A background
+/// launch for a notification action has no scene: it restores the session
+/// and starts no sync.
 @MainActor @Observable
 final class SessionLifecycle {
     enum Phase: Equatable {
@@ -58,8 +62,8 @@ final class SessionLifecycle {
     @ObservationIgnored private let stopSync: @MainActor (MatrixClient) async -> Void
     @ObservationIgnored private let registerForPush: @MainActor (MatrixClient) async -> Void
 
-    /// MATRIX-242: the phases of the scenes.
-    @ObservationIgnored private var scenes = SceneSyncLifecycle()
+    /// MATRIX-242: the phases of the scenes. MATRIX-325: a test reads it.
+    @ObservationIgnored private(set) var scenes = SceneSyncLifecycle()
     /// MATRIX-242: the last sync start or stop. The next one waits for it.
     @ObservationIgnored private var lastSyncStep: Task<Void, Never>?
     /// MATRIX-297: whether the launch has a session to restore. Read one
@@ -236,7 +240,9 @@ final class SessionLifecycle {
     /// permission prompt.
     ///
     /// MATRIX-242: while every scene is in the background, sync does not
-    /// start here. It starts when a scene becomes active.
+    /// start here. It starts when a scene becomes active. MATRIX-325: also
+    /// before the first scene of the launch became active, for example in a
+    /// background launch for a notification action, with no scene.
     func attach(_ client: MatrixClient) async {
         appState.matrixClient = client
         // MATRIX-304: a new sign-in replaced the session that did not open.
@@ -252,7 +258,7 @@ final class SessionLifecycle {
         if scenes.allowsSync {
             await enqueueSyncStep { await self.start(client) }.value
         } else {
-            Self.syncLogger.info("sync lifecycle: start waits for the foreground")
+            Self.syncLogger.info("sync lifecycle: start waits for an active scene")
         }
         Task { await registerForPush(client) }
     }

@@ -17,7 +17,9 @@ import UserNotifications
 ///   does for Unfollow Thread.
 /// - It connects the notification actions of the session if no sync start
 ///   connected them (`MatrixClient.prepareNotificationActions()`): sync
-///   does not run while every scene is in the background (MATRIX-242).
+///   does not run while every scene is in the background (MATRIX-242), or
+///   in a launch with no active scene yet (MATRIX-325). The action needs no
+///   sync, and does not start it.
 /// - When the background time ends first, it cancels the action: a Reply
 ///   stays in the send queue, and the delegate method returns.
 /// - With no session after the restore (a failed restore, a soft logout,

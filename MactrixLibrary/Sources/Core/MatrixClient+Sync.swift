@@ -53,8 +53,9 @@ public extension MatrixClient {
 
     /// MATRIX-255: makes Reply and Mark as Read on a notification ready
     /// while sync does not run. A notification action can arrive while every
-    /// iOS scene is in the background, when no sync start connected the
-    /// actions (`SyncStart.connectNotifications()`). This connects them as
+    /// iOS scene is in the background, or in a background launch with no
+    /// scene (MATRIX-325), when no sync start connected the actions
+    /// (`SyncStart.connectNotifications()`). This connects them as
     /// the start does, after it reads the merged chats from the local store:
     /// Mark as Read then reads each room of a merged chat. It sends no
     /// server request. After a sync start it does nothing.

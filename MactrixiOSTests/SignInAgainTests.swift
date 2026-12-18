@@ -28,6 +28,7 @@ final class SignInAgainTests: XCTestCase {
             startSync: { _ in syncStarts += 1 },
             registerForPush: { _ in pushRegistrations += 1 }
         )
+        lifecycle.scene("scene", did: .entered(.active))
 
         XCTAssertEqual(lifecycle.phase, .softLoggedOut(KeptSession.account))
 
@@ -292,6 +293,7 @@ final class SignInAgainTests: XCTestCase {
             startSync: { run.syncStarts.append($0) },
             registerForPush: { run.pushRegistrations.append($0) }
         )
+        run.lifecycle.scene("scene", did: .entered(.active))
         try FileManager.default.createDirectory(at: .sessionData(for: old.storeID), withIntermediateDirectories: true)
         await run.lifecycle.restoreOnLaunch()
         XCTAssertEqual(run.lifecycle.phase, .signedIn)

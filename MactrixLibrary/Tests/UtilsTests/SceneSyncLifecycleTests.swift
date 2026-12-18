@@ -2,7 +2,8 @@ import Testing
 import Utils
 
 /// MATRIX-242: the iOS app stops sync when every scene is in the background,
-/// and starts it again when the first scene becomes active.
+/// and starts it again when the first scene becomes active. MATRIX-325: at
+/// launch, sync waits for the first active scene.
 struct SceneSyncLifecycleTests {
     /// Applies the changes in order, and returns the action of each one.
     private static func actions(
@@ -20,15 +21,17 @@ struct SceneSyncLifecycleTests {
 
     // MARK: One scene
 
-    @Test func aNewLifecycleAllowsSync() {
+    /// MATRIX-325: a launch with no scene (a notification action in the
+    /// background) starts no sync.
+    @Test func aNewLifecycleWaitsForAnActiveScene() {
         let lifecycle = SceneSyncLifecycle()
-        #expect(lifecycle.allowsSync)
-        #expect(!lifecycle.isStoppedForBackground)
+        #expect(!lifecycle.allowsSync)
+        #expect(lifecycle.waitsForActiveScene)
     }
 
-    @Test func aLaunchToTheForegroundDoesNothing() {
+    @Test func aLaunchToTheForegroundStartsSyncWhenTheSceneBecomesActive() {
         var lifecycle = SceneSyncLifecycle()
-        #expect(Self.actions(Self.launch, on: &lifecycle) == [nil, nil])
+        #expect(Self.actions(Self.launch, on: &lifecycle) == [nil, .startForForeground])
         #expect(lifecycle.allowsSync)
     }
 
@@ -80,13 +83,22 @@ struct SceneSyncLifecycleTests {
         #expect(actions == [.stopForBackground, nil, .startForForeground, nil])
     }
 
-    /// A session that attaches now waits for the foreground to start sync.
-    @Test func aLaunchInTheBackgroundStopsSync() {
+    /// MATRIX-325: a scene that connects in the background starts no sync,
+    /// and has no sync to stop. A session that attaches now waits for the
+    /// foreground to start sync.
+    @Test func aLaunchInTheBackgroundStartsNoSync() {
         var lifecycle = SceneSyncLifecycle()
 
-        #expect(lifecycle.scene("a", did: .entered(.background)) == .stopForBackground)
+        #expect(lifecycle.scene("a", did: .entered(.background)) == nil)
         #expect(!lifecycle.allowsSync)
         #expect(lifecycle.scene("a", did: .entered(.active)) == .startForForeground)
+    }
+
+    @Test func aBackgroundSceneThatDisconnectsAtLaunchStopsNothing() {
+        var lifecycle = SceneSyncLifecycle()
+
+        #expect(Self.actions([("a", .entered(.background)), ("a", .disconnected)], on: &lifecycle) == [nil, nil])
+        #expect(!lifecycle.allowsSync)
     }
 
     // MARK: Several scenes
@@ -105,7 +117,7 @@ struct SceneSyncLifecycleTests {
             on: &lifecycle
         )
 
-        #expect(actions == [nil, nil, nil, nil, .stopForBackground])
+        #expect(actions == [.startForForeground, nil, nil, nil, .stopForBackground])
     }
 
     @Test func theFirstActiveSceneStartsSync() {
@@ -160,6 +172,6 @@ struct SceneSyncLifecycleTests {
         var lifecycle = SceneSyncLifecycle()
 
         #expect(lifecycle.scene("a", did: .disconnected) == nil)
-        #expect(lifecycle.allowsSync)
+        #expect(!lifecycle.allowsSync)
     }
 }
