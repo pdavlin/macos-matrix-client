@@ -25,6 +25,8 @@ scripts/test.sh     # xcodebuild test incl. snapshot tests
 scripts/lint.sh     # SwiftFormat --lint + SwiftLint
 ```
 
+Each local iOS test run (`test.sh`, `ios-snapshots.sh test`/`record`) makes its own "iPhone 17" simulator, uses it by UDID, and deletes it at the end, also after a failure, Ctrl-C, or SIGTERM, so parallel runs do not stop each other. With `IOS_SIM_DESTINATION` or `CI` set, `test.sh` keeps the shared pick of `ios-sim-destination.sh` (MATRIX-322).
+
 Each script auto-detects `DEVELOPER_DIR` (existing env value, else Xcode.app, else Xcode-beta.app) unless it is already set.
 
 `build.sh` and `test.sh` put the Xcode build data in `build/DerivedData/` inside the checkout (gitignored), not in `~/Library/Developer/Xcode/DerivedData`. Removing a worktree removes its build data. The built app is `build/DerivedData/Build/Products/Debug/Round.app`, and the iOS simulator build is `build/DerivedData/Build/Products/Debug-iphonesimulator/Round.app`. Set `DERIVED_DATA_PATH` to use another folder.

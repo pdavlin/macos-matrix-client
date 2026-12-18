@@ -8,6 +8,9 @@
 #   accept FOLDER  Make the ".actual.png" pictures in FOLDER the references.
 #                  FOLDER is ios-snapshot-failures, or the CI artifact
 #                  "ios-snapshot-failures" after its download.
+#   simulator      Make a new simulator of the references and print its UDID.
+#                  The caller deletes it (scripts/test.sh). Exits 3 if this
+#                  machine does not have the iOS runtime of the references.
 #   runtime        Fail if the simulator of the references is not installed.
 #   destination    Print that simulator as an xcodebuild -destination.
 #   filter VERB    Print "-VERB-testing" for each snapshot class, for
@@ -17,9 +20,15 @@
 #                  have one test for each reference.
 #
 # CI uses the last four, so a missing runtime is not a silent skip there.
+# `destination` picks the first simulator of the references on the machine.
 # The iOS version and the device are in MactrixiOSTests/SnapshotTestCase.swift.
 #
-# `test` and `record` make a simulator and delete it at the end. They start the
+# `test` and `record` make their own simulator and delete it at the end, also
+# after a failure, Ctrl-C, or SIGTERM (MATRIX-322). So two runs at the same
+# time, from two worktrees, do not use one simulator: a second install and
+# launch of the app on one simulator stops the tests of the first. The
+# simulator has the name of the device, because the tests compare that name
+# (SIMULATOR_DEVICE_NAME), so the script uses only its UDID. They start the
 # tests with `simctl launch`, because `xcodebuild test` often hung for iOS on
 # Patrick's Mac. After a fault, the logs are in ios-snapshot-failures with the
 # pictures. DERIVED_DATA_PATH and DEVELOPER_DIR work as in build.sh.
@@ -62,6 +71,20 @@ count_references() {
 find_simulator() {
     xcrun simctl list devices available -j | jq -r --arg runtime "$runtime_id" --arg device "$device" \
         '[.devices[$runtime] // [] | .[] | select(.name == $device) | .udid] | first // empty'
+}
+
+# Prints "true" if this machine has the iOS runtime of the references, else
+# "false". Fails if it cannot read the runtimes.
+has_runtime() {
+    local json
+    json="$(xcrun simctl list runtimes -j)" || return 1
+    jq -r --arg runtime "$runtime_id" \
+        'any(.runtimes[]; .identifier == $runtime and .isAvailable)' <<<"$json"
+}
+
+# A new simulator of the references. Prints its UDID.
+make_simulator() {
+    xcrun simctl create "$device" "$device" "$runtime_id"
 }
 
 destination() {
@@ -178,10 +201,14 @@ launch() {
     wait "$pid" 2>/dev/null || true
 }
 
-# At the end of `run`: keeps the logs of a run with a fault.
+# At the end of `run`, also after a signal: stops the programs of this script,
+# deletes its simulator, and keeps the logs of a run with a fault.
 finish() {
     local status=$?
-    if [[ -n "$simulator" ]]; then xcrun simctl delete "$simulator" || true; fi
+    pkill -P $$ 2>/dev/null || true
+    if [[ -n "$simulator" ]]; then
+        xcrun simctl delete "$simulator" && echo "==> deleted simulator $simulator" || true
+    fi
     if [[ "$status" -ne 0 ]]; then
         mkdir -p "$failures"
         cp "$work"/*.log "$failures/" 2>/dev/null || true
@@ -198,9 +225,19 @@ run() {
     simulator=""
     rm -rf "$failures"
     trap finish EXIT
+    # Bash goes on after Ctrl-C when the program in front, such as `simctl
+    # bootstatus`, exits normally. This trap stops the run there.
+    trap 'exit 130' INT
     build
-    simulator="$(xcrun simctl create "$device" "$device" "$runtime_id")"
-    xcrun simctl bootstatus "$simulator" -b >/dev/null
+    # From here, a TERM waits for the program in front. So a TERM in the
+    # middle of the create waits for its UDID, and `finish` deletes the
+    # simulator and keeps the logs (status 143).
+    trap 'exit 143' TERM
+    simulator="$(make_simulator)"
+    echo "==> simulator $simulator ($device, iOS $version), only for this run"
+    # In the background, so a TERM or Ctrl-C does not wait for the boot.
+    xcrun simctl bootstatus "$simulator" -b >/dev/null &
+    wait $!
     if [[ "$mode" == record ]]; then
         rm -rf "$references"
         echo "==> record"
@@ -217,6 +254,26 @@ case "${1:-}" in
     test | record) run "$1" ;;
     runtime) runtime ;;
     destination) destination ;;
+    simulator)
+        # Exit 3 only when the runtime is surely missing: then scripts/test.sh
+        # uses a shared simulator. Each other fault is exit 1.
+        if [[ -z "$version" || -z "$device" ]]; then
+            echo "error: no systemVersion or deviceName in $source_file" >&2
+            exit 1
+        fi
+        found="$(has_runtime)" || found=""
+        case "$found" in
+            true) make_simulator || exit 1 ;;
+            false)
+                echo "error: no iOS $version runtime ($runtime_id) on this machine" >&2
+                exit 3
+                ;;
+            *)
+                echo "error: could not read the iOS runtimes of this machine" >&2
+                exit 1
+                ;;
+        esac
+        ;;
     filter) filter "${2:-}" ;;
     check) check "${2:?the log of xcodebuild}" ;;
     accept) accept "${2:?a folder with .actual.png pictures}" ;;

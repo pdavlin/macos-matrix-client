@@ -11,7 +11,8 @@
 #   4. the first available iPhone simulator, by UDID
 # Fails with a clear message if no iPhone simulator is available.
 #
-# Used by scripts/test.sh and the CI workflow.
+# Used by the CI workflow, and by scripts/test.sh when IOS_SIM_DESTINATION or
+# CI is set. A local scripts/test.sh run makes its own simulator (MATRIX-322).
 #
 # Usage: destination="$(scripts/ios-sim-destination.sh)"
 

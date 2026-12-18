@@ -19,10 +19,16 @@
 #      no saved session unless the test injected the dev account.
 #      TestHostIdentityTests fails if the host gets the daily identity again.
 #   5. `xcodebuild test -scheme MactrixiOS` — the iOS app's unit tests
-#      (MactrixiOSTests) on an iOS Simulator, code signing off. The device
-#      comes from scripts/ios-sim-destination.sh: the "iPhone 17" of the
-#      snapshot references when available, else another iPhone, where the
-#      snapshot tests skip. Set IOS_SIM_DESTINATION to override.
+#      (MactrixiOSTests) on an iOS Simulator, code signing off. The run
+#      makes its own "iPhone 17" of the snapshot references
+#      (`scripts/ios-snapshots.sh simulator`) and deletes it at the end, also
+#      after a failure, Ctrl-C, or SIGTERM (MATRIX-322). So two runs at the
+#      same time do not use one simulator: a second install of the app on it
+#      stops the tests of the first. Set IOS_SIM_DESTINATION to use another
+#      simulator. Then, on CI, and when this Mac does not have the iOS
+#      runtime of the references, the device comes from
+#      scripts/ios-sim-destination.sh: another iPhone, where the snapshot
+#      tests skip.
 #
 # Exits non-zero if any suite fails.
 #
@@ -77,7 +83,39 @@ xcodebuild test \
     -disableAutomaticPackageResolution \
     -derivedDataPath "$derived_data"
 
-ios_destination="$("$script_dir/ios-sim-destination.sh")"
+if [[ -n "${IOS_SIM_DESTINATION:-}" || -n "${CI:-}" ]]; then
+    ios_destination="$("$script_dir/ios-sim-destination.sh")"
+else
+    simulator=""
+    # At the end, also after a signal: stops xcodebuild, then deletes the
+    # simulator of this run.
+    delete_simulator() {
+        pkill -P $$ 2>/dev/null || true
+        if [[ -n "$simulator" ]]; then
+            xcrun simctl delete "$simulator" && echo "==> deleted simulator $simulator" || true
+        fi
+    }
+    trap delete_simulator EXIT
+    # Bash goes on after Ctrl-C when the program in front exits normally.
+    trap 'exit 130' INT
+    # A TERM in the middle of the create waits for its UDID, so the trap
+    # deletes the simulator.
+    trap 'exit 143' TERM
+    status=0
+    simulator="$("$script_dir/ios-snapshots.sh" simulator)" || status=$?
+    trap - TERM
+    if [[ "$status" -eq 0 ]]; then
+        echo "==> simulator $simulator, only for this run"
+        ios_destination="platform=iOS Simulator,id=$simulator"
+    elif [[ "$status" -eq 3 ]]; then
+        # No runtime of the references on this Mac: the snapshot tests skip.
+        echo "warning: no iOS runtime of the snapshot references, so this run uses a shared simulator" >&2
+        ios_destination="$("$script_dir/ios-sim-destination.sh")"
+    else
+        echo "error: could not make the simulator of this run (status $status)" >&2
+        exit 1
+    fi
+fi
 
 echo "==> xcodebuild test -scheme MactrixiOS (${ios_destination})"
 xcodebuild test \
