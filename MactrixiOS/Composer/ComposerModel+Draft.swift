@@ -28,9 +28,21 @@ struct ComposerDraftContent: Equatable {
 
 /// The answer of a draft read (`ComposerTarget.loadDraft()`).
 enum ComposerDraftLoad: Equatable {
-    /// No draft, or the read failed.
+    /// The store holds no draft.
     case empty
     case draft(text: String, kind: ComposerDraftKind)
+    /// The read failed, so what the store holds is not known.
+    case failed
+}
+
+/// The message of a saved reply or edit, found but not yet in effect
+/// (`ComposerTarget.findDraftEvent(_:)`). The composer commits it only if
+/// the user changed nothing while the target looked for it.
+struct ComposerDraftEventMatch {
+    /// The edit to start, or nil for a reply.
+    let edit: ComposerEditRequest?
+    /// Puts the reply, or the target's side of the edit, in effect.
+    let commit: @MainActor () -> Void
 }
 
 /// Where the composer's draft load is (MATRIX-253).
@@ -38,9 +50,9 @@ enum ComposerDraftPhase: Equatable {
     case notLoaded
     /// A read or a restore runs.
     case loading
-    /// The text is in the field. The reply or the edit waits for
+    /// The saved text is in the field. The reply or the edit waits for
     /// `ComposerTarget.canRestoreDraftEvents`.
-    case waitingForEvent(ComposerDraftKind)
+    case waitingForEvent(ComposerDraftKind, savedText: String)
     case loaded
 }
 
@@ -52,8 +64,14 @@ enum ComposerDraftPhase: Equatable {
 /// - A loaded draft goes only into a composer with no text and no edit.
 ///   When the user started first, the user's state wins, and the next save
 ///   writes it. A reply that the user chose first ("Reply in Thread" with a
-///   quote) stays, and the saved text comes back with it, as on the Mac. A
-///   saved edit does not come back over that reply: the text stays out.
+///   quote) stays, and the saved text comes back with it as plain text, as
+///   on the Mac: the saved reply or edit does not come back.
+/// - A saved reply or edit comes back only if the field still holds the
+///   saved text and the user chose no reply or edit while the target looked
+///   for its message. Else the user's state stays, as when the message is
+///   not found.
+/// - A failed read leaves the store unknown: no empty draft is written
+///   until a draft with content is saved, so the failure clears nothing.
 /// - An empty composer with no reply and no edit clears the draft. A reply
 ///   saves as a reply, an edit as an edit, else a new message. A reply or an
 ///   edit whose event is not found keeps the text only.
@@ -92,60 +110,53 @@ extension ComposerModel {
     func loadDraft(from target: ComposerTarget) async {
         guard draftPhase == .notLoaded else { return }
         draftPhase = .loading
-        let load = await target.loadDraft()
-        guard case let .draft(savedText, kind) = load else {
+        let (savedText, kind): (String, ComposerDraftKind)
+        switch await target.loadDraft() {
+        case .failed:
+            savedDraft = nil
+            draftPhase = .loaded
+            return
+        case .empty:
             savedDraft = ComposerDraftContent(text: "", kind: .newMessage)
             draftPhase = .loaded
             return
+        case let .draft(text, draftKind):
+            (savedText, kind) = (text, draftKind)
         }
+        // What the store holds. A state that differs is written at the next
+        // save.
+        savedDraft = ComposerDraftContent(text: savedText, kind: kind)
         // The user typed or started an edit first.
         guard text.isEmpty, edit == nil else {
             draftPhase = .loaded
             return
         }
-        if target.reply != nil {
-            // The user chose a reply first: it stays, with the saved text.
-            // The store holds another state, so the next save writes it.
-            if case .edit = kind {
-                draftPhase = .loaded
-                return
-            }
-            text = savedText
-            restoredText = savedText
-            draftPhase = .loaded
-            return
-        }
         text = savedText
         restoredText = savedText
-        savedDraft = ComposerDraftContent(text: savedText, kind: kind)
-        if kind == .newMessage {
+        // A reply the user chose first stays, with the saved text only.
+        if kind == .newMessage || target.reply != nil {
             draftPhase = .loaded
             return
         }
-        draftPhase = .waitingForEvent(kind)
+        draftPhase = .waitingForEvent(kind, savedText: savedText)
         await restoreDraftEvent(on: target)
     }
 
     /// Restores the saved reply or edit when the target can find its event.
     /// The composer calls it again when `canRestoreDraftEvents` changes.
     func restoreDraftEvent(on target: ComposerTarget) async {
-        guard case let .waitingForEvent(kind) = draftPhase, target.canRestoreDraftEvents else { return }
+        guard case let .waitingForEvent(kind, savedText) = draftPhase, target.canRestoreDraftEvents else { return }
         draftPhase = .loading
-        switch kind {
-        case .newMessage:
-            break
-        case let .reply(id):
-            if edit == nil, target.reply == nil {
-                await target.restoreReply(id: id)
-            }
-        case let .edit(id):
+        defer { draftPhase = .loaded }
+        // The user changed the text, or chose a reply or an edit.
+        let isUnchanged = { self.text == savedText && self.edit == nil && target.reply == nil }
+        guard isUnchanged(), let match = await target.findDraftEvent(kind), isUnchanged() else { return }
+        match.commit()
+        if let request = match.edit {
             // As the Mac `restoreEdit`: the draft text stays in the field,
             // and no text from before the edit comes back after it.
-            if edit == nil, let request = await target.restoreEdit(id: id), edit == nil {
-                edit = ComposerEditState(request: request, previousText: "")
-            }
+            edit = ComposerEditState(request: request, previousText: "")
         }
-        draftPhase = .loaded
     }
 
     /// Whether the field's text is the text a draft load put there, which
@@ -182,6 +193,9 @@ extension ComposerModel {
         guard isDraftLoaded else { return }
         let content = draftContent(reply: target.reply)
         guard content != savedDraft else { return }
+        // After a failed read, a clear could remove a draft the user has
+        // not seen.
+        guard savedDraft != nil || !content.isEmpty else { return }
         if await target.saveDraft(content) {
             savedDraft = content
         }

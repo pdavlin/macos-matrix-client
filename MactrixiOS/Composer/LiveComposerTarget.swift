@@ -145,33 +145,42 @@ final class LiveComposerTarget: ComposerTarget {
             return .draft(text: draft.plainText, kind: ComposerDraftKind(draft.draftType))
         } catch {
             Logger.composerIOS.error("failed to load draft: \(error)")
-            return .empty
+            return .failed
         }
     }
 
-    func restoreReply(id: String) async {
-        guard let inner = timeline.timeline else { return }
-        do {
-            timeline.sendReplyTo = try await inner.getEventTimelineItemByEventId(eventId: id)
-        } catch {
-            Logger.composerIOS.error("failed to resolve the draft's reply target: \(error)")
-        }
-    }
-
-    func restoreEdit(id: String) async -> ComposerEditRequest? {
+    /// The match commits the reply, or the SDK side of the edit, only when
+    /// the composer says so: the user can change the composer during the
+    /// lookup.
+    func findDraftEvent(_ kind: ComposerDraftKind) async -> ComposerDraftEventMatch? {
         guard let inner = timeline.timeline else { return nil }
+        let eventId: String
+        switch kind {
+        case .newMessage: return nil
+        case let .reply(id), let .edit(id): eventId = id
+        }
+        let item: MatrixRustSDK.EventTimelineItem
         do {
-            let item = try await inner.getEventTimelineItemByEventId(eventId: id)
-            guard let target = MessageEditTarget(event: item) else {
-                Logger.composerIOS.error("the draft's edit target is not editable: \(id)")
-                return nil
-            }
-            editTarget = target
-            client?.loadImagePacks(forRoom: timeline.room.id)
-            return ComposerEditRequest(id: target.id, kind: target.kind, originalDraftText: target.originalDraftText)
+            item = try await inner.getEventTimelineItemByEventId(eventId: eventId)
         } catch {
-            Logger.composerIOS.error("failed to resolve the draft's edit target: \(error)")
+            Logger.composerIOS.error("failed to find the draft's message: \(error)")
             return nil
+        }
+        guard case .edit = kind else {
+            return ComposerDraftEventMatch(edit: nil) { [timeline] in
+                timeline.sendReplyTo = item
+            }
+        }
+        guard let target = MessageEditTarget(event: item) else {
+            Logger.composerIOS.error("the draft's edit target is not editable: \(eventId)")
+            return nil
+        }
+        let request = ComposerEditRequest(id: target.id, kind: target.kind, originalDraftText: target.originalDraftText)
+        return ComposerDraftEventMatch(edit: request) { [weak self] in
+            guard let self else { return }
+            editTarget = target
+            // MATRIX-156: the save resolves emoji against the message's room.
+            client?.loadImagePacks(forRoom: timeline.room.id)
         }
     }
 

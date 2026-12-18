@@ -5,62 +5,76 @@ import Models
 import SwiftUI
 import XCTest
 
+/// MATRIX-253: a composer target that answers a draft read and records the
+/// draft calls.
+@MainActor
+final class DraftTarget: ComposerTarget {
+    var reply: ComposerReply?
+    var load = ComposerDraftLoad.empty
+    var loads = 0
+    var canRestoreDraftEvents = true
+    var replies: [String: ComposerReply] = [:]
+    var edits: [String: ComposerEditRequest] = [:]
+    var pendingEdit: ComposerEditRequest?
+    var saves: [ComposerDraftContent] = []
+    var restoredContent: [Bool] = []
+
+    func cancelReply() {
+        reply = nil
+    }
+
+    func send(body _: String) async throws {}
+
+    func noteTyping() async {}
+
+    var pendingEditId: String? {
+        pendingEdit?.id
+    }
+
+    func takePendingEdit() -> ComposerEditRequest? {
+        defer { pendingEdit = nil }
+        return pendingEdit
+    }
+
+    func loadDraft() async -> ComposerDraftLoad {
+        loads += 1
+        return load
+    }
+
+    /// Runs inside the lookup of a saved reply or edit: the user acts
+    /// while the target waits for the SDK.
+    var duringFind: @MainActor () -> Void = {}
+    /// The edits whose target side was committed.
+    var committedEdits: [String] = []
+
+    func findDraftEvent(_ kind: ComposerDraftKind) async -> ComposerDraftEventMatch? {
+        duringFind()
+        switch kind {
+        case .newMessage:
+            return nil
+        case let .reply(id):
+            guard let found = replies[id] else { return nil }
+            return ComposerDraftEventMatch(edit: nil) { self.reply = found }
+        case let .edit(id):
+            guard let found = edits[id] else { return nil }
+            return ComposerDraftEventMatch(edit: found) { self.committedEdits.append(id) }
+        }
+    }
+
+    func saveDraft(_ content: ComposerDraftContent) async -> Bool {
+        saves.append(content)
+        return true
+    }
+
+    func draftDidRestore(hasContent: Bool) async {
+        restoredContent.append(hasContent)
+    }
+}
+
 /// MATRIX-253: the iOS composer draft's rules in the model, over a
 /// recording target.
 @MainActor
 final class ComposerDraftTests: XCTestCase {
-    /// A target that answers a draft read and records the draft calls.
-    private final class DraftTarget: ComposerTarget {
-        var reply: ComposerReply?
-        var load = ComposerDraftLoad.empty
-        var loads = 0
-        var canRestoreDraftEvents = true
-        var replies: [String: ComposerReply] = [:]
-        var edits: [String: ComposerEditRequest] = [:]
-        var pendingEdit: ComposerEditRequest?
-        var saves: [ComposerDraftContent] = []
-        var restoredContent: [Bool] = []
-
-        func cancelReply() {
-            reply = nil
-        }
-
-        func send(body _: String) async throws {}
-
-        func noteTyping() async {}
-
-        var pendingEditId: String? {
-            pendingEdit?.id
-        }
-
-        func takePendingEdit() -> ComposerEditRequest? {
-            defer { pendingEdit = nil }
-            return pendingEdit
-        }
-
-        func loadDraft() async -> ComposerDraftLoad {
-            loads += 1
-            return load
-        }
-
-        func restoreReply(id: String) async {
-            reply = replies[id]
-        }
-
-        func restoreEdit(id: String) async -> ComposerEditRequest? {
-            edits[id]
-        }
-
-        func saveDraft(_ content: ComposerDraftContent) async -> Bool {
-            saves.append(content)
-            return true
-        }
-
-        func draftDidRestore(hasContent: Bool) async {
-            restoredContent.append(hasContent)
-        }
-    }
-
     private let ada = ComposerReply(id: "$question", senderName: "Ada", preview: "Lunch?")
     private let editRequest = ComposerEditRequest(id: "$mine", kind: .message, originalDraftText: "Original")
 
@@ -144,8 +158,9 @@ final class ComposerDraftTests: XCTestCase {
         }
     }
 
-    /// A saved edit does not come back over a reply the user chose.
-    func testAReplyTheUserChoseWinsOverASavedEdit() async {
+    /// As on the Mac: a saved edit's text comes back as plain text with a
+    /// reply the user chose, and the edit does not.
+    func testAReplyTheUserChoseGetsTheTextOfASavedEdit() async {
         let target = DraftTarget()
         target.load = .draft(text: "Fixed", kind: .edit(id: editRequest.id))
         target.edits[editRequest.id] = editRequest
@@ -153,11 +168,13 @@ final class ComposerDraftTests: XCTestCase {
         let model = ComposerModel()
 
         await model.loadDraft(from: target)
+        await model.saveDraft(to: target)
 
-        XCTAssertEqual(model.text, "")
+        XCTAssertEqual(model.text, "Fixed")
         XCTAssertNil(model.edit)
+        XCTAssertTrue(target.committedEdits.isEmpty)
         XCTAssertEqual(target.reply, ada)
-        XCTAssertTrue(model.isDraftLoaded)
+        XCTAssertEqual(target.saves, [content("Fixed", .reply(id: ada.id))])
     }
 
     func testTheLoadedTextIsNoTyping() async {
@@ -192,7 +209,7 @@ final class ComposerDraftTests: XCTestCase {
 
         await model.loadDraft(from: target)
         XCTAssertEqual(model.text, "Yes")
-        XCTAssertEqual(model.draftPhase, .waitingForEvent(.reply(id: ada.id)))
+        XCTAssertEqual(model.draftPhase, .waitingForEvent(.reply(id: ada.id), savedText: "Yes"))
         await model.saveDraft(to: target)
         XCTAssertTrue(target.saves.isEmpty)
 
@@ -230,6 +247,7 @@ final class ComposerDraftTests: XCTestCase {
 
         XCTAssertEqual(model.text, "Fixed")
         XCTAssertEqual(model.edit, ComposerEditState(request: editRequest, previousText: ""))
+        XCTAssertEqual(target.committedEdits, [editRequest.id])
         model.endEdit(target: target)
         XCTAssertEqual(model.text, "")
     }

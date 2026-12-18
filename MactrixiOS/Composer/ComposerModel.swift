@@ -121,12 +121,10 @@ protocol ComposerTarget: AnyObject {
     var canRestoreDraftEvents: Bool { get }
     /// Reads the saved draft.
     func loadDraft() async -> ComposerDraftLoad
-    /// Makes the saved reply target the reply again. Nothing changes when
-    /// the event is not found.
-    func restoreReply(id: String) async
-    /// Starts the target's side of a saved edit, or nil when the event is
-    /// not found or cannot be edited.
-    func restoreEdit(id: String) async -> ComposerEditRequest?
+    /// Finds the message of a saved reply or edit, and changes nothing
+    /// until the match is committed. Nil when it is not found, or for an
+    /// edit, when it cannot be edited.
+    func findDraftEvent(_ kind: ComposerDraftKind) async -> ComposerDraftEventMatch?
     /// Writes `content` as the draft, or clears the draft when the content
     /// is empty.
     ///
@@ -174,9 +172,7 @@ extension ComposerTarget {
         .empty
     }
 
-    func restoreReply(id _: String) async {}
-
-    func restoreEdit(id _: String) async -> ComposerEditRequest? {
+    func findDraftEvent(_: ComposerDraftKind) async -> ComposerDraftEventMatch? {
         nil
     }
 
@@ -210,7 +206,9 @@ final class ComposerModel {
     /// Where the draft load is. No save runs before it is `.loaded`.
     var draftPhase: ComposerDraftPhase = .notLoaded
     /// What the store holds, as far as this composer knows: a save that
-    /// would write the same content is skipped. Nil when it is not known.
+    /// would write the same content is skipped. Nil after a failed read,
+    /// when it is not known: then no empty draft is written, so the failure
+    /// clears nothing.
     @ObservationIgnored var savedDraft: ComposerDraftContent?
     /// The text that a draft load put in the field, until the content hook
     /// sees it (`takeRestoredText()`).
