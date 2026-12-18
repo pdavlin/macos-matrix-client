@@ -252,6 +252,51 @@ public extension MatrixClient {
         return failed
     }
 
+    /// MATRIX-255: the second step of Mark as Read on an iOS notification,
+    /// after `markAsRead(roomIds:)` read the chat.
+    ///
+    /// A notification action can run with no sync, so the local store can
+    /// lack the pushed event. `markAsRead(roomIds:)` then put the receipt on
+    /// an older event, and the server keeps the chat unread. The rule:
+    ///
+    /// - The store has the event (`Timeline.getEventTimelineItemByEventId`):
+    ///   nothing more. The first step's receipt is on that event or on a
+    ///   newer one, and it does not move back.
+    /// - The store does not have it: a read receipt on that event
+    ///   (`Timeline.sendReadReceipt(receiptType: .read, eventId:)`), then
+    ///   the marked-unread flag cleared where it is set, as the first step
+    ///   does.
+    ///
+    /// The timeline shows the events of threads, so that the lookup finds a
+    /// message in a thread too. A failure is logged.
+    ///
+    /// - Parameters:
+    ///   - eventId: the notified event.
+    ///   - roomId: its room.
+    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String) async {
+        guard let client else { return }
+        do {
+            guard let room = try client.getRoom(roomId: roomId) else { return }
+            var configuration = Self.forwardTimelineConfiguration
+            configuration.focus = .live(hideThreadedEvents: false)
+            let timeline: Timeline = try await room.timelineWithConfiguration(configuration: configuration)
+            let isInTheStore = await (try? timeline.getEventTimelineItemByEventId(eventId: eventId)) != nil
+            if isInTheStore {
+                Logger.mergedChats.info("notification Mark as Read: the store has the event of \(roomId, privacy: .public)")
+                return
+            }
+            try await timeline.sendReadReceipt(receiptType: .read, eventId: eventId)
+            if try await room.roomInfo().isMarkedUnread {
+                try await room.setUnreadFlag(newValue: false)
+            }
+            Logger.mergedChats.info("notification Mark as Read: a receipt on the pushed event of \(roomId, privacy: .public)")
+        } catch {
+            Logger.mergedChats.error(
+                "failed to mark the notified event of \(roomId, privacy: .public) as read: \(String(describing: error), privacy: .public)"
+            )
+        }
+    }
+
     /// Marks rooms as unread (MATRIX-305, the iOS chat list's "Mark as
     /// Unread"): sets the SDK's marked-unread flag, as the Mac's room menu
     /// does. Rooms the client does not know are skipped. A failure is logged

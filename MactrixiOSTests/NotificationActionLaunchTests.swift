@@ -1,5 +1,6 @@
 @testable import Core
 @testable import MactrixiOS
+import MatrixRustSDK
 import Models
 import UserNotifications
 import Utils
@@ -11,6 +12,7 @@ private final class RecordingPerformer: NotificationActionPerformer {
     enum Call: Equatable {
         case send(text: String, roomId: String, threadRoot: String?)
         case markAsRead([String])
+        case markEvent(String, roomId: String)
         case removeDelivered([String])
         case remind([String])
     }
@@ -25,12 +27,65 @@ private final class RecordingPerformer: NotificationActionPerformer {
         calls.append(.markAsRead(roomIds))
     }
 
+    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String) async {
+        calls.append(.markEvent(eventId, roomId: roomId))
+    }
+
     func remind(roomIds: [String], at _: Date) async {
         calls.append(.remind(roomIds))
     }
 
     func removeDeliveredNotifications(roomIds: [String]) async {
         calls.append(.removeDelivered(roomIds))
+    }
+}
+
+/// The timeline of `MatrixClient.markNotifiedEventAsRead`: it finds the
+/// events of the store and logs each receipt.
+private final class FakeReceiptTimeline: MatrixRustSDK.Timeline, @unchecked Sendable {
+    private struct NotInTheStore: Error {}
+
+    nonisolated(unsafe) var log: FakeSDKLog!
+    nonisolated(unsafe) var roomId = ""
+    nonisolated(unsafe) var storedEvents: Set<String> = []
+
+    convenience init(log: FakeSDKLog, roomId: String, storedEvents: Set<String>) {
+        self.init(noHandle: .init())
+        self.log = log
+        self.roomId = roomId
+        self.storedEvents = storedEvents
+    }
+
+    override func getEventTimelineItemByEventId(eventId: String) async throws -> MatrixRustSDK.EventTimelineItem {
+        guard storedEvents.contains(eventId) else { throw NotInTheStore() }
+        return MatrixRustSDK.EventTimelineItem(
+            isRemote: true,
+            eventOrTransactionId: .eventId(eventId: eventId),
+            sender: "@alice:example.org",
+            senderProfile: .unavailable,
+            forwarder: nil,
+            forwarderProfile: nil,
+            isOwn: false,
+            isEditable: false,
+            content: .callInvite,
+            reactions: [],
+            eventTypeRaw: nil,
+            timestamp: 1_700_000_000_000,
+            localSendState: nil,
+            editSendState: nil,
+            redactionSendState: nil,
+            redactionReason: nil,
+            localCreatedAt: nil,
+            readReceipts: [:],
+            origin: nil,
+            canBeRepliedTo: true,
+            lazyProvider: LazyTimelineItemProvider(noHandle: .init())
+        )
+    }
+
+    @MainActor
+    override func sendReadReceipt(receiptType _: ReceiptType, eventId: String) async throws {
+        try await log.call("receipt \(roomId) \(eventId)")
     }
 }
 
@@ -59,6 +114,8 @@ final class NotificationActionLaunchTests: XCTestCase {
             XCTAssertEqual(reply.textInputPlaceholder, "Message")
             XCTAssertEqual(category.actions[1].title, "Mark as Read")
             XCTAssertFalse(category.actions.contains { $0.options.contains(.foreground) }, "no action opens the app")
+            XCTAssertTrue(reply.options.contains(.authenticationRequired), "a locked iPhone asks before a reply")
+            XCTAssertFalse(category.actions.dropFirst().contains { $0.options.contains(.authenticationRequired) })
         }
     }
 
@@ -73,6 +130,17 @@ final class NotificationActionLaunchTests: XCTestCase {
         PushNotificationContent.apply(target, category: NotificationAction.categoryIdentifier(threadRoot: "$r"), to: content)
         XCTAssertEqual(content.categoryIdentifier, NotificationAction.threadMessageCategoryIdentifier)
         XCTAssertEqual(NotificationTarget(userInfo: content.userInfo), target)
+    }
+
+    /// The extension writes the fallback first. A resolved invite has no
+    /// category: it must not keep the fallback's Reply and Mark as Read.
+    func testAResolvedInviteHasNoActions() {
+        let content = UNMutableNotificationContent()
+        PushNotificationContent.applyFallback(PushNotificationPayload(roomID: "!a:example.org", eventID: "$invite"), to: content)
+
+        PushNotificationContent.apply(NotificationTarget(roomId: "!a:example.org", eventId: "$invite"), category: nil, to: content)
+
+        XCTAssertEqual(content.categoryIdentifier, "")
     }
 
     // MARK: Routing
@@ -106,9 +174,105 @@ final class NotificationActionLaunchTests: XCTestCase {
         XCTAssertEqual(performer.calls, [
             .removeDelivered(rooms),
             .markAsRead(rooms),
+            .markEvent("$e", roomId: rooms[1]),
             .removeDelivered(["!c:example.org"]),
             .markAsRead(["!c:example.org"]),
+            .markEvent("$f", roomId: "!c:example.org"),
         ])
+    }
+
+    // MARK: Mark as Read with no sync
+
+    /// The store does not have the pushed event: the receipt of the chat is
+    /// on an older event, so the pushed event gets its own receipt, and the
+    /// marked-unread flag goes.
+    func testAnEventThatIsNotInTheStoreGetsItsReceipt() async throws {
+        let log = FakeSDKLog()
+        let room = FakeSDKRoom(rooms[0], log, isMarkedUnread: true)
+        room.timeline = FakeReceiptTimeline(log: log, roomId: rooms[0], storedEvents: ["$old"])
+        let client = try await FakeSDKClient.makeClient([room], log: log)
+
+        await client.markAsRead(roomIds: [rooms[0]])
+        await client.markNotifiedEventAsRead("$pushed", inRoom: rooms[0])
+
+        XCTAssertEqual(log.calls, ["read \(rooms[0])", "flag \(rooms[0]) false", "receipt \(rooms[0]) $pushed"])
+    }
+
+    /// The store has the event: the chat's receipt is on it or on a newer
+    /// one, and it does not move back.
+    func testAnEventInTheStoreGetsNoSecondReceipt() async throws {
+        let log = FakeSDKLog()
+        let room = FakeSDKRoom(rooms[0], log)
+        room.timeline = FakeReceiptTimeline(log: log, roomId: rooms[0], storedEvents: ["$pushed", "$newer"])
+        let client = try await FakeSDKClient.makeClient([room], log: log)
+
+        await client.markAsRead(roomIds: [rooms[0]])
+        await client.markNotifiedEventAsRead("$pushed", inRoom: rooms[0])
+
+        XCTAssertEqual(log.calls, ["read \(rooms[0])"])
+    }
+
+    /// The whole live path of a merged chat: each member room is read, and
+    /// the pushed event gets its receipt in its own room.
+    func testAMergedChatReadsEachRoomAndThePushedEventInItsRoom() async throws {
+        let log = FakeSDKLog()
+        let first = FakeSDKRoom(rooms[0], log)
+        let second = FakeSDKRoom(rooms[1], log)
+        first.timeline = FakeReceiptTimeline(log: log, roomId: rooms[0], storedEvents: [])
+        second.timeline = FakeReceiptTimeline(log: log, roomId: rooms[1], storedEvents: [])
+        let client = try await FakeSDKClient.makeClient([first, second], log: log)
+        let merges = MergedChatDocument(merges: [MergedChat(id: "merge", name: "Merged", rooms: rooms)])
+
+        await NotificationActionRouter.perform(
+            .markAsRead,
+            on: NotificationTarget(roomId: rooms[1], eventId: "$pushed"),
+            merges: merges,
+            now: .now,
+            performer: LiveNotificationActions(client: client),
+            platform: .iOS
+        )
+
+        XCTAssertEqual(log.calls, ["read \(rooms[0])", "read \(rooms[1])", "receipt \(rooms[1]) $pushed"])
+    }
+
+    // MARK: A reply that cannot start
+
+    /// No layer runs the actions: the typed text shows in "Reply not sent".
+    func testAReplyWithNoActionLayerPostsReplyNotSent() async {
+        let notifications = MatrixNotifications()
+        var posted: [String] = []
+        notifications.postReplyNotSent = { text, roomId in posted.append("\(roomId) \(text)") }
+
+        await notifications.perform(.reply("on my way"), on: NotificationTarget(roomId: rooms[0], eventId: "$e"))
+        await notifications.perform(.markAsRead, on: NotificationTarget(roomId: rooms[0], eventId: "$e"))
+
+        XCTAssertEqual(posted, ["\(rooms[0]) on my way"])
+    }
+
+    /// No session after the restore (no saved session, a failed restore,
+    /// a soft logout): a Reply posts "Reply not sent", Mark as Read nothing.
+    func testAReplyWithNoSessionPostsReplyNotSent() async {
+        let lifecycle = SessionLifecycle(appState: AppState(), restore: { nil }, startSync: { _ in }, registerForPush: { _ in })
+        var runner = NotificationActionRunner(session: lifecycle)
+        var posted: [NotificationActionRunner.Reply] = []
+        runner.postReplyNotSent = { posted.append($0) }
+        let reply = NotificationActionRunner.Reply(
+            identifier: NotificationAction.replyIdentifier,
+            userText: "on my way",
+            userInfo: NotificationTarget(roomId: rooms[0], eventId: "$e").userInfo
+        )
+
+        await runner.run(NotificationAction.replyIdentifier, reply: reply) { _ in XCTFail("no session") }
+        await runner.run(NotificationAction.markAsReadIdentifier) { _ in XCTFail("no session") }
+
+        XCTAssertEqual(posted, [NotificationActionRunner.Reply(text: "on my way", roomId: rooms[0])])
+    }
+
+    func testOnlyAReplyWithTextIsAReply() {
+        let userInfo = NotificationTarget(roomId: rooms[0], eventId: "$e").userInfo
+        XCTAssertNil(NotificationActionRunner.Reply(identifier: NotificationAction.replyIdentifier, userText: " ", userInfo: userInfo))
+        XCTAssertNil(NotificationActionRunner.Reply(identifier: NotificationAction.markAsReadIdentifier, userText: nil, userInfo: userInfo))
+        XCTAssertNil(NotificationActionRunner.Reply(identifier: NotificationAction.replyIdentifier, userText: "hi", userInfo: [:]))
     }
 
     // MARK: Background launch

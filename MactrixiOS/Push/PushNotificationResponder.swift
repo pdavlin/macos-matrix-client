@@ -45,7 +45,13 @@ extension PushNotificationResponder: @MainActor UNUserNotificationCenterDelegate
             model.notificationOpen.receive(target)
             return
         }
-        await NotificationActionRunner(session: model.session).run(response.actionIdentifier) { notifications in
+        let reply = NotificationActionRunner.Reply(
+            identifier: response.actionIdentifier,
+            userText: (response as? UNTextInputNotificationResponse)?.userText,
+            userInfo: response.notification.request.content.userInfo
+        )
+        let runner = NotificationActionRunner(session: model.session)
+        await runner.run(response.actionIdentifier, reply: reply) { notifications in
             await notifications.userNotificationCenter(center, didReceive: response)
         }
     }

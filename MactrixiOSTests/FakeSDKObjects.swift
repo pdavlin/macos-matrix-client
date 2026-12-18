@@ -233,8 +233,12 @@ final class FakeSDKRoom: MatrixRustSDK.Room, @unchecked Sendable {
         nil
     }
 
+    /// MATRIX-255: the timeline of the room, if a test gives one.
+    nonisolated(unsafe) var timeline: Timeline?
+
     override func timelineWithConfiguration(configuration _: TimelineConfiguration) async throws -> Timeline {
-        throw FakeSDKLog.NoNetwork()
+        guard let timeline else { throw FakeSDKLog.NoNetwork() }
+        return timeline
     }
 
     @MainActor

@@ -5,24 +5,24 @@ import Testing
 struct LocalEchoSendWatchTests {
     private typealias Echo = LocalEchoSendWatch.Echo
 
-    private let earlierFailure = Echo(id: "old", state: .sendingFailed(message: "Too large", isRecoverable: false))
+    private let earlierFailure = Echo(id: "old", state: .sendingFailed(message: "Too large", isRecoverable: false), body: "hi")
 
     /// The first update holds the items from before the send.
     private func watch(after earlier: [Echo] = []) -> LocalEchoSendWatch {
-        var watch = LocalEchoSendWatch()
+        var watch = LocalEchoSendWatch(text: "hi")
         #expect(watch.update(echoes: earlier, isSendQueueEnabled: true) == nil)
         return watch
     }
 
     @Test func theNewEchoThatIsSentEndsTheWait() {
         var watch = watch()
-        #expect(watch.update(echoes: [Echo(id: "txn", state: .sending)], isSendQueueEnabled: true) == nil)
-        #expect(watch.update(echoes: [Echo(id: "txn", state: .sent)], isSendQueueEnabled: true) == .sent)
+        #expect(watch.update(echoes: [Echo(id: "txn", state: .sending, body: "hi")], isSendQueueEnabled: true) == nil)
+        #expect(watch.update(echoes: [Echo(id: "txn", state: .sent, body: "hi")], isSendQueueEnabled: true) == .sent)
     }
 
     @Test func aFailedSendEndsTheWaitWithItsMessage() {
         var watch = watch()
-        let failed = Echo(id: "txn", state: .sendingFailed(message: "No network", isRecoverable: true))
+        let failed = Echo(id: "txn", state: .sendingFailed(message: "No network", isRecoverable: true), body: "hi")
         #expect(watch.update(echoes: [failed], isSendQueueEnabled: false) == .failed(message: "No network"))
     }
 
@@ -30,24 +30,46 @@ struct LocalEchoSendWatchTests {
     @Test func anEarlierFailedEchoIsNotTheSend() {
         var watch = watch(after: [earlierFailure])
         #expect(watch.update(echoes: [earlierFailure], isSendQueueEnabled: true) == nil)
-        let echoes = [earlierFailure, Echo(id: "txn", state: .sending)]
+        let echoes = [earlierFailure, Echo(id: "txn", state: .sending, body: "hi")]
         #expect(watch.update(echoes: echoes, isSendQueueEnabled: true) == nil)
-        #expect(watch.update(echoes: [earlierFailure, Echo(id: "txn", state: .sent)], isSendQueueEnabled: true) == .sent)
+        #expect(watch.update(echoes: [earlierFailure, Echo(id: "txn", state: .sent, body: "hi")], isSendQueueEnabled: true) == .sent)
     }
 
     /// The SDK stopped the queue for an earlier message: the echo stays
     /// pending with no failure of its own.
     @Test func aPendingEchoInAStoppedQueueFails() {
         var watch = watch()
-        let pending = [Echo(id: "txn", state: .sending)]
+        let pending = [Echo(id: "txn", state: .sending, body: "hi")]
         #expect(watch.update(echoes: pending, isSendQueueEnabled: false) == .failed(message: LocalEchoSendWatch.stoppedQueueMessage))
     }
 
     /// A sync's remote echo replaced the local echo.
     @Test func anEchoThatGoesAwayWasSent() {
         var watch = watch()
-        #expect(watch.update(echoes: [Echo(id: "txn", state: .sending)], isSendQueueEnabled: true) == nil)
+        #expect(watch.update(echoes: [Echo(id: "txn", state: .sending, body: "hi")], isSendQueueEnabled: true) == nil)
         #expect(watch.update(echoes: [], isSendQueueEnabled: true) == .sent)
+    }
+
+    /// A second Reply to the same room at the same time, or an older queued
+    /// message that the SDK adds late: a new echo with another text is not
+    /// this send.
+    @Test func aNewEchoWithAnotherTextIsNotTheSend() {
+        var watch = watch()
+        let other = Echo(id: "other", state: .sendingFailed(message: "No network", isRecoverable: true), body: "later")
+        #expect(watch.update(echoes: [other], isSendQueueEnabled: false) == nil)
+        let echoes = [other, Echo(id: "txn", state: .sending, body: "hi")]
+        #expect(watch.update(echoes: echoes, isSendQueueEnabled: true) == nil)
+        #expect(watch.update(echoes: [other, Echo(id: "txn", state: .sent, body: "hi")], isSendQueueEnabled: true) == .sent)
+    }
+
+    /// Two new echoes with the text: the last one is this send's.
+    @Test func twoNewEchoesWithTheTextTakeTheLast() {
+        var watch = watch()
+        let first = Echo(id: "first", state: .sent, body: "hi")
+        let echoes = [first, Echo(id: "txn", state: .sending, body: "hi")]
+        #expect(watch.update(echoes: echoes, isSendQueueEnabled: true) == nil)
+        let failed = Echo(id: "txn", state: .sendingFailed(message: "No network", isRecoverable: true), body: "hi")
+        #expect(watch.update(echoes: [first, failed], isSendQueueEnabled: false) == .failed(message: "No network"))
     }
 
     /// No echo yet: the send queue did not report the message.

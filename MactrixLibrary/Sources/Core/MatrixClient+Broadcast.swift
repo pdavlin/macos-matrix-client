@@ -85,10 +85,6 @@ public extension MatrixClient {
             packs = await loadedImagePacks(forRoom: roomId)
         }
         try await Self.sendText(text, to: room, packs: packs, threadRoot: threadRoot, waitsUntilSent: waitsUntilSent)
-        // MATRIX-286: a message in a thread follows the thread.
-        if let threadRoot {
-            ThreadFollowStore.shared.ownMessageQueued(inThread: threadRoot, room: room)
-        }
     }
 
     /// Builds the content and puts it into the room's send queue.
@@ -105,8 +101,14 @@ public extension MatrixClient {
     ///   - waitsUntilSent: MATRIX-255: false returns when the send queue has
     ///     the message. True keeps the timeline and listens to it until the
     ///     message's local echo is sent or failed (`LocalEchoSendWatch`).
-    ///     A failure throws `ReplySendFailure`, and a cancel of the task
-    ///     throws `CancellationError`: the message then stays in the queue.
+    ///     On a failure, the message is aborted through its send handle, as
+    ///     the Discard of `ThreadReplyWatch` does, so it cannot go out later,
+    ///     and `ReplySendFailure` is thrown. If the abort finds the message
+    ///     sent, the send counts as sent. A cancel of the task throws
+    ///     `CancellationError`: the message then stays in the queue.
+    ///
+    /// MATRIX-286: a message in a thread follows the thread when the queue
+    /// has it, also if the wait fails later.
     static func sendText(
         _ text: String,
         to room: MatrixRustSDK.Room,
@@ -123,6 +125,7 @@ public extension MatrixClient {
         let timeline: Timeline = try await room.timelineWithConfiguration(configuration: configuration)
         guard waitsUntilSent else {
             _ = try await timeline.send(msg: message)
+            ownMessageQueued(in: room, threadRoot: threadRoot)
             return
         }
         // The listener first, so that its first update has the items from
@@ -133,23 +136,28 @@ public extension MatrixClient {
             handle.cancel()
             withExtendedLifetime(timeline) {}
         }
-        _ = try await timeline.send(msg: message)
+        let sendHandle = try await timeline.send(msg: message)
+        ownMessageQueued(in: room, threadRoot: threadRoot)
 
         var items: [TimelineItem] = []
-        var watch = LocalEchoSendWatch()
+        var watch = LocalEchoSendWatch(text: markdown)
         for await diffs in listener {
             for diff in diffs {
                 ThreadReplyWatch.apply(diff, to: &items)
             }
             let echoes = items.compactMap { item -> LocalEchoSendWatch.Echo? in
                 guard let event = item.asEvent(), let state = event.sendState else { return nil }
-                return LocalEchoSendWatch.Echo(id: event.eventOrTransactionId.id, state: state)
+                return LocalEchoSendWatch.Echo(id: event.eventOrTransactionId.id, state: state, body: event.content.messageBody)
             }
             switch watch.update(echoes: echoes, isSendQueueEnabled: room.isSendQueueEnabled()) {
             case .sent:
                 return
-            case let .failed(message):
-                throw ReplySendFailure(message: message)
+            case let .failed(reason):
+                guard await abort(sendHandle) else {
+                    Logger.matrixClient.info("notification reply: the abort found the message sent")
+                    return
+                }
+                throw ReplySendFailure(message: reason)
             case nil:
                 continue
             }
@@ -157,9 +165,42 @@ public extension MatrixClient {
         // The listener ends only when the task is cancelled.
         throw CancellationError()
     }
+
+    /// MATRIX-286: a message in a thread follows the thread.
+    private static func ownMessageQueued(in room: MatrixRustSDK.Room, threadRoot: String?) {
+        if let threadRoot {
+            ThreadFollowStore.shared.ownMessageQueued(inThread: threadRoot, room: room)
+        }
+    }
+
+    /// MATRIX-255: aborts a failed message in the send queue, the call of
+    /// `ThreadReplyWatch.discard(_:)`.
+    ///
+    /// - Returns: false when the queue had nothing to abort: the message
+    ///   went out. A failed abort counts as aborted: the message is still
+    ///   not sent.
+    private static func abort(_ sendHandle: SendHandle) async -> Bool {
+        do {
+            let aborted = try await sendHandle.abort()
+            Logger.matrixClient.info("notification reply: abort returned \(aborted)")
+            return aborted
+        } catch {
+            Logger.matrixClient.error("notification reply: the abort failed: \(String(describing: error), privacy: .public)")
+            return true
+        }
+    }
 }
 
-/// MATRIX-255: the send queue had the message, and its send failed.
+private extension MatrixRustSDK.TimelineItemContent {
+    /// MATRIX-255: the plain body of a message, or nil for other content.
+    var messageBody: String? {
+        guard case let .msgLike(content: msgLike) = self, case let .message(content: message) = msgLike.kind else { return nil }
+        return message.body
+    }
+}
+
+/// MATRIX-255: the send queue had the message, and its send failed. The
+/// message was aborted.
 public struct ReplySendFailure: LocalizedError, Equatable {
     public let message: String
 

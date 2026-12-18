@@ -64,6 +64,12 @@ import Utils
     /// an action does nothing.
     @ObservationIgnored public var actionPerformer: (any NotificationActionPerformer)?
 
+    /// MATRIX-255: posts "Reply not sent" with the typed text when a reply
+    /// cannot start: no layer runs the actions. A test replaces it.
+    @ObservationIgnored public var postReplyNotSent: @MainActor (_ text: String, _ roomId: String) async -> Void = {
+        await MatrixNotifications.postReplyNotSent($0, roomId: $1)
+    }
+
     /// MATRIX-146: the account data of a Mac communication notification
     /// (avatars, own user ID). `startSync()` sets it. While it is nil, a
     /// message notification still donates its intent, without pictures.
@@ -149,6 +155,10 @@ extension MatrixNotifications: @MainActor UNUserNotificationCenterDelegate {
         }
         guard let actionPerformer else {
             Logger.notification.error("notification action for \(target.roomId): the account is not ready")
+            // MATRIX-255: a typed reply is not lost without a word.
+            if case let .reply(text) = action {
+                await postReplyNotSent(text, target.roomId)
+            }
             return
         }
         await NotificationActionRouter.perform(action, on: target, merges: mergedChats(), now: .now, performer: actionPerformer)
@@ -243,57 +253,6 @@ extension MatrixNotifications: @MainActor UNUserNotificationCenterDelegate {
         }
     }
 #endif
-
-extension MatrixNotifications {
-    /// The notification categories of this platform
-    /// (`NotificationAction.categoryActionIdentifiers(on:)`): a message, and
-    /// a message in a thread. No action has the `.foreground` option, so
-    /// none of them brings the app forward.
-    ///
-    /// - macOS: Reply, Mark as Read, Remind in 1 Hour (MATRIX-221).
-    /// - iOS: Reply and Mark as Read (MATRIX-255). The Notification Service
-    ///   Extension sets the category of a push.
-    ///
-    /// A message in a thread also has Unfollow Thread (MATRIX-286).
-    public nonisolated static var categories: Set<UNNotificationCategory> {
-        Set(NotificationAction.categoryActionIdentifiers(on: .current).map { identifier, actions in
-            category(identifier, actions: actions.compactMap(action(identifier:)))
-        })
-    }
-
-    /// The action of an identifier in `NotificationAction`.
-    private nonisolated static func action(identifier: String) -> UNNotificationAction? {
-        switch identifier {
-        case NotificationAction.replyIdentifier:
-            UNTextInputNotificationAction(
-                identifier: identifier,
-                title: "Reply",
-                options: [],
-                textInputButtonTitle: "Send",
-                textInputPlaceholder: "Message"
-            )
-        case NotificationAction.markAsReadIdentifier:
-            UNNotificationAction(identifier: identifier, title: "Mark as Read", options: [])
-        case NotificationAction.remindInOneHourIdentifier:
-            UNNotificationAction(identifier: identifier, title: "Remind in 1 Hour", options: [])
-        case NotificationAction.unfollowThreadIdentifier:
-            // MATRIX-286: the title is the Follow control's, so the app uses
-            // one term for the action.
-            UNNotificationAction(
-                identifier: identifier,
-                title: ThreadFollowControl.unfollowTitle,
-                options: [],
-                icon: UNNotificationActionIcon(systemImageName: "bell.slash")
-            )
-        default:
-            nil
-        }
-    }
-
-    private nonisolated static func category(_ identifier: String, actions: [UNNotificationAction]) -> UNNotificationCategory {
-        UNNotificationCategory(identifier: identifier, actions: actions, intentIdentifiers: [], options: [])
-    }
-}
 
 extension MatrixNotifications: MatrixRustSDK.SyncNotificationListener {
     public nonisolated func onNotification(notification: MatrixRustSDK.NotificationItem, roomId: String) {

@@ -1,3 +1,5 @@
+import Foundation
+
 /// Follows the local echo of one send until the room's send queue sent it
 /// or the send failed (MATRIX-255).
 ///
@@ -8,18 +10,25 @@
 ///
 /// The caller adds its timeline listener before the send. The first update
 /// holds the items from before the send: the SDK takes them when the
-/// listener is added. The first local echo after that, with an ID that the
-/// first update does not have, is the echo of the send.
+/// listener is added. The echo of the send is a local echo with an ID that
+/// the first update does not have and with the sent text as its body. An
+/// echo of another send can also be new: a second Reply to the same room at
+/// the same time, or an older queued message that the SDK adds after the
+/// first update. If two new echoes have the text, the last one is this
+/// send's. The watch keeps the echo that it found first.
 public struct LocalEchoSendWatch: Sendable {
     /// A local echo of the timeline.
     public struct Echo: Equatable, Sendable {
         /// The transaction ID (or event ID) of the echo.
         public let id: String
         public let state: LocalSendState
+        /// The plain body of a text message, or nil.
+        public let body: String?
 
-        public init(id: String, state: LocalSendState) {
+        public init(id: String, state: LocalSendState, body: String?) {
             self.id = id
             self.state = state
+            self.body = body
         }
     }
 
@@ -34,10 +43,19 @@ public struct LocalEchoSendWatch: Sendable {
     /// The message of a send that waits in a stopped send queue.
     public static let stoppedQueueMessage = "The chat's send queue is stopped."
 
+    private let text: String
     private var earlierEchoes: Set<String>?
     private var echoId: String?
 
-    public init() {}
+    /// - Parameter text: the body of the sent message. The comparison
+    ///   ignores spaces and line breaks at the start and the end.
+    public init(text: String) {
+        self.text = Self.trimmed(text)
+    }
+
+    private static func trimmed(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     /// Reads one update of the timeline.
     ///
@@ -55,7 +73,7 @@ public struct LocalEchoSendWatch: Sendable {
             return nil
         }
         if echoId == nil {
-            echoId = echoes.first { !earlierEchoes.contains($0.id) }?.id
+            echoId = echoes.last { !earlierEchoes.contains($0.id) && $0.body.map(Self.trimmed) == text }?.id
         }
         guard let echoId else { return nil }
         // The remote echo of a sync replaced the local echo.

@@ -8,6 +8,7 @@ private final class FakePerformer: NotificationActionPerformer {
     enum Call: Equatable {
         case send(text: String, roomId: String, threadRoot: String?)
         case markAsRead([String])
+        case markEvent(String, roomId: String)
         case remind([String], Date)
         case removeDelivered([String])
     }
@@ -20,6 +21,10 @@ private final class FakePerformer: NotificationActionPerformer {
 
     func markAsRead(roomIds: [String]) async {
         calls.append(.markAsRead(roomIds))
+    }
+
+    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String) async {
+        calls.append(.markEvent(eventId, roomId: roomId))
     }
 
     func remind(roomIds: [String], at date: Date) async {
@@ -46,7 +51,8 @@ struct NotificationActionTests {
     private func perform(
         _ action: NotificationAction,
         on target: NotificationTarget,
-        merges: [MergedChat] = []
+        merges: [MergedChat] = [],
+        platform: NotificationPlatform = .macOS
     ) async -> [FakePerformer.Call] {
         let performer = FakePerformer()
         await NotificationActionRouter.perform(
@@ -54,7 +60,8 @@ struct NotificationActionTests {
             on: target,
             merges: MergedChatDocument(merges: merges),
             now: now,
-            performer: performer
+            performer: performer,
+            platform: platform
         )
         return performer.calls
     }
@@ -140,6 +147,37 @@ struct NotificationActionTests {
     /// A merged chat is one chat: each member room is read.
     @Test func markAsReadInAMergedChatReadsEveryMember() async {
         let calls = await perform(.markAsRead, on: NotificationTarget(roomId: "!groupme"), merges: [seth])
+        #expect(calls == [.removeDelivered(["!slack", "!groupme"]), .markAsRead(["!slack", "!groupme"])])
+    }
+
+    /// MATRIX-255: the iOS Mark as Read also reads the notified event in
+    /// its room, after the chat.
+    @Test func theIOSMarkAsReadAlsoReadsTheNotifiedEvent() async {
+        let calls = await perform(.markAsRead, on: NotificationTarget(roomId: "!room", eventId: "$event"), platform: .iOS)
+        #expect(calls == [.removeDelivered(["!room"]), .markAsRead(["!room"]), .markEvent("$event", roomId: "!room")])
+    }
+
+    /// Each member room is read; the notified event is in its own room.
+    @Test func theIOSMarkAsReadInAMergedChatReadsTheEventInItsRoom() async {
+        let target = NotificationTarget(roomId: "!groupme", eventId: "$event")
+        let calls = await perform(.markAsRead, on: target, merges: [seth], platform: .iOS)
+        #expect(calls == [
+            .removeDelivered(["!slack", "!groupme"]),
+            .markAsRead(["!slack", "!groupme"]),
+            .markEvent("$event", roomId: "!groupme"),
+        ])
+    }
+
+    /// A notification with no event (a reminder) reads the chat only.
+    @Test func theIOSMarkAsReadWithNoEventReadsTheChatOnly() async {
+        let calls = await perform(.markAsRead, on: NotificationTarget(roomId: "!room"), platform: .iOS)
+        #expect(calls == [.removeDelivered(["!room"]), .markAsRead(["!room"])])
+    }
+
+    /// The Mac syncs: its Mark as Read does not change.
+    @Test func theMacMarkAsReadDoesNotReadTheNotifiedEvent() async {
+        let target = NotificationTarget(roomId: "!groupme", eventId: "$event")
+        let calls = await perform(.markAsRead, on: target, merges: [seth], platform: .macOS)
         #expect(calls == [.removeDelivered(["!slack", "!groupme"]), .markAsRead(["!slack", "!groupme"])])
     }
 

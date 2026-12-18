@@ -12,7 +12,9 @@ import OSLog
 ///   goes out through a timeline with the focus on that thread.
 /// - Mark as Read: `MatrixClient.markAsRead(roomIds:)`, the chat list's Mark
 ///   as Read: `Room.markAsRead(receiptType: .read)` on the latest event, and
-///   the marked-unread flag cleared.
+///   the marked-unread flag cleared. MATRIX-255: on iOS, then a receipt on
+///   the notified event if the store does not have it
+///   (`MatrixClient.markNotifiedEventAsRead(_:inRoom:)`).
 /// - Remind in 1 Hour: `InboxStateModel.remind(roomIds:at:)` (MATRIX-207).
 @MainActor
 final class LiveNotificationActions: NotificationActionPerformer {
@@ -40,7 +42,11 @@ final class LiveNotificationActions: NotificationActionPerformer {
     /// first (the task is cancelled), the reply stays in the send queue,
     /// which sends it in the next run of the app, and nothing posts.
     func sendReply(_ text: String, toRoom roomId: String, threadRoot: String?) async {
-        guard let client else { return }
+        guard let client else {
+            // MATRIX-255: the session ended; the typed text is not lost.
+            await MatrixNotifications.postReplyNotSent(text, roomId: roomId)
+            return
+        }
         do {
             try await client.sendText(text, toRoom: roomId, threadRoot: threadRoot, waitsUntilSent: Self.waitsUntilSent)
             let result = Self.waitsUntilSent ? "sent" : "queued"
@@ -55,6 +61,11 @@ final class LiveNotificationActions: NotificationActionPerformer {
 
     func markAsRead(roomIds: [String]) async {
         await client?.markAsRead(roomIds: roomIds)
+    }
+
+    /// MATRIX-255: the iOS Mark as Read, after `markAsRead(roomIds:)`.
+    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String) async {
+        await client?.markNotifiedEventAsRead(eventId, inRoom: roomId)
     }
 
     /// A notification says why when the reminder is not set (MATRIX-306).

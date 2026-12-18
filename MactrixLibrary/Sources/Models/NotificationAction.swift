@@ -182,6 +182,10 @@ public protocol NotificationActionPerformer: AnyObject {
     func sendReply(_ text: String, toRoom roomId: String, threadRoot: String?) async
     /// Sends a read receipt on the latest event of each room.
     func markAsRead(roomIds: [String]) async
+    /// MATRIX-255: sends a read receipt on the notified event of `roomId`
+    /// if the local store does not have that event. The iOS Mark as Read
+    /// calls it after `markAsRead(roomIds:)`.
+    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String) async
     /// Sets a MATRIX-207 reminder on the rooms for `date`.
     func remind(roomIds: [String], at date: Date) async
     /// Removes the delivered message notifications of the rooms.
@@ -196,6 +200,11 @@ public protocol NotificationActionPerformer: AnyObject {
 /// - Mark as Read and Remind in 1 Hour act on the chat: the room, or every
 ///   member of the merged chat that holds the room (MATRIX-139), as the
 ///   chat list's Mark as Read and Remind me later do.
+/// - MATRIX-255: on iOS, Mark as Read then also reads the notified event in
+///   its room. A notification action can run with no sync, when the local
+///   store does not have the pushed event yet: the receipt on the store's
+///   latest event is then older than the push. The Mac syncs, so it does
+///   not do this.
 @MainActor
 public enum NotificationActionRouter {
     /// Runs `action` for the notification of `target`. `.open` does
@@ -207,12 +216,14 @@ public enum NotificationActionRouter {
     ///   - merges: the account's merged chats.
     ///   - now: the current time, the start of Remind in 1 Hour.
     ///   - performer: the SDK layer.
+    ///   - platform: the platform of the notification (MATRIX-255).
     public static func perform(
         _ action: NotificationAction,
         on target: NotificationTarget,
         merges: MergedChatDocument,
         now: Date,
-        performer: some NotificationActionPerformer
+        performer: some NotificationActionPerformer,
+        platform: NotificationPlatform = .current
     ) async {
         switch action {
         case .open, .unfollowThread:
@@ -225,6 +236,9 @@ public enum NotificationActionRouter {
             let roomIds = InboxStateDocument.chatRoomIds(for: [target.roomId], merges: merges)
             await performer.removeDeliveredNotifications(roomIds: roomIds)
             await performer.markAsRead(roomIds: roomIds)
+            if platform == .iOS, let eventId = target.eventId {
+                await performer.markNotifiedEventAsRead(eventId, inRoom: target.roomId)
+            }
         case .remindInOneHour:
             guard let date = InboxTimeChoice.oneHour.date(now: now) else { return }
             let roomIds = InboxStateDocument.chatRoomIds(for: [target.roomId], merges: merges)

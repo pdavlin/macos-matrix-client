@@ -65,14 +65,13 @@ public enum PushNotificationContent {
     }
 
     /// MATRIX-286: the target's keys in `userInfo`. The other keys of the
-    /// push stay. MATRIX-255: and the category, if not nil.
+    /// push stay. MATRIX-255: and the category. Nil (an invite) removes the
+    /// fallback's message category, so the push has no actions.
     static func apply(_ target: NotificationTarget, category: String?, to content: UNMutableNotificationContent) {
         for (key, value) in target.userInfo {
             content.userInfo[key] = value
         }
-        if let category {
-            content.categoryIdentifier = category
-        }
+        content.categoryIdentifier = category ?? ""
     }
 
     /// MATRIX-255: the push's own room and event, and the message category,
