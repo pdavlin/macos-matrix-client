@@ -204,13 +204,24 @@ struct RoomListView<Item: RoomListItem>: View {
 /// message comes while the list is scrolled to its end, the list moves up
 /// with the bar. Else the bar would cover the last chat until the user
 /// scrolls. A list at its top does not move.
+///
+/// The list is not at its end while it scrolls there, so the follow keeps
+/// the end for the time of the scroll. Then a second message during the
+/// scroll also moves the list up. The follow ends after 0.5 s, when the
+/// list arrives, when it moves away from the end, or at a touch: so a list
+/// that another scroll took to its top stays there. The completion of
+/// `withAnimation` does not wait for a scroll of the list, so the follow
+/// has a time limit.
 private struct RoomListEndOverBar: ViewModifier {
     let lastRowID: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The end of the follow. In the past: no follow.
+    @State private var followsEndUntil = Date.distantPast
 
     private struct End: Equatable {
         let inset: CGFloat
+        let offset: CGFloat
         let isScrolledTo: Bool
     }
 
@@ -223,12 +234,26 @@ private struct RoomListEndOverBar: ViewModifier {
                     let end = top + geometry.containerSize.height - inset
                     return End(
                         inset: inset,
+                        offset: top,
                         isScrolledTo: top > 1 - geometry.contentInsets.top && end >= geometry.contentSize.height - 1
                     )
                 } action: { old, new in
-                    guard old.isScrolledTo, !new.isScrolledTo, new.inset > old.inset, let lastRowID else { return }
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                    if new.isScrolledTo || new.offset < old.offset - 1 {
+                        followsEndUntil = .distantPast
+                    }
+                    let follows = Date.now < followsEndUntil
+                    guard !new.isScrolledTo, old.isScrolledTo || follows, new.inset > old.inset, let lastRowID else {
+                        return
+                    }
+                    let animation: Animation? = reduceMotion ? nil : .easeOut(duration: 0.2)
+                    followsEndUntil = animation == nil ? .distantPast : .now.addingTimeInterval(0.5)
+                    withAnimation(animation) {
                         proxy.scrollTo(lastRowID, anchor: .bottom)
+                    }
+                }
+                .onScrollPhaseChange { _, phase in
+                    if phase == .tracking || phase == .interacting {
+                        followsEndUntil = .distantPast
                     }
                 }
         }
