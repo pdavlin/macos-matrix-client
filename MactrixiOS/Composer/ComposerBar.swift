@@ -281,7 +281,11 @@ private struct ComposerDraftHooks: ViewModifier {
             }
             .onChange(of: scenePhase) {
                 guard ComposerModel.savesDraft(entering: scenePhase) else { return }
-                saveNow()
+                // iOS lets the save end before it suspends the app.
+                let backgroundTask = AppBackgroundTask(name: "Save draft") {
+                    Logger.composerIOS.error("draft save: the background time ended first")
+                }
+                saveNow { backgroundTask.end() }
             }
             .onDisappear {
                 saveNow()
@@ -289,9 +293,12 @@ private struct ComposerDraftHooks: ViewModifier {
     }
 
     /// A save that the view's end does not cancel.
-    private func saveNow() {
+    ///
+    /// - Parameter done: called when the save ends.
+    private func saveNow(done: @escaping @MainActor () -> Void = {}) {
         Task { [model, target] in
             await model.saveDraft(to: target)
+            done()
         }
     }
 }
