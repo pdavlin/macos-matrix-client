@@ -271,17 +271,10 @@ struct SignedInRoomNavigation: View {
     /// chats of hidden labels, and every list but Archived and Snoozed leaves
     /// out the archived and snoozed chats.
     private var favouritePaging: RoomListFavouritePaging {
-        var hidden = matrixClient.inbox?.hiddenRoomIds ?? []
-        if matrixClient.resolvedRailFilter(railSelection) == .inbox {
-            hidden.formUnion(matrixClient.labels?.document.inboxHiddenRoomIds ?? [])
-        }
-        return RoomListFavouritePaging(
+        matrixClient.favouritePaging(
             filter: ChatListFilter.iosChoice(restoring: storedFilter),
-            chats: matrixClient.dockBadge.unreadChats.chats,
-            loadedRoomIDs: matrixClient.rooms.map(\.id),
-            narrowing: narrowingRoomIds,
-            hidden: hidden,
-            hasRun: matrixClient.roomListHasRun
+            rail: matrixClient.resolvedRailFilter(railSelection),
+            narrowing: narrowingRoomIds
         )
     }
 

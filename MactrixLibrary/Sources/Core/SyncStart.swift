@@ -140,9 +140,19 @@ struct SyncStart {
     private func subscribeToRoomEntries(of roomListService: RoomListService) async throws {
         let allRooms = try await step { try await roomListService.allRooms() }
         let listener = AsyncSDKListener<[RoomListEntriesUpdate]>()
-        let subscription = RoomListSubscription(to: allRooms, pageSize: 100, listener: listener)
+        let subscription = RoomListSubscription(to: allRooms, pageSize: UInt32(RoomListPages.pageSize), listener: listener)
         _ = subscription.controller.setFilter(kind: session.chatListFilter.roomListFilter(labelRooms: session.chatListLabelRooms))
         session.roomListSubscription = subscription
+        let pager = RoomListPager(controller: subscription.controller)
+        session.roomListPager = pager
+
+        // MATRIX-310: the SDK adds a page only under its count of the rooms.
+        let loadingStateListener = AsyncSDKListener<RoomListLoadingState>()
+        session.listenerTasks.append(loadingStateListener.deliver { [weak pager] in pager?.noteLoadingState($0) })
+        let loadingState = try allRooms.loadingState(listener: loadingStateListener)
+        session.roomListLoadingStateHandle?.cancel()
+        session.roomListLoadingStateHandle = loadingState.stateStream
+        pager.noteLoadingState(loadingState.state)
 
         session.roomEntriesTask = Task { [weak session] in
             for await roomEntries in listener {

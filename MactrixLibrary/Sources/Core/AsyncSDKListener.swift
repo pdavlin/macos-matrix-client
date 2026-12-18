@@ -118,6 +118,12 @@ extension AsyncSDKListener: RoomListServiceStateListener where Element == Matrix
     }
 }
 
+extension AsyncSDKListener: RoomListLoadingStateListener where Element == MatrixRustSDK.RoomListLoadingState {
+    public func onUpdate(state: MatrixRustSDK.RoomListLoadingState) {
+        publishValue(state)
+    }
+}
+
 extension AsyncSDKListener: RoomListServiceSyncIndicatorListener where Element == MatrixRustSDK.RoomListServiceSyncIndicator {
     public func onUpdate(syncIndicator: MatrixRustSDK.RoomListServiceSyncIndicator) {
         publishValue(syncIndicator)

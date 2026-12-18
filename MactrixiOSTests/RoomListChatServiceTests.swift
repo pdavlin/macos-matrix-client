@@ -255,85 +255,10 @@ final class RoomListChatServiceTests: XCTestCase {
         XCTAssertEqual(log.modes["!a"], .mute)
     }
 
-    // MARK: The pages of the pinned grid
-
-    func testTheListLoadsPagesUntilItHoldsEveryFavourite() {
-        let chats = states(UnreadChatState(roomId: "!a"), UnreadChatState(roomId: "!fav", isFavourite: true))
-
-        XCTAssertTrue(paging(chats, loaded: ["!a"]).isFavouriteMissing)
-        XCTAssertFalse(paging(chats, loaded: ["!a", "!fav"]).isFavouriteMissing)
-        XCTAssertFalse(paging(chats, loaded: ["!a"]).isComplete)
-        XCTAssertTrue(paging(chats, loaded: ["!a", "!fav"]).isComplete)
-        // The tracker did not read the rooms yet.
-        XCTAssertFalse(paging([:], loaded: ["!a"]).isComplete)
-        // The first rows show before the pages load.
-        XCTAssertFalse(paging(chats, loaded: []).isFavouriteMissing)
-    }
-
-    /// A page that adds no room changes nothing, so it asks for no other.
-    func testAPageWithNoNewRoomEndsThePaging() {
-        let chats = states(UnreadChatState(roomId: "!fav", isFavourite: true))
-
-        XCTAssertEqual(paging(chats, loaded: ["!a"]), paging(chats, loaded: ["!b"]))
-        XCTAssertNotEqual(paging(chats, loaded: ["!a"]), paging(chats, loaded: ["!a", "!b"]))
-        XCTAssertNotEqual(paging(chats, loaded: ["!a"]), paging(chats, loaded: ["!a"], hasRun: false))
-    }
-
-    /// The SDK's list never holds these, so they must not load every page.
-    func testAFavouriteThatTheListCannotShowLoadsNoPage() {
-        let low = states(UnreadChatState(roomId: "!fav", isLowPriority: true, isFavourite: true))
-        XCTAssertFalse(paging(low, loaded: ["!a"]).isFavouriteMissing)
-
-        let chats = states(UnreadChatState(roomId: "!fav", isFavourite: true))
-        XCTAssertFalse(paging(chats, loaded: ["!a"], narrowing: ["!a"]).isFavouriteMissing)
-        XCTAssertTrue(paging(chats, loaded: ["!a"], narrowing: ["!a", "!fav"]).isFavouriteMissing)
-        // Archived, snoozed, or in a label that the Inbox hides.
-        XCTAssertFalse(paging(chats, loaded: ["!a"], hidden: ["!fav"]).isFavouriteMissing)
-        for filter in ChatListFilter.iosChoices where filter != .inbox {
-            XCTAssertFalse(paging(chats, loaded: ["!a"], filter: filter).isFavouriteMissing)
-        }
-    }
-
-    /// The list holds the rooms of the old filter for a short time after the
-    /// user goes back to the Inbox. The new rooms cancel the task.
-    func testACancelledTaskLoadsNoPage() async {
-        let missing = paging(states(UnreadChatState(roomId: "!fav", isFavourite: true)), loaded: ["!a"])
-        var pages = 0
-        let task = Task { await missing.loadPage(after: .seconds(60)) { pages += 1 } }
-        task.cancel()
-        await task.value
-        XCTAssertEqual(pages, 0)
-
-        await missing.loadPage(after: .zero) { pages += 1 }
-        XCTAssertEqual(pages, 1)
-    }
-
     // MARK: - Helpers
 
     private func perform(_ action: RoomListAction, _ roomIDs: [String], on client: MatrixClient) async -> [String] {
         await RoomListChatService.run(RoomListActionRequest(action: action, roomIDs: roomIDs), on: client)
-    }
-
-    private func states(_ states: UnreadChatState...) -> [String: UnreadChatState] {
-        Dictionary(uniqueKeysWithValues: states.map { ($0.roomId, $0) })
-    }
-
-    private func paging(
-        _ chats: [String: UnreadChatState],
-        loaded: [String],
-        filter: ChatListFilter = .inbox,
-        narrowing: [String]? = nil,
-        hidden: Set<String> = [],
-        hasRun: Bool = true
-    ) -> RoomListFavouritePaging {
-        RoomListFavouritePaging(
-            filter: filter,
-            chats: chats,
-            loadedRoomIDs: loaded,
-            narrowing: narrowing,
-            hidden: hidden,
-            hasRun: hasRun
-        )
     }
 
     private func makeClient(

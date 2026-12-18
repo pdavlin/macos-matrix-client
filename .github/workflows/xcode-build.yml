@@ -90,9 +90,10 @@ jobs:
             exit "$status"
           fi
       # MATRIX-131: compile the integration test target so an API change
-      # cannot break it unnoticed. Do not run it here: the live login test
-      # needs the network and dev-account credentials, which CI does not
-      # have. scripts/test.sh runs it locally.
+      # cannot break it unnoticed. Do not run all of it here: the live login
+      # test needs the network and dev-account credentials, which CI does
+      # not have. scripts/test.sh runs it locally. The next step runs the
+      # tests that need neither.
       - name: Build integration tests (no run)
         run: |
           set -o pipefail
@@ -104,6 +105,25 @@ jobs:
           if [ "${status:-0}" -ne 0 ]; then
             echo "::group::Raw xcodebuild output (tail of integration-build.log)"
             tail -n 200 integration-build.log
+            echo "::endgroup::"
+            exit "$status"
+          fi
+      # MATRIX-310: the Mac sidebar's room list pages, over a fake SDK list
+      # with no server. No network and no credentials. The time limit stops
+      # a test host that hangs at launch.
+      - name: Test sidebar paging
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -scheme MactrixIntegrationTests \
+            -project Mactrix.xcodeproj \
+            -destination 'platform=macOS' \
+            -only-testing:MactrixIntegrationTests/SidebarPagingTests \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" DEVELOPMENT_TEAM="" CODE_SIGN_ENTITLEMENTS="" 2>&1 | tee sidebar-paging-test.log | xcbeautify --renderer github-actions || status=$?
+          if [ "${status:-0}" -ne 0 ]; then
+            echo "::group::Raw xcodebuild output (tail of sidebar-paging-test.log)"
+            tail -n 200 sidebar-paging-test.log
             echo "::endgroup::"
             exit "$status"
           fi
@@ -253,6 +273,7 @@ jobs:
             build.log
             test.log
             integration-build.log
+            sidebar-paging-test.log
             ios-build.log
             ios-test.log
             archive.log

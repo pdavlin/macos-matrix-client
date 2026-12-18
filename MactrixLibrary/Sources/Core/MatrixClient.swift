@@ -168,6 +168,11 @@ public class MatrixClient: MatrixRustSDK.ClientDelegate {
     // set and cancel these handles.
     @ObservationIgnored var roomEntriesTask: Task<Void, Never>?
     @ObservationIgnored var roomListSubscription: RoomListSubscription?
+    /// MATRIX-310: the pages of `roomListSubscription` that the Mac asked
+    /// for.
+    @ObservationIgnored var roomListPager: RoomListPager?
+    /// MATRIX-310: the SDK's count of the rooms, for `roomListPager`.
+    @ObservationIgnored var roomListLoadingStateHandle: TaskHandle?
     @ObservationIgnored var roomListServiceStateHandle: TaskHandle?
     /// MATRIX-317: the state tells the Mac notifications that an answer ended.
     @ObservationIgnored var syncNotificationStateHandle: TaskHandle?
@@ -258,7 +263,7 @@ public class MatrixClient: MatrixRustSDK.ClientDelegate {
     }
 
     /// MATRIX-247: shows one more page of the room-list entries (a page is
-    /// 100 rooms, `startSync()`). The SDK's dynamic adapters raise the
+    /// `RoomListPages.pageSize` rooms). The SDK's dynamic adapters raise the
     /// list's limit by one page (`addOnePage`). The iOS chat list calls it
     /// when its last row shows. Before `startSync()` it does nothing.
     public func loadMoreRooms() {

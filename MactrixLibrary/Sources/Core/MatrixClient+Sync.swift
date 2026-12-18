@@ -79,11 +79,14 @@ public extension MatrixClient {
         // server-side as a ~5 req/s storm of 401s (S-30).
         cancelListenerTasks()
         roomListSubscription = nil
+        roomListPager = nil
         notifications.syncQueue.close()
 
         // MATRIX-119: drop the per-room subscriptions and clear the badge.
         dockBadge.stop()
 
+        roomListLoadingStateHandle?.cancel()
+        roomListLoadingStateHandle = nil
         roomListServiceStateHandle?.cancel()
         roomListServiceStateHandle = nil
         syncNotificationStateHandle?.cancel()

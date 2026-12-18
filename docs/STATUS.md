@@ -32,6 +32,10 @@ Chat list (sidebar)
 - The pinned grid uses the layout of the chat list: the tile avatars start
   at the row avatar edge, with 12 pt between tile contents (MATRIX-150).
 - The row timestamps change bucket when the day changes (MATRIX-157).
+- The sidebar shows each chat of an account with more than 100 rooms
+  (MATRIX-310). The SDK list has 100 rooms for each page. The list loads
+  pages until the pinned grid holds each favourite, the rule of the iOS list,
+  and it loads one page more when its last chat shows.
 - Group avatars: a bubble cluster from the room heroes, else from the local
   member list. Colored initials when no picture exists.
 - Network badge for bridged rooms. Unread and send-failure dots.
@@ -376,6 +380,7 @@ Tooling
 | MATRIX-284 | Smoke on the phone (TestFlight): a DM push shows the sender's picture and a group push the group's name and picture; with Round closed, a label-muted chat's push shows no banner. With Round open, no push shows an iOS banner (MATRIX-298) |
 | MATRIX-298 | Smoke on the phone (TestFlight): with a chat open, another person writes in a different chat: the in-app banner shows, with no iOS banner and no sound; a tap opens the chat; a swipe up removes the banner. On the chat list only the row changes; with a filter that leaves the chat out, the banner shows. With the photo picker open, the banner comes after the picker closes. With Round closed, pushes come as before |
 | MATRIX-320 | Smoke on the phone (TestFlight): with an older build installed and a newer one out, the pill shows over the bottom toolbar of the chat list, and a tap opens Round in TestFlight. The close button hides it for 4 hours, and Settings > Build still has the newer build |
+| MATRIX-310 | Smoke on the Mac with the account of more than 100 rooms: each favourite is in the pinned grid soon after the start, and a scroll to the end of the Inbox shows the older chats |
 | MATRIX-266 | Smoke on the running app: the main window columns stop at a maximum width and the window does not grow |
 | MATRIX-237 | Smoke on the running app: the sidebar sync line shows the state of the sync that runs |
 | MATRIX-171 | Smoke on the running app: space data survives an offline launch, and the own service image follows a new Slack login |
@@ -427,6 +432,13 @@ Tooling
   cut to fit the square while the image loads.
 - iOS: if a message comes while a finger holds the chat list at its end, the
   bar covers 24 pt of the last row until the next scroll (MATRIX-299).
+- Mac (MATRIX-310): only the Inbox filter loads pages for a favourite. With
+  People, Groups, or Unanswered, a favourite after the first page of 100
+  rooms shows after a scroll to the end of the list.
+- Mac (MATRIX-310): the SDK keeps its page limit for every filter until
+  the app quits or signs out. Restart Sync keeps it. After a scroll to the
+  end of a long list, each filter holds up to that many rooms, each with its
+  room info listener.
 
 ### Not started
 

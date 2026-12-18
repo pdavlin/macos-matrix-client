@@ -101,8 +101,48 @@ struct SidebarView: View {
         appState.matrixClient.map(SidebarRail.chatIds(client:)) ?? []
     }
 
+    /// MATRIX-310: the favourites that the pinned grid must hold, the rule
+    /// of the iOS list. Nil when the client's list has the filter of another
+    /// window.
+    private func favouritePaging(narrowing: [String]?) -> RoomListFavouritePaging? {
+        guard let client = appState.matrixClient,
+              client.holdsChatList(filter: windowState.chatListFilter, narrowing: narrowing)
+        else { return nil }
+        return client.favouritePaging(
+            filter: windowState.chatListFilter,
+            rail: SidebarRail.filter(client: client, windowState: windowState),
+            narrowing: narrowing
+        )
+    }
+
+    /// MATRIX-310: the ID of the task that loads the next page when the end
+    /// of the list shows: the rooms of the list, so a page that adds no room
+    /// asks for no other. Nil before the SDK learned from sync how many
+    /// rooms there are, and when the client's list has the filter of
+    /// another window.
+    private func endPage(narrowing: [String]?) -> Int? {
+        guard let client = appState.matrixClient,
+              client.roomListHasRun,
+              client.holdsChatList(filter: windowState.chatListFilter, narrowing: narrowing)
+        else { return nil }
+        return client.rooms.count
+    }
+
+    /// MATRIX-310: loads one page more of the window's list, which had
+    /// `roomCount` rooms when the view decided to load it. Nothing when the
+    /// client's list has the filter of another window, when the list has
+    /// other rooms now, or when a page was asked for at this room count.
+    private func loadMoreRooms(after roomCount: Int) {
+        appState.matrixClient?.loadMoreRooms(
+            filter: windowState.chatListFilter,
+            narrowing: narrowingRoomIds,
+            roomCount: roomCount
+        )
+    }
+
     var body: some View {
         @Bindable var windowState = windowState
+        let paging = favouritePaging(narrowing: narrowingRoomIds)
 
         HStack(spacing: 0) {
             SidebarLabelRail(labels: labels)
@@ -145,6 +185,13 @@ struct SidebarView: View {
         // selection changes it too.
         .onChange(of: narrowingRoomIds) {
             applyChatListFilter()
+        }
+        // MATRIX-310: the SDK list has 100 rooms for each page. A favourite
+        // with no new message is on a later page, so the list loads pages
+        // until it holds each favourite, after the first rows show.
+        .task(id: paging) {
+            guard let paging else { return }
+            await paging.loadPage { loadMoreRooms(after: paging.roomCount) }
         }
         // The SDK filter is per client: when several windows chose different
         // filters, the active one wins. Labels have no change listener, so
@@ -251,6 +298,9 @@ struct SidebarView: View {
         let favorites = chats.visible.favorites
         let inbox = chats.visible.list
         let selectedItemId = windowState.chatSelection?.itemId
+        // MATRIX-310: the list loads the next page when its last chat shows.
+        let lastItemId = (inbox.last ?? favorites.last)?.id
+        let endPage = endPage(narrowing: narrowingRoomIds)
         // MATRIX-168: nil for the Inbox and for a filter with no chat.
         // MATRIX-172: it does not depend on the chats the list shows.
         // MATRIX-226: no title under the filter chip, which names the filter.
@@ -280,6 +330,7 @@ struct SidebarView: View {
                     // bubble cluster.
                     .onAppear { chats.rooms(of: item).forEach { $0.chatListRowDidAppear() } }
                     .onDisappear { chats.rooms(of: item).forEach { $0.chatListRowDidDisappear() } }
+                    .modifier(ChatListEndPaging(page: item.id == lastItemId ? endPage : nil, load: loadMoreRooms(after:)))
                     .contextMenu {
                         ChatListItemContextMenu(item: item, chats: chats)
                     }
@@ -292,16 +343,20 @@ struct SidebarView: View {
             // section has none then.
             if header.isEmpty {
                 Section {
-                    chatRows(inbox, chats: chats)
+                    chatRows(inbox, chats: chats, lastItemId: lastItemId, endPage: endPage)
                 }
             } else {
                 Section {
-                    chatRows(inbox, chats: chats)
+                    chatRows(inbox, chats: chats, lastItemId: lastItemId, endPage: endPage)
                 } header: {
                     sectionHeader(header)
                 }
             }
         }
+        // MATRIX-310: the app leaves out each room of a page, for example
+        // the archived chats or the chats that have an answer. With no row,
+        // no last row shows, so the list loads the next page here.
+        .modifier(ChatListEndPaging(page: lastItemId == nil ? endPage : nil, load: loadMoreRooms(after:)))
         // MATRIX-196: the system fade where the list runs under the toolbar.
         .scrollEdgeEffectStyle(ScrollEdgeToken.sidebarTop, for: .top)
         // MATRIX-206: "Archived <chat>" with Undo.
@@ -349,7 +404,11 @@ struct SidebarView: View {
 
 private extension SidebarView {
     /// The chat list's rows below the pinned grid.
-    func chatRows(_ inbox: [ChatListItem], chats: SidebarChatList) -> some View {
+    ///
+    /// - Parameters:
+    ///   - lastItemId: the last chat of the grid and the list.
+    ///   - endPage: the ID of the task that loads the next page, or nil.
+    func chatRows(_ inbox: [ChatListItem], chats: SidebarChatList, lastItemId: String?, endPage: Int?) -> some View {
         ForEach(inbox) { item in
             // MATRIX-222: Archive (Unarchive) under the pointer.
             ChatListRow(model: item.row, imageLoader: appState.matrixClient, primaryAction: rowAction(for: item))
@@ -365,6 +424,7 @@ private extension SidebarView {
                 .task(id: item.roomIds) {
                     await appState.matrixClient?.chatListTyping.watch(chats.rooms(of: item).map(\.room))
                 }
+                .modifier(ChatListEndPaging(page: item.id == lastItemId ? endPage : nil, load: loadMoreRooms(after:)))
                 .contextMenu {
                     ChatListItemContextMenu(item: item, chats: chats)
                 }
@@ -391,6 +451,25 @@ private extension SidebarView {
                 .buttonStyle(.borderless)
                 .help("Send one message to the chats of \(broadcastName)")
             }
+        }
+    }
+}
+
+/// MATRIX-310: loads the next page of the SDK list while the view is on the
+/// screen: the last chat of the list, or the list when it shows no chat.
+///
+/// `page` is the task's ID, the rooms of the list (`SidebarView.endPage`).
+/// A page that adds rooms changes it, so a last row that is still on the
+/// screen loads one page more. A page that adds no room ends the paging.
+/// Nil for each other row.
+private struct ChatListEndPaging: ViewModifier {
+    let page: Int?
+    let load: @MainActor (Int) -> Void
+
+    func body(content: Content) -> some View {
+        content.task(id: page) {
+            guard let page else { return }
+            load(page)
         }
     }
 }
