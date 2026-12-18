@@ -19,9 +19,9 @@ import Foundation
 ///
 /// The SDK can take lines out of the start of a body (a quote that starts
 /// with "> "), so a body that is the last whole lines of the text also
-/// matches. A rule
-/// of "the only new echo" would take an older queued echo that the SDK adds
-/// late, and a failure of that echo would abort this send.
+/// matches. A rule of "the only new echo" would take an older queued echo
+/// that the SDK adds late, and a failure of that echo would abort this
+/// send.
 public struct LocalEchoSendWatch: Sendable {
     /// A local echo of the timeline.
     public struct Echo: Equatable, Sendable {
