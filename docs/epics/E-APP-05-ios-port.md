@@ -211,15 +211,19 @@ The fence of 2026-10-27 is M1 parity plus push. The contract §11 row of
 - Media send (MATRIX-285, contract §11 row of 2026-12-10): paste, an attach
   menu (Photo Library and Files), and drag and drop on iPad, with the Mac's
   chips, caption, gallery, and upload badge. Photos in HEIC go as JPEG.
-  Camera capture stays out.
+- Camera capture in the attach menu, a photo or a video (MATRIX-251,
+  contract §11 row of 2026-12-18).
+- Composer drafts, one for each chat, in the SDK's draft store that the Mac
+  uses (MATRIX-253, contract §11 row of 2026-12-18).
+- Reply and Mark as Read on a message notification, as on the Mac, also
+  when the app is not running (MATRIX-255, contract §11 row of 2026-12-18).
 
 Still out of scope:
 
 - The rest of M2/M3: forwarding, markdown, mentions, the M3 message search,
   the media browser.
-- Deferred: composer drafts (MATRIX-253). Photos and files (MATRIX-251)
-  came in with MATRIX-285.
-- Snooze ends and reminders: only the Mac posts them for now (MATRIX-256).
+- Snooze ends and reminders: only the Mac posts them (MATRIX-256, Patrick
+  2026-12-18, after the iOS limits in the contract §11 row of that day).
 - Share extension, widgets, Android.
 
 ## 9. Risks
