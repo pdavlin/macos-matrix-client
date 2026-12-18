@@ -140,12 +140,12 @@ final class AppStateSignInRaceTests: XCTestCase {
         keychain.install([restored, signedIn], saved: signedIn)
         let gate = AsyncStream<Void>.makeStream()
         let log = Log()
-        let appState = AppState {
+        let appState = AppState(restore: {
             log.restores += 1
             if log.restores == 1 { throw KeychainLocked() }
             for await _ in gate.stream {}
             return restored
-        }
+        })
         await appState.restoreSavedSession()
         XCTAssertTrue(appState.restoreFailed)
 
@@ -185,14 +185,14 @@ final class AppStateSignInRaceTests: XCTestCase {
         let signedIn = try await HookedClient.makeClient(WaitLog())
         let gate = AsyncStream<Void>.makeStream()
         let log = Log()
-        let appState = AppState {
+        let appState = AppState(restore: {
             log.restores += 1
             if log.restores == 2 {
                 for await _ in gate.stream {}
                 log.built = try await HookedClient.makeClient(WaitLog())
             }
             throw KeychainLocked()
-        }
+        })
         await appState.restoreSavedSession()
 
         let retry = Task { await appState.retrySessionRestore() }

@@ -8,8 +8,40 @@ public final class AppState {
     public var matrixClient: MatrixClient? {
         didSet {
             // MATRIX-309: a new sign-in replaced the session that did not open.
-            if matrixClient != nil { restoreFailed = false }
+            // MATRIX-324: a session replaces the one of a soft logout too.
+            if matrixClient != nil {
+                restoreFailed = false
+                softLogoutAccount = nil
+                keptDeviceClient = nil
+            }
         }
+    }
+
+    /// MATRIX-324: the account of a saved session that the server ended with
+    /// a soft logout. The server kept the device, and the device keeps its
+    /// store and keys. The Mac and the iPhone show "Sign In Again" for it
+    /// (`signInOnKeptDevice`), not the sign-in, which makes a new device.
+    public internal(set) var softLogoutAccount: SoftLogoutAccount?
+    /// MATRIX-324: whether a sign-in again runs now.
+    public internal(set) var signInAgainRuns = false
+    /// MATRIX-324: the client with no session of the last sign-in again that
+    /// failed, on the store of `softLogoutAccount`. The next try uses it, so
+    /// that a wrong password does not build a second client on the store.
+    @ObservationIgnored var keptDeviceClient: (storeID: String, client: ClientProtocol)?
+    /// MATRIX-324: the keychain, the store folders, and the SDK of a sign-in
+    /// again. A test replaces them.
+    @ObservationIgnored let keptDevice: KeptDeviceSessions
+    /// MATRIX-324: the SDK client of the last session that ended. Weak: a
+    /// sign-in again waits until it is gone (`endedClientIsGone()`).
+    @ObservationIgnored weak var endedSDKClient: AnyObject?
+    /// MATRIX-324: how long a sign-in again waits for that client. A test
+    /// makes it short.
+    @ObservationIgnored var endedClientWait = Duration.seconds(2)
+
+    /// MATRIX-324: whether the Mac main window shows the sign-in: no
+    /// session, no failed restore (Retry), and no "Sign In Again".
+    public var needsSignIn: Bool {
+        matrixClient == nil && !restoreFailed && softLogoutAccount == nil
     }
 
     /// MATRIX-309: whether the last restore of the saved session failed on
@@ -39,30 +71,48 @@ public final class AppState {
     @ObservationIgnored var endingRestores: [UUID: Task<Void, Never>] = [:]
 
     /// MATRIX-304: the sign-out that runs now.
-    @ObservationIgnored private var resetTask: Task<Void, Never>?
+    @ObservationIgnored var resetTask: Task<Void, Never>?
 
     /// Called at the end of each sign-out, for what the app itself keeps on
     /// the device for the account (MATRIX-305).
     @ObservationIgnored public var didReset: (@MainActor () -> Void)?
 
     /// Loads the saved session. A test replaces it.
-    @ObservationIgnored private let restore: @MainActor () async throws -> MatrixClient?
+    /// MATRIX-324: with what its one keychain read found.
+    @ObservationIgnored private let restore: @MainActor () async throws -> SessionRestore
     /// MATRIX-309: saves the session of a client in the keychain. A test
     /// replaces it.
     @ObservationIgnored private let saveSession: @MainActor (MatrixClient) throws -> Void
 
     public init() {
-        restore = { try await MatrixClient.attemptRestore() }
+        restore = { try await MatrixClient.restoreSavedSession() }
         saveSession = { try $0.userSession().saveUserToKeychain() }
+        keptDevice = .live
     }
 
     /// MATRIX-309: for a test, with no keychain.
     init(
-        restore: @escaping @MainActor () async throws -> MatrixClient?,
-        saveSession: @escaping @MainActor (MatrixClient) throws -> Void = { _ in }
+        sessionRestore: @escaping @MainActor () async throws -> SessionRestore,
+        saveSession: @escaping @MainActor (MatrixClient) throws -> Void = { _ in },
+        keptDevice: KeptDeviceSessions = .none
     ) {
-        self.restore = restore
+        restore = sessionRestore
         self.saveSession = saveSession
+        self.keptDevice = keptDevice
+    }
+
+    /// MATRIX-309: for a test, with no keychain, and a restore that gives a
+    /// client or nil.
+    convenience init(
+        restore: @escaping @MainActor () async throws -> MatrixClient?,
+        saveSession: @escaping @MainActor (MatrixClient) throws -> Void = { _ in },
+        keptDevice: KeptDeviceSessions = .none
+    ) {
+        self.init(
+            sessionRestore: { try await SessionRestore(restore()) },
+            saveSession: saveSession,
+            keptDevice: keptDevice
+        )
     }
 
     /// MATRIX-309: a Mac sign-in sheet opened. Call `signInDidClose()` when
@@ -173,8 +223,9 @@ public final class AppState {
         guard matrixClient == nil else { return }
 
         let restored: MatrixClient?
+        let result: SessionRestore
         do {
-            restored = try await restore()
+            result = try await restore()
         } catch {
             // MATRIX-304: a local failure, not a sign-out. The session stays
             // saved, and Retry runs this again.
@@ -185,6 +236,15 @@ public final class AppState {
             restoreFailed = matrixClient == nil
             matrixClient?.claimSharedState()
             return
+        }
+        // MATRIX-324: a session that ended with a soft logout shows "Sign In
+        // Again", from the one read of the restore.
+        switch result {
+        case let .restored(client): restored = client
+        case .none: restored = nil
+        case let .softLoggedOut(account):
+            restored = nil
+            if matrixClient == nil { softLogoutAccount = account }
         }
         // MATRIX-309: a sign-in ended during the wait. Its client is the
         // session, and its sign-in saved its session in the keychain. The
@@ -234,13 +294,45 @@ public final class AppState {
     }
 
     private func performReset() async {
+        // MATRIX-324: the sign-out of a soft logout keeps the device and
+        // marks the saved session. Read before the reset: a sign-out that
+        // the user starts during it does not keep the device.
+        let client = matrixClient
+        // The account from the client itself, not from a second keychain
+        // read, which could fail and show the sign-in.
+        var session: UserSession?
+        if let client, let sdkSession = try? client.client?.session() {
+            session = UserSession(session: sdkSession, storeID: client.storeID, storePassphrase: client.storePassphrase)
+        }
+        // The old SDK client must be gone before a sign-in again builds a new
+        // client on its store.
+        endedSDKClient = client?.client
         do {
-            try await matrixClient?.reset()
+            try await client?.reset()
         } catch {
             Logger.viewCycle.error("Failed to reset matrix client: \(error)")
+        }
+        // Before `matrixClient` is nil: the Mac main window then shows "Sign
+        // In Again", not the sign-in.
+        if client?.softLogout == true, let session {
+            softLogoutAccount = SoftLogoutAccount(session)
         }
         matrixClient = nil
         didReset?()
         resetTask = nil
+    }
+}
+
+extension KeptDeviceSessions {
+    /// For a test of `AppState` that is not about a soft logout: no marker
+    /// and no keychain.
+    static var none: KeptDeviceSessions {
+        KeptDeviceSessions(
+            loadSaved: { nil },
+            storeExists: { _ in false },
+            buildClient: { _ in throw SignInAgainError.sessionChanged },
+            save: { _ in false },
+            remove: { _ in }
+        )
     }
 }

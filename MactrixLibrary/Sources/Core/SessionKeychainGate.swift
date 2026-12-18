@@ -69,6 +69,20 @@ final class SessionKeychainGate: Sendable {
         }
     }
 
+    /// MATRIX-324: marks the saved session as ended by a soft logout, if it
+    /// is this client's. The sign-out of a soft logout calls it after
+    /// `endSaves()`: the marker is not a new session, so it writes also
+    /// then, and only over this client's item.
+    ///
+    /// - Returns: Whether it marked the item.
+    func markSoftLoggedOut() throws -> Bool {
+        try state.withLock { state in
+            guard let saved = try state.store.load(), saved.storeID == storeID else { return false }
+            try state.store.save(saved.markedSoftLoggedOut())
+            return true
+        }
+    }
+
     /// The saved session if it is this client's and this client did not
     /// end, else nil.
     func load() throws -> UserSession? {

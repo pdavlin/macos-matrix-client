@@ -17,7 +17,7 @@ final class SessionLifecycleTests: XCTestCase {
     }
 
     func testPhaseIsRestoringBeforeTheRestoreRuns() {
-        let lifecycle = SessionLifecycle(appState: AppState(), hasSavedSession: { true }, restore: { nil }, startSync: { _ in })
+        let lifecycle = SessionLifecycle(appState: AppState(), savedSession: { .saved }, restore: { nil }, startSync: { _ in })
 
         XCTAssertEqual(lifecycle.phase, .restoring)
     }
@@ -25,7 +25,7 @@ final class SessionLifecycleTests: XCTestCase {
     /// MATRIX-297: with no saved session, the sign-in screen shows from the
     /// first frame, before the restore runs.
     func testNoSavedSessionIsSignedOutBeforeTheRestoreRuns() {
-        let lifecycle = SessionLifecycle(appState: AppState(), hasSavedSession: { false }, restore: { nil }, startSync: { _ in })
+        let lifecycle = SessionLifecycle(appState: AppState(), savedSession: { .none }, restore: { nil }, startSync: { _ in })
 
         XCTAssertEqual(lifecycle.phase, .signedOut)
     }
@@ -43,7 +43,7 @@ final class SessionLifecycleTests: XCTestCase {
     func testAFailedRestoreDoesNotShowTheSignIn() async {
         let lifecycle = SessionLifecycle(
             appState: AppState(),
-            hasSavedSession: { true },
+            savedSession: { .saved },
             restore: { throw TestError() },
             startSync: { _ in }
         )
@@ -61,7 +61,7 @@ final class SessionLifecycleTests: XCTestCase {
         let (gate, openGate) = AsyncStream<Void>.makeStream()
         let lifecycle = SessionLifecycle(
             appState: AppState(),
-            hasSavedSession: { true },
+            savedSession: { .saved },
             restore: {
                 calls.value += 1
                 if calls.value == 1 { throw TestError() }
@@ -99,7 +99,7 @@ final class SessionLifecycleTests: XCTestCase {
         let calls = Counter()
         let lifecycle = SessionLifecycle(
             appState: AppState(),
-            hasSavedSession: { true },
+            savedSession: { .saved },
             restore: {
                 calls.value += 1
                 throw TestError()
@@ -131,7 +131,7 @@ final class SessionLifecycleTests: XCTestCase {
         let calls = Counter()
         let lifecycle = SessionLifecycle(
             appState: AppState(),
-            hasSavedSession: { true },
+            savedSession: { .saved },
             restore: {
                 calls.value += 1
                 if calls.value == 1 { throw TestError() }
@@ -158,7 +158,7 @@ final class SessionLifecycleTests: XCTestCase {
         let (gate, openGate) = AsyncStream<Void>.makeStream()
         let lifecycle = SessionLifecycle(
             appState: AppState(),
-            hasSavedSession: { true },
+            savedSession: { .saved },
             restore: {
                 calls.value += 1
                 if calls.value == 1 { throw TestError() }
@@ -188,7 +188,7 @@ final class SessionLifecycleTests: XCTestCase {
         let client = try await makeClient()
         let lifecycle = SessionLifecycle(
             appState: AppState(),
-            hasSavedSession: { true },
+            savedSession: { .saved },
             restore: { throw TestError() },
             startSync: { _ in },
             registerForPush: { _ in }
@@ -228,9 +228,9 @@ final class SessionLifecycleTests: XCTestCase {
         let checks = Counter()
         let lifecycle = SessionLifecycle(
             appState: AppState(),
-            hasSavedSession: {
+            savedSession: {
                 checks.value += 1
-                return true
+                return .saved
             },
             restore: { nil },
             startSync: { _ in }

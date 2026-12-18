@@ -27,7 +27,7 @@ final class SoftLogoutTests: XCTestCase {
 
         await run.lifecycle.handleAuthenticationFailure()
 
-        XCTAssertEqual(run.lifecycle.phase, .signedOut)
+        XCTAssertEqual(Self.signInAgainUser(run.lifecycle.phase), "@dev:example.org", "MATRIX-324: Sign In Again")
         XCTAssertNil(run.client.client)
         XCTAssertEqual(run.removals, 0, "the saved session stays")
         XCTAssertFalse(run.waits.names.contains("logout"), "\(run.waits.names)")
@@ -92,7 +92,7 @@ final class SoftLogoutTests: XCTestCase {
         var pushRegistrations = 0
         let lifecycle = SessionLifecycle(
             appState: AppState(),
-            hasSavedSession: { true },
+            savedSession: { .saved },
             restore: { client },
             registerForPush: { _ in pushRegistrations += 1 }
         )
@@ -104,7 +104,7 @@ final class SoftLogoutTests: XCTestCase {
 
         XCTAssertEqual(pushRegistrations, 0)
         XCTAssertFalse(waits.names.contains("finish"), "no sync start: \(waits.names)")
-        XCTAssertEqual(lifecycle.phase, .signedOut)
+        XCTAssertEqual(Self.signInAgainUser(lifecycle.phase), "@dev:example.org", "MATRIX-324: Sign In Again")
         XCTAssertEqual(removals, 0)
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.path(percentEncoded: false)))
     }
@@ -121,7 +121,7 @@ final class SoftLogoutTests: XCTestCase {
         // What `SessionGate.task` calls.
         await run.lifecycle.restoreOnLaunch()
 
-        XCTAssertEqual(run.lifecycle.phase, .signedOut)
+        XCTAssertEqual(Self.signInAgainUser(run.lifecycle.phase), "@dev:example.org", "MATRIX-324: Sign In Again")
         XCTAssertNil(run.client.client)
         XCTAssertEqual(run.removals, 0)
         XCTAssertTrue(run.storeExists)
@@ -186,6 +186,12 @@ final class SoftLogoutTests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// MATRIX-324: the user of "Sign In Again", which a soft logout shows.
+    private static func signInAgainUser(_ phase: SessionLifecycle.Phase) -> String? {
+        guard case let .softLoggedOut(account) = phase else { return nil }
+        return account.userID
+    }
+
     /// A bounded wait: a condition that does not become true fails the test.
     private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
         let end = ContinuousClock.now + .seconds(2)
@@ -235,7 +241,7 @@ final class SoftLogoutTests: XCTestCase {
         let client = try await HookedClient.makeClient(waits)
         let lifecycle = SessionLifecycle(
             appState: AppState(),
-            hasSavedSession: { true },
+            savedSession: { .saved },
             restore: { client },
             registerForPush: { _ in }
         )

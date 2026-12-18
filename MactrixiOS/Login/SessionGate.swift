@@ -49,6 +49,14 @@ struct SessionGate<SignedIn: View>: View {
                     }),
                     goBack: session.signsInAgain ? { Task { await session.goBackToRestore() } } : nil
                 )
+            case let .softLoggedOut(account):
+                // MATRIX-324: the server kept the device. A sign-in here
+                // keeps its store and keys.
+                SignInAgainView(
+                    account: account,
+                    signIn: { try await session.signInOnKeptDevice(username: $0, password: $1) },
+                    signOut: { await session.signOutKeptDevice() }
+                )
             case .signedIn:
                 signedIn(SessionSecurityBanner(model: security))
                     .sessionSecuritySheets(model: security)

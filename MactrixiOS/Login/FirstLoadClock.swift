@@ -19,7 +19,7 @@ struct FirstLoadClock: Equatable {
         switch phase {
         case .restoring, .restoreFailed, .signedIn:
             if start == nil { start = now }
-        case .signedOut, nil:
+        case .signedOut, .softLoggedOut, nil:
             start = nil
         }
     }

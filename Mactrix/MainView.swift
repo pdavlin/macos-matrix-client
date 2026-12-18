@@ -140,8 +140,9 @@ struct MainView: View {
         }
         .onChange(of: appState.matrixClient.map(ObjectIdentifier.init)) { previous, current in
             if current == nil {
-                Logger.viewCycle.info("Matrix client is nil, present welcome sheet")
-                showWelcomeSheet = true
+                // MATRIX-324: not after a soft logout: "Sign In Again" shows.
+                Logger.viewCycle.info("Matrix client is nil, present welcome sheet: \(appState.needsSignIn, privacy: .public)")
+                showWelcomeSheet = appState.needsSignIn
                 // The client and its room handles are torn down; drop the selection so the
                 // detail pane doesn't stay bound to a dead room.
                 windowState.chatSelection = nil
@@ -255,8 +256,8 @@ struct MainView: View {
         await appState.restoreSavedSession()
 
         // MATRIX-309: a failed restore shows Retry and Sign In, not the
-        // sign-in sheet.
-        showWelcomeSheet = appState.matrixClient == nil && !appState.restoreFailed
+        // sign-in sheet. MATRIX-324: a soft logout shows "Sign In Again".
+        showWelcomeSheet = appState.needsSignIn
         // check if a room is selected and load it
         await onRoomSelected()
     }
@@ -274,7 +275,7 @@ struct MainView: View {
             // back to Retry, and the app does not quit.
             if appState.matrixClient != nil {
                 await onRoomSelected()
-            } else if !appState.restoreFailed {
+            } else if appState.needsSignIn {
                 NSApp.terminate(nil)
             }
         }
@@ -350,9 +351,13 @@ struct MainView: View {
 
 extension MainView {
     /// The chat, or Retry and Sign In when the saved session did not open.
-    /// That is not a sign-out.
+    /// That is not a sign-out. MATRIX-324: "Sign In Again" after a soft
+    /// logout.
     @ViewBuilder var detailPane: some View {
-        if appState.matrixClient == nil, appState.restoreFailed {
+        if appState.matrixClient == nil, let account = appState.softLogoutAccount {
+            SignInAgainContainer(account: account, didSignIn: onRoomSelected)
+                .id(account.userID)
+        } else if appState.matrixClient == nil, appState.restoreFailed {
             UI.RestoreFailedView(
                 isTrying: appState.isRestoring,
                 retry: retryRestore,
@@ -368,7 +373,7 @@ extension MainView {
     func retryRestore() {
         Task {
             await appState.retrySessionRestore()
-            showWelcomeSheet = appState.matrixClient == nil && !appState.restoreFailed
+            showWelcomeSheet = appState.needsSignIn
             await onRoomSelected()
         }
     }
@@ -394,7 +399,14 @@ private struct SignInSheetTracking: ViewModifier {
                 if showWelcomeSheet { appState.signInDidClose() }
             }
             .onChange(of: appState.restoreFailed) { _, failed in
-                if !failed, appState.matrixClient == nil, !showWelcomeSheet {
+                if !failed, appState.needsSignIn, !showWelcomeSheet {
+                    showWelcomeSheet = true
+                }
+            }
+            // MATRIX-324: Sign Out on "Sign In Again" removed the kept
+            // session.
+            .onChange(of: appState.softLogoutAccount) { _, account in
+                if account == nil, appState.needsSignIn, !showWelcomeSheet {
                     showWelcomeSheet = true
                 }
             }

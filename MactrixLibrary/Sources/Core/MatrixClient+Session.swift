@@ -167,7 +167,25 @@ public extension MatrixClient {
     /// MATRIX-213: an XCTest host restores no saved session unless the test
     /// injected the dev account. Without dev credentials it does not read the
     /// keychain at all.
+    ///
+    /// MATRIX-324: a session that the server ended with a soft logout is
+    /// nil here too: its token is rejected. `savedSessionState` tells it
+    /// apart from no session.
     static func savedSession(
+        policy: SessionRestorePolicy = .current,
+        load: () throws -> UserSession? = { try UserSession.loadUserFromKeychain() }
+    ) throws -> UserSession? {
+        guard let userSession = try savedItem(policy: policy, load: load) else { return nil }
+        guard !userSession.isSoftLoggedOut else {
+            Logger.matrixClient.info("the saved session ended with a soft logout: it is not restored")
+            return nil
+        }
+        return userSession
+    }
+
+    /// The saved item that the policy lets this launch read, also one with
+    /// the soft-logout marker (MATRIX-324). See `savedSession`.
+    static func savedItem(
         policy: SessionRestorePolicy = .current,
         load: () throws -> UserSession? = { try UserSession.loadUserFromKeychain() }
     ) throws -> UserSession? {
@@ -188,6 +206,36 @@ public extension MatrixClient {
             return nil
         }
         return userSession
+    }
+
+    /// What the saved session lets this launch do (MATRIX-324): the rule of
+    /// `savedItem`, and one keychain read.
+    ///
+    /// A session that the server ended with a soft logout is not restored:
+    /// its token is rejected. Its account signs in again on the same device.
+    /// A failed read is `.saved` (MATRIX-304): the restore then throws, and
+    /// the caller keeps the session and tries again.
+    static func savedSessionState(
+        policy: SessionRestorePolicy = .current,
+        load: () throws -> UserSession? = { try UserSession.loadUserFromKeychain() }
+    ) -> SavedSessionState {
+        do {
+            guard let userSession = try savedItem(policy: policy, load: load) else { return .none }
+            return userSession.isSoftLoggedOut ? .softLoggedOut(SoftLogoutAccount(userSession)) : .saved
+        } catch {
+            Logger.matrixClient.error("failed to read the saved session: \(String(describing: error), privacy: .public)")
+            return .saved
+        }
+    }
+
+    /// MATRIX-324: the account of a saved session that the server ended with
+    /// a soft logout, or nil. A failed read throws.
+    static func savedSoftLogoutAccount(
+        policy: SessionRestorePolicy = .current,
+        load: () throws -> UserSession? = { try UserSession.loadUserFromKeychain() }
+    ) throws -> SoftLogoutAccount? {
+        guard let userSession = try savedItem(policy: policy, load: load), userSession.isSoftLoggedOut else { return nil }
+        return SoftLogoutAccount(userSession)
     }
 
     /// Whether `attemptRestore()` has a session to restore (MATRIX-297). One
@@ -214,8 +262,29 @@ public extension MatrixClient {
     /// that while sync runs (`didReceiveAuthError`). So a caller must keep
     /// the session after a throw, and can try again.
     static func attemptRestore() async throws -> MatrixClient? {
-        guard let userSession = try savedSession() else { return nil }
+        guard case let .restored(client) = try await restoreSavedSession() else { return nil }
+        return client
+    }
 
+    /// MATRIX-324: the restore of the launch, with what its one keychain
+    /// read found. A session that the server ended with a soft logout is not
+    /// restored: no client, and no request. The caller shows "Sign In Again"
+    /// for its account and needs no second read, which could fail and show
+    /// the sign-in, which makes a new device. A failed read throws, as in
+    /// `attemptRestore` (MATRIX-304).
+    static func restoreSavedSession(
+        policy: SessionRestorePolicy = .current,
+        load: () throws -> UserSession? = { try UserSession.loadUserFromKeychain() }
+    ) async throws -> SessionRestore {
+        guard let userSession = try savedItem(policy: policy, load: load) else { return .none }
+        guard !userSession.isSoftLoggedOut else {
+            Logger.matrixClient.info("the saved session ended with a soft logout: it is not restored")
+            return .softLoggedOut(SoftLogoutAccount(userSession))
+        }
+        return try await .restored(restore(userSession))
+    }
+
+    private static func restore(_ userSession: UserSession) async throws -> MatrixClient {
         // Probe the store BEFORE building the client. `ClientBuilder` creates
         // the store directory, so once the client exists the directory is
         // always present and proves nothing about whether the session's crypto

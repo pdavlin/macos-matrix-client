@@ -45,6 +45,15 @@ Accounts and security
   the saved session stay, and the app does not log out. A token rejected
   before a window or the iPhone scene shows (a background launch, or only
   room windows open) ends the session when one appears (MATRIX-323).
+- After a soft logout, "Sign In Again" shows the user ID and asks for the
+  password, on the Mac (main window) and on iOS. The sign-in uses the same
+  device with its store and keys, so no new device appears. The saved
+  session has a marker: a launch does not restore the rejected token, sends
+  no request, and registers no pusher, and the Notification Service
+  Extension does not use it. A user name of another account is refused
+  before any request. A wrong password keeps the marker and the store for
+  another try. Sign Out removes the store and the saved session, and the
+  sign-in shows (MATRIX-324).
 
 Chat list (sidebar)
 
@@ -457,11 +466,15 @@ Tooling
   cut to fit the square while the image loads.
 - iOS: if a message comes while a finger holds the chat list at its end, the
   bar covers 24 pt of the last row until the next scroll (MATRIX-299).
-- After a soft logout, the sign-in makes a new device: the app cannot sign
-  in again with the device that the server kept. The old device stays in
-  the account's device list. By read, each launch before the new sign-in
-  restores the saved session one time, gets the rejected token, and shows
-  the sign-in again (MATRIX-323).
+- After a soft logout, "Sign In Again" has a password field only: a
+  session from an OAuth sign-in cannot sign in again on its device, and
+  must use Sign Out. Sign Out sends no logout (the token is rejected), so
+  the old device stays in the account's device list. If a view or a model
+  still holds the Swift `Client` of the old session, the sign-in again
+  waits 2 s and then asks the user to quit and open Round again. This check
+  does not see the Rust client: an SDK room or timeline that a Mac room
+  window or an iPhone screen keeps can still hold it. Not run on a server:
+  the sign-in again on the same device (MATRIX-324).
 - Mac (MATRIX-310): only the Inbox filter loads pages for a favourite. With
   People, Groups, or Unanswered, a favourite after the first page of 100
   rooms shows after a scroll to the end of the list.

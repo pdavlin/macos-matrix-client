@@ -264,7 +264,7 @@ final class RoomListPlaceholderTests: XCTestCase {
     func testASignOutRemovesTheCount() async throws {
         RoomListFavouriteMemory.count = 9
         let appState = AppState()
-        let lifecycle = SessionLifecycle(appState: appState, hasSavedSession: { false }, restore: { nil }, registerForPush: { _ in })
+        let lifecycle = SessionLifecycle(appState: appState, savedSession: { .none }, restore: { nil }, registerForPush: { _ in })
 
         try await appState.reset()
 

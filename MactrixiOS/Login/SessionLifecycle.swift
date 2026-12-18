@@ -32,6 +32,11 @@ final class SessionLifecycle {
         case restoreFailed
         case signedOut
         case signedIn
+        /// MATRIX-324: the server ended the saved session with a soft logout
+        /// and kept the device. "Sign In Again" shows for the account, and
+        /// no restore runs. Also before the first restore: the launch reads
+        /// the marker in its one keychain read, so no chat list shows.
+        case softLoggedOut(SoftLogoutAccount)
     }
 
     let appState: AppState
@@ -47,8 +52,8 @@ final class SessionLifecycle {
     /// The sign-in screen then has Back, and no restore runs.
     private(set) var signsInAgain = false
 
-    @ObservationIgnored private let checkSavedSession: @MainActor () -> Bool
-    @ObservationIgnored private let restore: @MainActor () async throws -> MatrixClient?
+    @ObservationIgnored private let checkSavedSession: @MainActor () -> SavedSessionState
+    @ObservationIgnored private let restore: @MainActor () async throws -> SessionRestore
     @ObservationIgnored private let startSync: @MainActor (MatrixClient) async throws -> Void
     @ObservationIgnored private let stopSync: @MainActor (MatrixClient) async -> Void
     @ObservationIgnored private let registerForPush: @MainActor (MatrixClient) async -> Void
@@ -59,8 +64,9 @@ final class SessionLifecycle {
     @ObservationIgnored private var lastSyncStep: Task<Void, Never>?
     /// MATRIX-297: whether the launch has a session to restore. Read one
     /// time, when the first view asks for the phase: a background launch
-    /// with no scene does not need it.
-    @ObservationIgnored private lazy var hasSavedSession = checkSavedSession()
+    /// with no scene does not need it. MATRIX-324: or a session that ended
+    /// with a soft logout.
+    @ObservationIgnored private lazy var savedSession = checkSavedSession()
     /// MATRIX-286: the restore that runs now.
     private var restoreTask: Task<Void, Never>?
 
@@ -77,36 +83,62 @@ final class SessionLifecycle {
     private static let settleAfterStop = Duration.milliseconds(500)
 
     /// - Parameters:
-    ///   - hasSavedSession: whether `restore` has a session to load. The
-    ///     default reads the keychain through `MatrixClient.hasSavedSession`.
-    ///   - restore: loads the saved session. The default reads the keychain
-    ///     through `MatrixClient.attemptRestore`, the same call the Mac app uses.
+    ///   - savedSession: whether `restore` has a session to load, or a
+    ///     session that ended with a soft logout (MATRIX-324). The default
+    ///     reads the keychain through `MatrixClient.savedSessionState`.
+    ///   - sessionRestore: loads the saved session, with what its one
+    ///     keychain read found (MATRIX-324). The default is
+    ///     `MatrixClient.restoreSavedSession`, the same call the Mac app uses.
     ///   - startSync: starts the sync loop of a new client, or restarts it.
     ///   - stopSync: stops the sync loop before iOS suspends the app.
     ///   - registerForPush: asks for notification permission and registers the
     ///     APNs pusher (MATRIX-89). It does not start sync.
     init(
         appState: AppState,
-        hasSavedSession: @escaping @MainActor () -> Bool = { MatrixClient.hasSavedSession() },
-        restore: @escaping @MainActor () async throws -> MatrixClient? = { try await MatrixClient.attemptRestore() },
+        savedSession: @escaping @MainActor () -> SavedSessionState = { MatrixClient.savedSessionState() },
+        sessionRestore: @escaping @MainActor () async throws -> SessionRestore = { try await MatrixClient.restoreSavedSession() },
         startSync: @escaping @MainActor (MatrixClient) async throws -> Void = { try await $0.startSync() },
         stopSync: @escaping @MainActor (MatrixClient) async -> Void = { await $0.stopSync() },
         registerForPush: @escaping @MainActor (MatrixClient) async -> Void = { await PushRegistration.shared.sessionDidStart($0) }
     ) {
         self.appState = appState
-        checkSavedSession = hasSavedSession
-        self.restore = restore
+        checkSavedSession = savedSession
+        restore = sessionRestore
         self.startSync = startSync
         self.stopSync = stopSync
         self.registerForPush = registerForPush
         appState.didReset = { RoomListFavouriteMemory.remove() }
     }
 
+    /// For a test: a restore that gives a client or nil.
+    convenience init(
+        appState: AppState,
+        savedSession: @escaping @MainActor () -> SavedSessionState = { MatrixClient.savedSessionState() },
+        restore: @escaping @MainActor () async throws -> MatrixClient?,
+        startSync: @escaping @MainActor (MatrixClient) async throws -> Void = { try await $0.startSync() },
+        stopSync: @escaping @MainActor (MatrixClient) async -> Void = { await $0.stopSync() },
+        registerForPush: @escaping @MainActor (MatrixClient) async -> Void = { await PushRegistration.shared.sessionDidStart($0) }
+    ) {
+        self.init(
+            appState: appState,
+            savedSession: savedSession,
+            sessionRestore: { try await SessionRestore(restore()) },
+            startSync: startSync,
+            stopSync: stopSync,
+            registerForPush: registerForPush
+        )
+    }
+
     var phase: Phase {
         if appState.matrixClient != nil { return .signedIn }
+        if let account = appState.softLogoutAccount { return .softLoggedOut(account) }
         if hasFinishedRestore || signsInAgain { return .signedOut }
         if restoreFailed { return .restoreFailed }
-        return hasSavedSession ? .restoring : .signedOut
+        switch savedSession {
+        case .none: return .signedOut
+        case .saved: return .restoring
+        case let .softLoggedOut(account): return .softLoggedOut(account)
+        }
     }
 
     /// Whether a restore runs now. With `restoreFailed`, the line shows it.
@@ -155,11 +187,20 @@ final class SessionLifecycle {
         }
 
         do {
-            let client = try await restore()
+            let result = try await restore()
             restoreFailed = false
-            hasFinishedRestore = true
-            if let client {
+            switch result {
+            case let .restored(client):
+                hasFinishedRestore = true
                 await attach(client)
+            case .none:
+                hasFinishedRestore = true
+            case let .softLoggedOut(account):
+                // MATRIX-324: from the one read of the restore. Before
+                // `hasFinishedRestore`, so that the phase does not show the
+                // sign-in for a moment.
+                appState.showSignInAgain(for: account)
+                hasFinishedRestore = true
             }
         } catch {
             Self.logger.error("failed to restore session: \(String(describing: error), privacy: .public)")
@@ -224,6 +265,31 @@ final class SessionLifecycle {
     func handleAuthenticationFailure() async {
         Self.logger.info("auth failed: tearing down the session")
         try? await appState.reset()
+    }
+
+    /// MATRIX-324: "Sign In Again" after a soft logout. It signs in on the
+    /// kept device, and the new session starts as after a sign-in. A throw
+    /// leaves the screen for another try.
+    ///
+    /// The screen can show before the restore at launch read the account.
+    /// Both actions wait for it.
+    func signInOnKeptDevice(username: String, password: String) async throws {
+        while let restoreTask {
+            await restoreTask.value
+        }
+        let client = try await appState.signInOnKeptDevice(username: username, password: password)
+        await attach(client)
+    }
+
+    /// MATRIX-324: Sign Out on "Sign In Again". The kept store and the saved
+    /// session go, and the sign-in shows.
+    func signOutKeptDevice() async {
+        while let restoreTask {
+            await restoreTask.value
+        }
+        guard appState.softLogoutAccount != nil else { return }
+        appState.signOutKeptDevice()
+        hasFinishedRestore = true
     }
 
     /// MATRIX-242: records a change of one scene, and stops or starts sync

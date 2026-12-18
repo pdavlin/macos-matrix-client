@@ -36,11 +36,18 @@ public extension MatrixClient {
     ///   store locks and the OAuth refresh lock exclude the app process.
     /// - The notification client uses `.multipleProcesses`, because the app
     ///   process can hold the same store at the same time.
-    static func notificationServiceClient() async throws -> NotificationServiceClient {
-        guard SessionStorageLocation.roots.isInAppGroupContainer else {
+    ///
+    /// MATRIX-324: a session that the server ended with a soft logout is no
+    /// session here: the server rejects its token, and the app signs in
+    /// again first. A test gives `inAppGroupContainer` and `load`.
+    static func notificationServiceClient(
+        inAppGroupContainer: Bool = SessionStorageLocation.roots.isInAppGroupContainer,
+        load: () throws -> UserSession? = { try UserSession.loadUserFromKeychain() }
+    ) async throws -> NotificationServiceClient {
+        guard inAppGroupContainer else {
             throw NotificationServiceClientError.noAppGroupContainer
         }
-        guard let userSession = try UserSession.loadUserFromKeychain() else {
+        guard let userSession = try load(), !userSession.isSoftLoggedOut else {
             throw NotificationServiceClientError.noSavedSession
         }
         guard FileManager.default.fileExists(atPath: URL.sessionData(for: userSession.storeID).path(percentEncoded: false)) else {

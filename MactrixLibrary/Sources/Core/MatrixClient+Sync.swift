@@ -149,6 +149,10 @@ public extension MatrixClient {
         syncServiceStarted = false
         roomListService = nil
         roomListServiceState = nil
+        // MATRIX-324: each SDK room holds the SDK client. After a soft
+        // logout, a sign-in again builds a new client on this store only
+        // when the old one is gone.
+        rooms = []
         roomListRequestTime = SyncRequestTime()
         showRoomSyncIndicator = nil
         notificationClient = nil
@@ -176,13 +180,23 @@ public extension MatrixClient {
         // MATRIX-323: after a soft logout the server keeps the device. A
         // logout that worked would remove it, so there is none. The store
         // with the device's keys stays, and the saved session with the store
-        // passphrase and the device ID. A later sign-in with the same device
-        // can use them. The next launch restores the session, the server
-        // rejects the token again, and the sign-in shows. A sign-in replaces
-        // the saved session, and the restore after it removes the store as
-        // an orphan.
+        // passphrase and the device ID.
+        //
+        // MATRIX-324: the saved session gets the soft-logout marker. The next
+        // launch then does not restore the rejected token, and shows "Sign In
+        // Again" for the account, which signs in on the same device
+        // (`AppState.signInOnKeptDevice`). Its Sign Out, or a new sign-in, replaces
+        // the saved session.
         let keepsDevice = softLogout
-        if !keepsDevice {
+        if keepsDevice {
+            do {
+                if try !keychainGate.markSoftLoggedOut() {
+                    Logger.matrixClient.error("soft logout: the saved session is not this client's; no marker")
+                }
+            } catch {
+                Logger.matrixClient.error("soft logout: failed to mark the saved session: \(error)")
+            }
+        } else {
             try? await client?.logout()
         }
         keychainGate.end()

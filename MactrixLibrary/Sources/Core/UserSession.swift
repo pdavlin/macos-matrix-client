@@ -19,6 +19,18 @@ public struct UserSession: Codable {
     public let oidcData: String?
     public let storeID: String
     public let storePassphrase: String
+    /// MATRIX-324: the server ended this session with a soft logout. It
+    /// kept the device, and this item keeps its store, its passphrase, and
+    /// the device ID for a sign-in again on the same device. No launch
+    /// restores the rejected token, and the Notification Service Extension
+    /// does not use it. A new save of the session (a sign-in, a sign-in
+    /// again, or a token refresh) writes no marker, so it clears it.
+    /// Optional: an item saved by an older build decodes with none.
+    public private(set) var softLogout: Bool?
+
+    /// MATRIX-324: whether the item is a session that the server ended with
+    /// a soft logout.
+    public var isSoftLoggedOut: Bool { softLogout == true }
 
     public init(session: Session, storeID: String, storePassphrase: String) {
         accessToken = session.accessToken
@@ -29,6 +41,14 @@ public struct UserSession: Codable {
         oidcData = session.oauthData
         self.storeID = storeID
         self.storePassphrase = storePassphrase
+        softLogout = nil
+    }
+
+    /// MATRIX-324: this session with the soft-logout marker.
+    func markedSoftLoggedOut() -> UserSession {
+        var marked = self
+        marked.softLogout = true
+        return marked
     }
 
     public var session: Session {

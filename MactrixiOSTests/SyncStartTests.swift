@@ -56,7 +56,7 @@ final class SyncStartTests: XCTestCase {
             client.removeSavedSession = { removals += 1 }
             let lifecycle = SessionLifecycle(
                 appState: AppState(),
-                hasSavedSession: { true },
+                savedSession: { .saved },
                 restore: { client },
                 registerForPush: { _ in }
             )
