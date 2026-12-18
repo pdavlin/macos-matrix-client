@@ -107,6 +107,9 @@ struct PastedImageTests {
         let date = Date(timeIntervalSince1970: 1_793_807_120)
         #expect(PastedImage.filename(date: date, contentType: .png, timeZone: utc) == "Pasted image 2026-11-04 at 15.45.20.png")
         #expect(PastedImage.filename(date: date, contentType: .jpeg, timeZone: utc) == "Pasted image 2026-11-04 at 15.45.20.jpeg")
+        // MATRIX-251: the iOS camera names its photos and videos.
+        #expect(PastedImage.filename(date: date, contentType: .quickTimeMovie, prefix: "Video", timeZone: utc)
+            == "Video 2026-11-04 at 15.45.20.mov")
     }
 }
 

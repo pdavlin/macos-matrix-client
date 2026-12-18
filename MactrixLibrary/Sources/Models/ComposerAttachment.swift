@@ -266,9 +266,16 @@ public enum PastedImage {
     /// - Parameters:
     ///   - date: the paste time.
     ///   - contentType: the type of the bytes to send.
+    ///   - prefix: the words before the date. The iOS camera gives `Photo`
+    ///     or `Video` (MATRIX-251).
     ///   - timeZone: the time zone for the date and time. Tests set it.
     /// - Returns: a name with the extension for `contentType`.
-    public static func filename(date: Date, contentType: UTType, timeZone: TimeZone = .current) -> String {
+    public static func filename(
+        date: Date,
+        contentType: UTType,
+        prefix: String = "Pasted image",
+        timeZone: TimeZone = .current
+    ) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
@@ -278,7 +285,7 @@ public enum PastedImage {
             parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0
         )
         let fileExtension = contentType.preferredFilenameExtension ?? "png"
-        return "Pasted image \(stamp).\(fileExtension)"
+        return "\(prefix) \(stamp).\(fileExtension)"
     }
 }
 

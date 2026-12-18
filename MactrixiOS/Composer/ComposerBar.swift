@@ -4,6 +4,7 @@ import OSLog
 import PhotosUI
 import SwiftUI
 import UI
+import UIKit
 
 /// The composer over the iOS timeline (MATRIX-86): the reply preview, when
 /// there is a reply target, or the edit preview in edit mode (MATRIX-252),
@@ -19,6 +20,9 @@ import UI
 /// or the file picker, a paste into the field and a drop on the bar (iPad)
 /// attach images and files, and the chips over the field show what goes.
 /// The text becomes the caption.
+///
+/// MATRIX-251: the attach menu also opens the system camera, when the
+/// device has one, and a photo or a video goes as a photo of the picker.
 struct ComposerBar: View {
     let target: ComposerTarget
     let placeholder: String
@@ -28,6 +32,10 @@ struct ComposerBar: View {
     var mergedSession: MergedComposerSession?
     /// Loads the account icons of the target picker's badges.
     var badgeImageLoader: (any UI.ImageLoader)?
+    /// Whether the attach menu has the camera item (MATRIX-251): false on
+    /// the simulator and on an iPad with no camera
+    /// (`ComposerAttachSource.menuItems(cameraAvailable:)`).
+    var isCameraAvailable = UIImagePickerController.isSourceTypeAvailable(.camera)
 
     /// The text and the send state. A caller gives a model only to start with
     /// one that has content: the DEBUG fixture and the tests.
@@ -38,6 +46,7 @@ struct ComposerBar: View {
     /// MATRIX-285: the attach menu's pickers.
     @State private var isPhotoPickerShown = false
     @State private var isFileImporterShown = false
+    @State private var isCameraShown = false
     @State private var photoSelection: [PhotosPickerItem] = []
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -78,6 +87,15 @@ struct ComposerBar: View {
             case let .failure(error):
                 Logger.composerIOS.error("file picker failed: \(error)")
             }
+        }
+        // MATRIX-251: the camera, full screen as in Messages.
+        .fullScreenCover(isPresented: $isCameraShown) {
+            ComposerCameraPicker { capture in
+                isCameraShown = false
+                guard let capture else { return }
+                Task { await model.importAttachments { await ComposerAttachmentImport.stage(capture) } }
+            }
+            .ignoresSafeArea()
         }
         // MATRIX-285: iPad drag and drop of images and files. A text drag
         // onto the field drops as text there.
@@ -178,15 +196,14 @@ extension ComposerBar {
         .clipShape(.rect(cornerRadius: ComposerGlassMetrics.cornerRadius, style: .continuous))
     }
 
-    /// The attach button (MATRIX-285): a menu with the photo library and
-    /// the files. Camera capture is out of scope.
+    /// The attach button (MATRIX-285): a menu with the camera (MATRIX-251),
+    /// the photo library, and the files.
     private var attachButton: some View {
         Menu {
-            Button("Photo Library", systemImage: "photo.on.rectangle") {
-                isPhotoPickerShown = true
-            }
-            Button("Files", systemImage: "folder") {
-                isFileImporterShown = true
+            ForEach(ComposerAttachSource.menuItems(cameraAvailable: isCameraAvailable), id: \.self) { source in
+                Button(source.title, systemImage: source.systemImage) {
+                    open(source)
+                }
             }
         } label: {
             Image(systemName: "plus")
@@ -198,6 +215,15 @@ extension ComposerBar {
         .buttonStyle(.plain)
         .accessibilityLabel("Attach")
         .accessibilityIdentifier("composerAttach")
+    }
+
+    /// Shows the picker of an attach menu item.
+    private func open(_ source: ComposerAttachSource) {
+        switch source {
+        case .camera: isCameraShown = true
+        case .photoLibrary: isPhotoPickerShown = true
+        case .files: isFileImporterShown = true
+        }
     }
 
     /// Attaches the items of a paste or a drop that the paste rule takes.
