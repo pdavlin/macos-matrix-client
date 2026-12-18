@@ -244,15 +244,21 @@ struct SignedInRoomNavigation: View {
     /// MATRIX-277: the Inbox leaves out the chats of labels hidden from the
     /// Inbox, as on the Mac: the drawer reaches them under their label.
     /// MATRIX-248 kept them, when the phone had no other list for them.
+    ///
+    /// MATRIX-253: each row shows its saved draft ("Draft: …"), and the
+    /// Drafts filter keeps the chats with one, as on the Mac (MATRIX-224).
     private var chats: [RoomListChat<SidebarRoom>] {
         let now = CurrentDay.shared.observedNow
+        let filter = ChatListFilter.iosChoice(restoring: storedFilter)
         let visible = matrixClient.visibleChatList(
             entries: matrixClient.chatListEntries(rooms: matrixClient.chatRooms, now: now),
             rail: matrixClient.resolvedRailFilter(railSelection),
-            filter: ChatListFilter.iosChoice(restoring: storedFilter),
+            filter: filter,
             labels: matrixClient.labels?.document ?? ChatLabelDocument(),
             now: now
         )
+        .withDrafts(matrixClient.composerDrafts.drafts)
+        .filtered(for: filter)
         return RoomListChats.make(from: visible.ordered, rooms: matrixClient.rooms)
     }
 

@@ -113,6 +113,29 @@ protocol ComposerTarget: AnyObject {
     func resumeReply(restores: Bool)
     /// Sends the edit through the shared `LiveTimeline.edit(_:with:)`.
     func saveEdit(_ request: ComposerEditRequest, content: ComposerEditContent) async throws
+
+    // MARK: Draft (MATRIX-253)
+
+    /// Whether a saved reply or edit can be found now: the live target
+    /// needs the SDK timeline.
+    var canRestoreDraftEvents: Bool { get }
+    /// Reads the saved draft.
+    func loadDraft() async -> ComposerDraftLoad
+    /// Makes the saved reply target the reply again. Nothing changes when
+    /// the event is not found.
+    func restoreReply(id: String) async
+    /// Starts the target's side of a saved edit, or nil when the event is
+    /// not found or cannot be edited.
+    func restoreEdit(id: String) async -> ComposerEditRequest?
+    /// Writes `content` as the draft, or clears the draft when the content
+    /// is empty.
+    ///
+    /// - Returns: false when nothing was written: an edit of a local echo,
+    ///   or an error.
+    func saveDraft(_ content: ComposerDraftContent) async -> Bool
+    /// A loaded draft put text in the field. That is no typing, so no
+    /// typing notice goes.
+    func draftDidRestore(hasContent: Bool) async
 }
 
 /// A target with no media send: the DEBUG fixture.
@@ -144,16 +167,34 @@ extension ComposerTarget {
     func resumeReply(restores _: Bool) {}
 
     func saveEdit(_: ComposerEditRequest, content _: ComposerEditContent) async throws {}
+
+    var canRestoreDraftEvents: Bool { true }
+
+    func loadDraft() async -> ComposerDraftLoad {
+        .empty
+    }
+
+    func restoreReply(id _: String) async {}
+
+    func restoreEdit(id _: String) async -> ComposerEditRequest? {
+        nil
+    }
+
+    func saveDraft(_: ComposerDraftContent) async -> Bool {
+        true
+    }
+
+    func draftDidRestore(hasContent _: Bool) async {}
 }
 
-/// The composer's text and send state (MATRIX-86), and its edit mode
-/// (MATRIX-252).
+/// The composer's text and send state (MATRIX-86), its edit mode
+/// (MATRIX-252), and its saved draft (MATRIX-253, `ComposerModel+Draft`).
 @MainActor @Observable
 final class ComposerModel {
     var text = ""
     private(set) var isSending = false
-    /// The edit in progress, or nil.
-    private(set) var edit: ComposerEditState?
+    /// The edit in progress, or nil. The draft load sets it for a saved edit.
+    var edit: ComposerEditState?
     /// MATRIX-179: the Apple Music links of the message that waits for the
     /// Songlink prompt, or nil when no prompt is open.
     private(set) var musicLinkOffer: OutboundMusicLinks?
@@ -163,6 +204,19 @@ final class ComposerModel {
     /// The imports that run now: a photo, a file, or a pasted item that is
     /// still copied. Send waits for them, so no picked item is left out.
     private(set) var pendingImports = 0
+
+    // MARK: Draft state (MATRIX-253)
+
+    /// Where the draft load is. No save runs before it is `.loaded`.
+    var draftPhase: ComposerDraftPhase = .notLoaded
+    /// What the store holds, as far as this composer knows: a save that
+    /// would write the same content is skipped. Nil when it is not known.
+    @ObservationIgnored var savedDraft: ComposerDraftContent?
+    /// The text that a draft load put in the field, until the content hook
+    /// sees it (`takeRestoredText()`).
+    @ObservationIgnored var restoredText: String?
+    /// The last save in the queue: the saves run one after the other.
+    @ObservationIgnored var draftSave: Task<Void, Never>?
 
     var canSend: Bool {
         if let edit {
@@ -238,7 +292,11 @@ final class ComposerModel {
             if text.isEmpty {
                 text = draft
             }
+            return
         }
+        // MATRIX-253: the sent text is no draft now. After `cancelReply()`,
+        // so no empty reply draft is written.
+        await saveDraft(to: target)
     }
 
     // MARK: - Media (MATRIX-285)
@@ -279,6 +337,7 @@ final class ComposerModel {
             text = ""
         }
         target.cancelReply()
+        await saveDraft(to: target)
     }
 
     // MARK: - Edit mode (MATRIX-252)
@@ -344,6 +403,7 @@ final class ComposerModel {
             // The user can start another edit while the call runs.
             guard self.edit == edit else { return }
             endEdit(target: target)
+            await saveDraft(to: target)
         }
     }
 }

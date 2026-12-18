@@ -13,6 +13,12 @@ import UI
 /// send target (`MergedSendTarget.resolve`: the manual pick, else the room
 /// of the newest activity, else the default room). Every call goes to that
 /// member's `LiveTimeline`, with the calls of `LiveComposerTarget`.
+///
+/// MATRIX-253: the draft is the Mac's: one text for each merged chat, in
+/// memory for the app session (`MergedComposerSession.saveDraft`,
+/// `MergedComposerDrafts`), because the target room can change while the
+/// user writes. No member room's SDK draft is read or written. A reply or
+/// an edit is not kept.
 @MainActor
 final class MergedComposerTarget: ComposerTarget {
     let session: MergedComposerSession
@@ -147,6 +153,28 @@ final class MergedComposerTarget: ComposerTarget {
         guard let editTarget, editTarget.target.id == request.id else { throw LiveComposerTarget.UnknownEditError() }
         let packs = client?.imagePacks.packs(forRoom: editTarget.timeline.room.id) ?? []
         try await editTarget.timeline.edit(editTarget.target, with: content.resolvingEmoji(in: packs))
+    }
+
+    // MARK: - Draft (MATRIX-253)
+
+    func loadDraft() async -> ComposerDraftLoad {
+        let text = session.draftText
+        return text.isEmpty ? .empty : .draft(text: text, kind: .newMessage)
+    }
+
+    /// Writes the text only. While the composer edits, that is the text from
+    /// before the edit (`MergedComposerDrafts.textToKeep`).
+    func saveDraft(_ content: ComposerDraftContent) async -> Bool {
+        session.saveDraft(composerText: content.text, textBeforeEdit: content.textBeforeEdit)
+        // MATRIX-224: the merged chat's row shows the draft.
+        client?.composerDrafts.mergedDraftDidChange(mergeId: session.merge.id, text: session.draftText)
+        return true
+    }
+
+    /// A loaded draft keeps the target still, as typed text does, with no
+    /// typing notice.
+    func draftDidRestore(hasContent: Bool) async {
+        session.composerContentDidChange(hasContent: hasContent)
     }
 }
 

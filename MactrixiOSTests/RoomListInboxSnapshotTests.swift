@@ -9,6 +9,8 @@ import XCTest
 /// until" note under each name) and its empty state, and the search
 /// results with a merged chat and the archived and snoozed marks, in light
 /// and dark. MATRIX-290: the Unread empty state and the filter choices.
+/// MATRIX-253: the Drafts list, with the "Draft:" line of a room and of a
+/// merged chat, and its empty state.
 @MainActor
 final class RoomListInboxSnapshotTests: SnapshotTestCase {
     private typealias Item = SampleRoomListItem
@@ -67,6 +69,20 @@ final class RoomListInboxSnapshotTests: SnapshotTestCase {
         assertPicture(of: filterChoices(), .dark)
     }
 
+    // MARK: Drafts (MATRIX-253)
+
+    func testDraftsListLight() {
+        assertScreen(of: draftsShell(), .light)
+    }
+
+    func testDraftsListDark() {
+        assertScreen(of: draftsShell(), .dark)
+    }
+
+    func testNoDrafts() {
+        assertScreen(of: emptyShell(.drafts), .light)
+    }
+
     // MARK: Search marks
 
     func testSearchResultsWithMarksLight() {
@@ -104,6 +120,12 @@ final class RoomListInboxSnapshotTests: SnapshotTestCase {
         inbox.snooze(["!dm2"], until: now.addingTimeInterval(3600), at: now)
         inbox.snooze(["!seth-wa", "!seth-signal"], until: now.addingTimeInterval(24 * 3600), at: now)
         return shell(filter: .snoozed, chats: Item.chats(Self.rooms, inbox: inbox, filter: .snoozed))
+    }
+
+    /// A room and the merged chat with Seth have a draft.
+    private func draftsShell() -> some View {
+        let drafts = ChatListDrafts(rooms: ["!dm1": "See you at 6"], merges: ["merged-seth": "Did you get the tickets?"])
+        return shell(filter: .drafts, chats: Item.chats(Self.rooms, filter: .drafts, drafts: drafts))
     }
 
     private func filterChoices() -> some View {

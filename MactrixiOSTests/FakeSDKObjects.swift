@@ -19,6 +19,10 @@ final class FakeSDKLog: @unchecked Sendable {
     var accountData: [String: String] = [:]
     /// The account data events that were written, in order.
     var accountDataWrites: [String] = []
+    /// MATRIX-253: the saved composer drafts by room ID, then thread root
+    /// ("" for the room timeline), and the draft writes, in order.
+    var drafts: [String: [String: ComposerDraft]] = [:]
+    var draftWrites: [String] = []
 
     /// The most calls that ran at one time.
     var mostAtOneTime = 0
@@ -231,8 +235,27 @@ final class FakeSDKRoom: MatrixRustSDK.Room, @unchecked Sendable {
         throw FakeSDKLog.NoNetwork()
     }
 
-    override func loadComposerDraft(threadRoot _: String?) async throws -> ComposerDraft? {
-        nil
+    @MainActor
+    override func loadComposerDraft(threadRoot: String?) async throws -> ComposerDraft? {
+        log.drafts[roomID]?[threadRoot ?? ""]
+    }
+
+    /// MATRIX-253: writes "save <room> <thread root or -> <type> <text>".
+    @MainActor
+    override func saveComposerDraft(draft: ComposerDraft, threadRoot: String?) async throws {
+        let type = switch draft.draftType {
+        case .newMessage: "new"
+        case let .reply(eventId): "reply(\(eventId))"
+        case let .edit(eventId): "edit(\(eventId))"
+        }
+        log.draftWrites.append("save \(roomID) \(threadRoot ?? "-") \(type) \(draft.plainText)")
+        log.drafts[roomID, default: [:]][threadRoot ?? ""] = draft
+    }
+
+    @MainActor
+    override func clearComposerDraft(threadRoot: String?) async throws {
+        log.draftWrites.append("clear \(roomID) \(threadRoot ?? "-")")
+        log.drafts[roomID]?[threadRoot ?? ""] = nil
     }
 
     override func fetchThreadSubscription(threadRootEventId _: String) async throws -> ThreadSubscription? {

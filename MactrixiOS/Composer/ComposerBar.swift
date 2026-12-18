@@ -23,6 +23,10 @@ import UIKit
 ///
 /// MATRIX-251: the attach menu also opens the system camera, when the
 /// device has one, and a photo or a video goes as a photo of the picker.
+///
+/// MATRIX-253: the draft loads when the bar appears, and saves after a
+/// pause in typing, when the bar goes, and when the app goes to the
+/// background (`ComposerModel+Draft`).
 struct ComposerBar: View {
     let target: ComposerTarget
     let placeholder: String
@@ -50,6 +54,7 @@ struct ComposerBar: View {
     @State private var photoSelection: [PhotosPickerItem] = []
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ComposerGlassChrome(usesGlass: !reduceTransparency) {
@@ -60,12 +65,18 @@ struct ComposerBar: View {
             fieldRows
         }
         .task(id: ComposerContentKey(text: model.text, attachmentCount: model.attachments.attachments.count)) {
+            // MATRIX-253: a loaded draft is no typing.
+            if model.takeRestoredText() {
+                await target.draftDidRestore(hasContent: !model.text.isEmpty || !model.attachments.isEmpty)
+                return
+            }
             // As the Mac composer: a notice on every non-empty change. The
             // SDK times it out, and sending clears it. A merged chat's
             // target also keeps its member while the field has text or
             // attachments.
             await target.contentDidChange(isTextEmpty: model.text.isEmpty, hasAttachments: !model.attachments.isEmpty)
         }
+        .modifier(ComposerDraftHooks(model: model, target: target, scenePhase: scenePhase))
         // MATRIX-285: the attach menu's two pickers.
         .photosPicker(
             isPresented: $isPhotoPickerShown,
@@ -241,6 +252,56 @@ extension ComposerBar {
 private struct ComposerContentKey: Hashable {
     let text: String
     let attachmentCount: Int
+}
+
+/// The draft's load and saves (MATRIX-253).
+private struct ComposerDraftHooks: ViewModifier {
+    let model: ComposerModel
+    let target: ComposerTarget
+    let scenePhase: ScenePhase
+
+    func body(content: Content) -> some View {
+        content
+            .task {
+                await model.loadDraft(from: target)
+            }
+            // A saved reply or edit needs the SDK timeline to find its event.
+            .task(id: target.canRestoreDraftEvents) {
+                await model.restoreDraftEvent(on: target)
+            }
+            // After a pause in typing, so a killed app keeps the draft. A
+            // change of the reply or the edit saves too.
+            .task(id: ComposerDraftKey(
+                text: model.text,
+                replyId: target.reply?.id,
+                editId: model.edit?.request.id,
+                isLoaded: model.isDraftLoaded
+            )) {
+                await model.saveDraftAfterPause(to: target)
+            }
+            .onChange(of: scenePhase) {
+                guard ComposerModel.savesDraft(entering: scenePhase) else { return }
+                saveNow()
+            }
+            .onDisappear {
+                saveNow()
+            }
+    }
+
+    /// A save that the view's end does not cancel.
+    private func saveNow() {
+        Task { [model, target] in
+            await model.saveDraft(to: target)
+        }
+    }
+}
+
+/// What the draft's pause save watches (MATRIX-253).
+private struct ComposerDraftKey: Hashable {
+    let text: String
+    let replyId: String?
+    let editId: String?
+    let isLoaded: Bool
 }
 
 /// The reply target above the composer field, with a cancel button.

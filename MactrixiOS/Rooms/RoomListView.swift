@@ -398,7 +398,10 @@ struct RoomListEmptyState: View {
             empty("No Archived Chats", description: "Chats you archive appear here.")
         case .snoozed:
             empty("No Snoozed Chats", description: "Chats you snooze appear here.")
-        case .inbox, .unanswered, .drafts, .people, .groups:
+        case .drafts:
+            // MATRIX-253.
+            empty("No Drafts", description: "Chats with a message you started appear here.")
+        case .inbox, .unanswered, .people, .groups:
             ContentUnavailableView(
                 "No Rooms",
                 systemImage: "bubble.left.and.bubble.right",

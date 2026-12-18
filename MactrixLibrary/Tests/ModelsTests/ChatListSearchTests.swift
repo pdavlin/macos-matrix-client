@@ -56,10 +56,12 @@ struct ChatListSearchTests {
 
 /// MATRIX-247: the iOS list filter menu offers the Inbox and Low Priority.
 /// MATRIX-248: and Archived and Snoozed. MATRIX-290: and Unread.
+/// MATRIX-253: and Drafts.
 struct ChatListFilterIOSTests {
-    /// MATRIX-290: Unread comes right after the Inbox.
-    @Test func offersInboxUnreadLowPriorityArchivedAndSnoozed() {
-        #expect(ChatListFilter.iosChoices == [.inbox, .unread, .lowPriority, .archived, .snoozed])
+    /// MATRIX-290: Unread comes right after the Inbox. MATRIX-253: Drafts
+    /// after Unread.
+    @Test func offersInboxUnreadDraftsLowPriorityArchivedAndSnoozed() {
+        #expect(ChatListFilter.iosChoices == [.inbox, .unread, .drafts, .lowPriority, .archived, .snoozed])
     }
 
     @Test func restoresAnOfferedFilter() {
@@ -68,11 +70,11 @@ struct ChatListFilterIOSTests {
         #expect(ChatListFilter.iosChoice(restoring: "unread") == .unread)
         #expect(ChatListFilter.iosChoice(restoring: "archived") == .archived)
         #expect(ChatListFilter.iosChoice(restoring: "snoozed") == .snoozed)
+        #expect(ChatListFilter.iosChoice(restoring: "drafts") == .drafts)
     }
 
     @Test func restoresTheInboxForAnythingElse() {
         #expect(ChatListFilter.iosChoice(restoring: nil) == .inbox)
-        #expect(ChatListFilter.iosChoice(restoring: "drafts") == .inbox)
         #expect(ChatListFilter.iosChoice(restoring: "unanswered") == .inbox)
         #expect(ChatListFilter.iosChoice(restoring: "no such filter") == .inbox)
     }
@@ -83,6 +85,7 @@ struct ChatListFilterIOSTests {
         #expect(ChatListFilter.lowPriority.iosListTitle == "Low Priority")
         #expect(ChatListFilter.archived.iosListTitle == "Archived")
         #expect(ChatListFilter.snoozed.iosListTitle == "Snoozed")
+        #expect(ChatListFilter.drafts.iosListTitle == "Drafts")
     }
 
     /// MATRIX-290: a long-press on the filter button shows Unread.
@@ -94,6 +97,7 @@ struct ChatListFilterIOSTests {
         #expect(ChatListFilter.lowPriority.iosLongPressChoice == .unread)
         #expect(ChatListFilter.archived.iosLongPressChoice == .unread)
         #expect(ChatListFilter.snoozed.iosLongPressChoice == .unread)
+        #expect(ChatListFilter.drafts.iosLongPressChoice == .unread)
     }
 
     /// MATRIX-290: a long-press while Unread shows returns to the Inbox.

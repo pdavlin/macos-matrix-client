@@ -195,8 +195,8 @@ final class ConversationLayoutTests: XCTestCase {
 
     // MARK: - The typed text
 
-    /// iOS keeps no drafts (MATRIX-253), so a text view that is made again
-    /// is the loss of a message.
+    /// A text view that is made again loses the text typed since the last
+    /// draft save (MATRIX-253 saves after a pause in typing).
     func testNoChangeOfTheComposerLosesTheTypedText() async throws {
         let screen = try await makeScreen()
         let typed = TimelineFixtureComposerSteps.longText

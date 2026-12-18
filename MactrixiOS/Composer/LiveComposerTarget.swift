@@ -21,6 +21,11 @@ import OSLog
 /// `LiveTimeline.pendingComposerEdit` (`requestEdit(of:)`). The composer
 /// takes it from here, and the save goes through the shared
 /// `LiveTimeline.edit(_:with:)`, as on the Mac.
+///
+/// MATRIX-253: the draft goes to the SDK's draft store of the room, for the
+/// timeline's thread root, with the calls and the draft types of the Mac
+/// (`ChatInputView+Draft`). A save or a clear on the room timeline also
+/// goes to the chat list's draft cache.
 @MainActor
 final class LiveComposerTarget: ComposerTarget {
     struct TimelineNotReadyError: Error {}
@@ -39,15 +44,19 @@ final class LiveComposerTarget: ComposerTarget {
     /// The client whose image packs resolve the `:name:` tokens of an edit
     /// (MATRIX-156), as on the Mac. Nil before a session is restored.
     let client: MatrixClient?
+    /// The chat list's draft cache (MATRIX-224): the client's, unless a
+    /// test gives one.
+    let drafts: ChatListDraftsModel?
 
     /// The SDK side of the edit in progress (MATRIX-252).
     private var editTarget: MessageEditTarget?
     /// The reply target from before the edit, or nil.
     private var suspendedReply: MatrixRustSDK.EventTimelineItem?
 
-    init(timeline: LiveTimeline, client: MatrixClient? = nil) {
+    init(timeline: LiveTimeline, client: MatrixClient? = nil, drafts: ChatListDraftsModel? = nil) {
         self.timeline = timeline
         self.client = client
+        self.drafts = drafts ?? client?.composerDrafts
     }
 
     var reply: ComposerReply? {
@@ -120,6 +129,112 @@ final class LiveComposerTarget: ComposerTarget {
         guard let target = editTarget, target.id == request.id else { throw UnknownEditError() }
         let packs = client?.imagePacks.packs(forRoom: timeline.room.id) ?? []
         try await timeline.edit(target, with: content.resolvingEmoji(in: packs))
+    }
+
+    // MARK: - Draft (MATRIX-253)
+
+    var canRestoreDraftEvents: Bool {
+        timeline.timeline != nil
+    }
+
+    func loadDraft() async -> ComposerDraftLoad {
+        do {
+            guard let draft = try await timeline.room.room.loadComposerDraft(threadRoot: timeline.focusedThreadId) else {
+                return .empty
+            }
+            return .draft(text: draft.plainText, kind: ComposerDraftKind(draft.draftType))
+        } catch {
+            Logger.composerIOS.error("failed to load draft: \(error)")
+            return .empty
+        }
+    }
+
+    func restoreReply(id: String) async {
+        guard let inner = timeline.timeline else { return }
+        do {
+            timeline.sendReplyTo = try await inner.getEventTimelineItemByEventId(eventId: id)
+        } catch {
+            Logger.composerIOS.error("failed to resolve the draft's reply target: \(error)")
+        }
+    }
+
+    func restoreEdit(id: String) async -> ComposerEditRequest? {
+        guard let inner = timeline.timeline else { return nil }
+        do {
+            let item = try await inner.getEventTimelineItemByEventId(eventId: id)
+            guard let target = MessageEditTarget(event: item) else {
+                Logger.composerIOS.error("the draft's edit target is not editable: \(id)")
+                return nil
+            }
+            editTarget = target
+            client?.loadImagePacks(forRoom: timeline.room.id)
+            return ComposerEditRequest(id: target.id, kind: target.kind, originalDraftText: target.originalDraftText)
+        } catch {
+            Logger.composerIOS.error("failed to resolve the draft's edit target: \(error)")
+            return nil
+        }
+    }
+
+    func saveDraft(_ content: ComposerDraftContent) async -> Bool {
+        let room = timeline.room.room
+        let threadRoot = timeline.focusedThreadId
+        do {
+            if content.isEmpty {
+                try await room.clearComposerDraft(threadRoot: threadRoot)
+                reportDraftToChatList(nil)
+                return true
+            }
+            // A local echo has no event ID yet, so its edit is not saved.
+            guard let draftType = Self.sdkDraftType(content.kind, edit: editTarget.map { ($0.id, $0.itemId) }) else {
+                return false
+            }
+            let draft = ComposerDraft(plainText: content.text, htmlText: nil, draftType: draftType, attachments: [])
+            try await room.saveComposerDraft(draft: draft, threadRoot: threadRoot)
+            reportDraftToChatList(draft)
+            return true
+        } catch {
+            Logger.composerIOS.error("failed to save draft: \(error)")
+            return false
+        }
+    }
+
+    /// The SDK's draft type of `kind`, or nil for an edit that cannot be
+    /// saved: of a local echo, or not of the message this target edits.
+    ///
+    /// - Parameters:
+    ///   - kind: the composer's draft kind.
+    ///   - edit: the ID and the SDK item ID of the message this target
+    ///     edits, or nil.
+    nonisolated static func sdkDraftType(
+        _ kind: ComposerDraftKind,
+        edit: (id: String, itemId: MatrixRustSDK.EventOrTransactionId)?
+    ) -> ComposerDraftType? {
+        switch kind {
+        case .newMessage:
+            return .newMessage
+        case let .reply(id):
+            return .reply(eventId: id)
+        case let .edit(id):
+            guard let edit, edit.id == id, case let .eventId(eventId) = edit.itemId else { return nil }
+            return .edit(eventId: eventId)
+        }
+    }
+
+    /// Only the room timeline's draft shows on the chat list row.
+    private func reportDraftToChatList(_ draft: ComposerDraft?) {
+        guard timeline.focusedThreadId == nil else { return }
+        drafts?.roomDraftDidChange(roomId: timeline.room.id, draft: draft)
+    }
+}
+
+extension ComposerDraftKind {
+    /// The kind of the SDK draft type.
+    init(_ type: ComposerDraftType) {
+        switch type {
+        case .newMessage: self = .newMessage
+        case let .reply(eventId): self = .reply(id: eventId)
+        case let .edit(eventId): self = .edit(id: eventId)
+        }
     }
 }
 

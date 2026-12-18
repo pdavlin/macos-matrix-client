@@ -117,7 +117,8 @@
             _ items: [SampleRoomListItem],
             merges: MergedChatDocument = sethMerge,
             inbox: InboxStateDocument = InboxStateDocument(),
-            filter: ChatListFilter = .inbox
+            filter: ChatListFilter = .inbox,
+            drafts: ChatListDrafts = ChatListDrafts()
         ) -> [RoomListChat<SampleRoomListItem>] {
             let entries = items.filter { !$0.isSpace }.enumerated().map { index, item in
                 item.chatListEntry(lastActivity: newest.addingTimeInterval(-60 * Double(index)))
@@ -141,6 +142,9 @@
                 calendar: utc,
                 locale: Locale(identifier: "en_US")
             )
+            // MATRIX-253: the drafts and the Drafts filter, as the live list.
+            .withDrafts(drafts)
+            .filtered(for: filter)
             return RoomListChats.make(from: visible.ordered, rooms: items)
         }
 

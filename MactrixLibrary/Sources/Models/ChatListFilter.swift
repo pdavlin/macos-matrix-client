@@ -119,8 +119,9 @@ public extension ChatListFilter {
     /// rail, so it offers the views that together hold every chat: the
     /// Inbox and Low Priority, and (MATRIX-248) Archived and Snoozed, the
     /// chats the Mac's inbox state takes out of the other two. MATRIX-290:
-    /// and Unread, right after the Inbox.
-    static let iosChoices: [ChatListFilter] = [.inbox, .unread, .lowPriority, .archived, .snoozed]
+    /// and Unread, right after the Inbox. MATRIX-253: and Drafts, after
+    /// Unread, now that the phone saves drafts.
+    static let iosChoices: [ChatListFilter] = [.inbox, .unread, .drafts, .lowPriority, .archived, .snoozed]
 
     /// The filter a long-press on the iOS filter button shows (MATRIX-290):
     /// Unread, or the Inbox when Unread shows, so a second long-press
