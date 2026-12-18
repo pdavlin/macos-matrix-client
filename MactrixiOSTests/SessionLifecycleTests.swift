@@ -354,11 +354,11 @@ final class SessionLifecycleTests: XCTestCase {
         XCTAssertTrue(starts.first === client)
     }
 
-    /// MATRIX-325: the app makes its scene observer before UIKit connects a
-    /// scene, so the observer sees the first activation of the test host's
-    /// real scene. If it missed it, sync would wait, and a normal launch
-    /// would not sync.
-    func testTheAppSeesTheFirstActiveSceneOfTheLaunch() async throws {
+    /// MATRIX-325: the app's scene observer sends a real activation of the
+    /// test host's scene to the app's session, so sync can start. It shows
+    /// that an activation reached the lifecycle, not that it was the first
+    /// one of the launch.
+    func testAnActivationOfTheAppsSceneReachesTheSession() async throws {
         let session = RootViewModel.shared.session
         let deadline = ContinuousClock.now + .seconds(10)
         while !session.scenes.allowsSync, ContinuousClock.now < deadline {

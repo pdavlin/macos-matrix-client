@@ -326,6 +326,43 @@ final class NotificationActionLaunchTests: XCTestCase {
         try await client.reset()
     }
 
+    /// MATRIX-242: the app was open with sync, and every scene went to the
+    /// background, so sync stopped. An action that arrives then runs, and
+    /// does not start sync again.
+    func testAnActionAfterTheStopForTheBackgroundStartsNoSync() async throws {
+        let client = try await HookedClient.makeClient(WaitLog())
+        var steps: [String] = []
+        let lifecycle = SessionLifecycle(
+            appState: AppState(),
+            savedSession: { .saved },
+            restore: { client },
+            startSync: { _ in steps.append("start") },
+            stopSync: { _ in steps.append("stop") },
+            registerForPush: { _ in }
+        )
+        lifecycle.scene("scene", did: .entered(.active))
+        await lifecycle.restoreOnLaunch()
+        XCTAssertEqual(steps, ["start"])
+
+        lifecycle.scene("scene", did: .entered(.inactive))
+        lifecycle.scene("scene", did: .entered(.background))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while steps.count < 2, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(steps, ["start", "stop"])
+
+        var ranWith: MatrixNotifications?
+        await NotificationActionRunner(session: lifecycle).run(NotificationAction.markAsReadIdentifier) { notifications in
+            ranWith = notifications
+        }
+        try await Task.sleep(for: .milliseconds(100))
+
+        XCTAssertTrue(ranWith === client.notifications)
+        XCTAssertEqual(steps, ["start", "stop"], "the action starts no sync")
+        try await client.reset()
+    }
+
     func testAnActionWithNoSessionDoesNothing() async {
         let lifecycle = SessionLifecycle(appState: AppState(), restore: { nil }, startSync: { _ in }, registerForPush: { _ in })
         var ran = false
