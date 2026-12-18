@@ -1,5 +1,6 @@
 import Models
 import SwiftUI
+import Tokens
 import UI
 
 /// The body of a text message, on the Mac and on iOS (MATRIX-254).

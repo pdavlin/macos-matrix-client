@@ -39,7 +39,7 @@ final class RoomListActionRunner {
 
     /// The default wait is the Mac's, and longer with VoiceOver.
     init(wait: @escaping @MainActor () async -> Void = {
-        let isLong = UIAccessibility.isVoiceOverRunning
+        let isLong = unsafe UIAccessibility.isVoiceOverRunning
         try? await Task.sleep(for: isLong ? InAppMessageTiming.duration(voiceOver: true) : InboxNotice.duration)
     }) {
         self.wait = wait

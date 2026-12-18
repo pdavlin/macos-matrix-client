@@ -85,14 +85,28 @@ struct ReactionChip<Label: View>: View {
     }
 }
 
+// MATRIX-308: a key written by hand and not `@Entry`, because the macro warns
+// that a closure value can change the environment at each update. The key
+// works as the macro's key did: the rows make a new closure at each update.
+// SwiftFormat's environmentEntry rule would put the macro back.
+// swiftformat:disable environmentEntry
+private struct ReactionEmojiNameKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (String) -> String?)? = nil
+}
+
 public extension EnvironmentValues {
     /// The shortcode of a custom emoji reaction key, an `mxc://` URL, without
     /// its colons, or nil when it is not known (MATRIX-166). The timeline
     /// container sets it from the room's image packs. The chip's tooltip and
     /// accessibility label name the emoji with it. The lookup must be
     /// synchronous and cheap: a chip calls it on each draw.
-    @Entry var reactionEmojiName: (@MainActor (String) -> String?)?
+    var reactionEmojiName: (@MainActor (String) -> String?)? {
+        get { self[ReactionEmojiNameKey.self] }
+        set { self[ReactionEmojiNameKey.self] = newValue }
+    }
 }
+
+// swiftformat:enable environmentEntry
 
 public struct MessageReactionView<Reaction: Models.Reaction>: View {
     let reaction: Reaction

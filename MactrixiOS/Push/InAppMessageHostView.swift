@@ -69,7 +69,7 @@ final class InAppMessageHostController: UIViewController, InAppMessageHost {
     }
 
     var duration: Duration {
-        InAppMessageTiming.duration(voiceOver: UIAccessibility.isVoiceOverRunning)
+        unsafe InAppMessageTiming.duration(voiceOver: UIAccessibility.isVoiceOverRunning)
     }
 
     func alert(_ message: InAppMessage) {

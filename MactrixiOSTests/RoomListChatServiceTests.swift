@@ -11,6 +11,15 @@ import XCTest
 final class RoomListChatServiceTests: XCTestCase {
     private let log = FakeSDKLog()
 
+    /// A flag that a test changes after a closure captured it: a captured
+    /// `var` cannot change in Swift 6.
+    private final class Flag {
+        var value: Bool
+        init(_ value: Bool) {
+            self.value = value
+        }
+    }
+
     // MARK: Failed rooms
 
     func testEachActionCallsTheSDKAndReportsNoFailure() async throws {
@@ -176,16 +185,16 @@ final class RoomListChatServiceTests: XCTestCase {
     /// Sync ran before, and the app returns from the background. The store
     /// still has the old entry, and the mute can be the user's own by now.
     func testFavouriteAfterTheBackgroundDoesNotUseTheOldRecord() async throws {
-        var runs = true
+        let runs = Flag(true)
         let rooms = [FakeSDKRoom("!one", log, isLowPriority: true), FakeSDKRoom("!two", log, isLowPriority: true)]
-        let client = try await makeClient(rooms, syncRuns: { runs })
+        let client = try await makeClient(rooms, syncRuns: { runs.value })
         try muteForLowPriority("!one")
         try muteForLowPriority("!two")
         let first = await perform(.favourite, ["!one"], on: client)
         XCTAssertEqual(first, [])
         let calls = log.calls
 
-        runs = false
+        runs.value = false
         let second = await perform(.favourite, ["!two"], on: client)
 
         XCTAssertEqual(second, ["!two"])

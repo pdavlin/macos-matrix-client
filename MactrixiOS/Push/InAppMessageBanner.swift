@@ -113,8 +113,8 @@ private struct InAppMessageSlot: View {
     /// not opaque, the timeline's text shows through it. It stays under the
     /// navigation bar's title on the way.
     private var transition: AnyTransition {
-        guard !reduceMotion else { return .opacity }
-        return .offset(y: -MotionToken.revealOffset * 2)
+        guard !reduceMotion else { return unsafe .opacity }
+        return unsafe .offset(y: -MotionToken.revealOffset * 2)
             .combined(with: .opacity.animation(MotionToken.reducedMotionFade))
     }
 

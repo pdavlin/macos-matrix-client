@@ -50,6 +50,7 @@ struct AccountSettingsView: View {
     @Environment(AppState.self) var appState
 
     @State private var logoutError: String?
+    @State private var clearCacheError: String?
     @State private var displayName: String?
     @State private var profileImageState: ProfileImageChangeState = .idle
     @State private var isChoosingProfileImage = false
@@ -157,9 +158,24 @@ struct AccountSettingsView: View {
                     }
                 }
 
-                Button("Clear cache") {
-                    Task {
-                        try await appState.matrixClient?.clearCache()
+                // MATRIX-308: the user asked for the clear, so a failure
+                // shows here, as a failed sign-out does.
+                HStack {
+                    Button("Clear cache") {
+                        Task {
+                            do {
+                                clearCacheError = nil
+                                try await appState.matrixClient?.clearCache()
+                            } catch {
+                                Logger.viewCycle.error("Failed to clear the cache: \(String(describing: error), privacy: .public)")
+                                clearCacheError = error.localizedDescription
+                            }
+                        }
+                    }
+                    if let clearCacheError {
+                        Text(clearCacheError)
+                            .textSelection(.enabled)
+                            .foregroundStyle(Color.red)
                     }
                 }
             }

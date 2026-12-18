@@ -16,7 +16,7 @@ struct AppearanceSettingsView: View {
     var body: some View {
         Form {
             Picker("Font size", selection: $fontSize) {
-                ForEach(TypographyToken.minBaseFontSize ..< TypographyToken.maxBaseFontSize + 1) {
+                ForEach(TypographyToken.minBaseFontSize ..< TypographyToken.maxBaseFontSize + 1, id: \.self) {
                     Text("\($0)")
                         .tag($0)
                 }

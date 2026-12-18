@@ -13,6 +13,15 @@ final class LowPriorityMuteControllerTests: XCTestCase {
     private let tracker = UnreadChatsTracker()
     private let macEvent = LowPriorityMuteEvent.eventType(of: .mac)
 
+    /// A flag that a test changes after a closure captured it: a captured
+    /// `var` cannot change in Swift 6.
+    private final class Flag {
+        var value: Bool
+        init(_ value: Bool) {
+            self.value = value
+        }
+    }
+
     /// The old event has the entries, and no new event exists: no room
     /// changes and the Mac writes nothing.
     func testTheFirstLaunchWritesNothing() async throws {
@@ -85,8 +94,8 @@ final class LowPriorityMuteControllerTests: XCTestCase {
     func testTheReconcileWaitsForTheNextSync() async throws {
         let room = FakeSDKRoom("!a", log)
         try log.muteForLowPriority("!a")
-        var runs = false
-        let mac = try await makeMac([room]) { runs }
+        let runs = Flag(false)
+        let mac = try await makeMac([room]) { runs.value }
         mac.startReconciling(tracker)
         mac.reconcileAll()
         await finish(mac)
@@ -94,7 +103,7 @@ final class LowPriorityMuteControllerTests: XCTestCase {
         XCTAssertEqual(log.calls, [])
         XCTAssertEqual(log.accountDataWrites, [])
 
-        runs = true
+        runs.value = true
         mac.reconcileAll()
         await finish(mac)
         XCTAssertEqual(log.calls, ["all !a"])

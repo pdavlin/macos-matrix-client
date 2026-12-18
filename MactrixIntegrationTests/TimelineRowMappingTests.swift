@@ -214,7 +214,10 @@ final class TimelineRowMappingTests: XCTestCase {
 /// Fake `TimelineItem` whose `asEvent()`/`asVirtual()`/`uniqueId()` return
 /// injected values, so the mapping is testable without a Rust handle. The SDK
 /// exposes `init(noHandle:)` precisely for this purpose.
-private final class MockTimelineItem: MatrixRustSDK.TimelineItem {
+///
+/// `@unchecked Sendable` restates the conformance of the SDK class, as Swift
+/// asks for a subclass: the fake has only `let` values.
+private final class MockTimelineItem: MatrixRustSDK.TimelineItem, @unchecked Sendable {
     private let event: MatrixRustSDK.EventTimelineItem?
     private let virtual: MatrixRustSDK.VirtualTimelineItem?
     private let uniqueID: MatrixRustSDK.TimelineUniqueId

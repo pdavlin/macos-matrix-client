@@ -193,7 +193,7 @@ extension TimelineViewController: TimelineMessageSelectionCommands {
                 return
             }
             messageSelection.apply(gesture, to: row.uniqueId, order: selectableMessageIds)
-            view.window?.makeFirstResponder(tableView)
+            unsafe view.window?.makeFirstResponder(tableView)
             messageSelectionDidChange()
         }
 

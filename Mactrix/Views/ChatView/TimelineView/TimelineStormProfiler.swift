@@ -223,6 +223,6 @@ enum TimelineStormProfiler {
     }
 
     private static func format(_ value: Double) -> String {
-        String(format: "%.2f", value)
+        unsafe String(format: "%.2f", value)
     }
 }

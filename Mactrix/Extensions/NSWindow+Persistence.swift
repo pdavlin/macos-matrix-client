@@ -67,9 +67,9 @@ struct WindowFrameAutosave: NSViewRepresentable {
         /// now on. It runs one turn later, because SwiftUI sizes a new
         /// window after it inserts the window's content.
         private func applyToWindow() {
-            guard window != nil else { return }
+            guard unsafe window != nil else { return }
             Task { @MainActor [weak self] in
-                guard let self, let window = self.window, window.frameAutosaveName != self.name else { return }
+                guard let self, let window = unsafe self.window, window.frameAutosaveName != self.name else { return }
                 window.setFrameUsingName(self.name)
                 window.setFrameAutosaveName(self.name)
             }

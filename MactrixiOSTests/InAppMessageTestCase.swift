@@ -30,10 +30,10 @@ class InAppMessageTestCase: XCTestCase {
         executionTimeAllowance = 60
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         window?.isHidden = true
         window = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     func hostAChat() throws -> (ShellState, InAppMessageScene) {

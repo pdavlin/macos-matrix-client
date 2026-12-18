@@ -18,10 +18,10 @@ final class MergedChatTests: XCTestCase {
 
     private var window: UIWindow?
 
-    override func tearDown() {
+    override func tearDown() async throws {
         window?.isHidden = true
         window = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     // MARK: - Chat IDs
@@ -138,24 +138,24 @@ final class MergedChatTests: XCTestCase {
 
     /// The shell opens a merged chat's ID, and a member room's ID, as the
     /// merged chat screen, not as a room.
-    func testMergedChatIdOpensTheMergedScreenOnIPhone() {
-        let opened = host(usesStack: true, openedRoomID: "merged-seth")
+    func testMergedChatIdOpensTheMergedScreenOnIPhone() throws {
+        let opened = try host(usesStack: true, openedRoomID: "merged-seth")
 
         XCTAssertTrue(waitUntil { !opened.merged.isEmpty }, "the merged chat did not open")
         XCTAssertEqual(opened.merged, ["merged-seth"])
         XCTAssertTrue(opened.rooms.isEmpty)
     }
 
-    func testMemberRoomIdOpensTheMergedScreenOnIPad() {
-        let opened = host(usesStack: false, openedRoomID: "!seth-wa")
+    func testMemberRoomIdOpensTheMergedScreenOnIPad() throws {
+        let opened = try host(usesStack: false, openedRoomID: "!seth-wa")
 
         XCTAssertTrue(waitUntil { !opened.merged.isEmpty }, "the member room did not open its merged chat")
         XCTAssertEqual(opened.merged, ["merged-seth"])
         XCTAssertTrue(opened.rooms.isEmpty)
     }
 
-    func testPlainRoomIdStillOpensTheRoom() {
-        let opened = host(usesStack: true, openedRoomID: "!dm1")
+    func testPlainRoomIdStillOpensTheRoom() throws {
+        let opened = try host(usesStack: true, openedRoomID: "!dm1")
 
         XCTAssertTrue(waitUntil { !opened.rooms.isEmpty }, "the room did not open")
         XCTAssertEqual(opened.rooms, ["!dm1"])
@@ -168,7 +168,7 @@ final class MergedChatTests: XCTestCase {
         var merged: [String] = []
     }
 
-    private func host(usesStack: Bool, openedRoomID: String) -> Opened {
+    private func host(usesStack: Bool, openedRoomID: String) throws -> Opened {
         let opened = Opened()
         let rooms = Item.sethMembers + Item.all
         let shell = RoomNavigationShell(
@@ -194,8 +194,8 @@ final class MergedChatTests: XCTestCase {
             controller.traitOverrides.horizontalSizeClass = .regular
         }
         let frame = usesStack ? CGRect(x: 0, y: 0, width: 390, height: 844) : CGRect(x: 0, y: 0, width: 1024, height: 768)
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: frame)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
         window.frame = frame
         window.rootViewController = controller
         window.makeKeyAndVisible()

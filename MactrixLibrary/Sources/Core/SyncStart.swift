@@ -238,7 +238,7 @@ struct SyncStart {
         }
         // MATRIX-304: only the read. Its cleanup is a server request, and the
         // model does it later.
-        try await step { await session.scheduledMessages?.read() }
+        _ = try await step { await session.scheduledMessages?.read() }
 
         // MATRIX-262: the reaction use is read the same way.
         if session.reactionUsage == nil {
@@ -284,7 +284,7 @@ struct SyncStart {
             model.startWatching(session.dockBadge.unreadChats)
             session.inbox = model
         }
-        try await step { await session.inbox?.read() }
+        _ = try await step { await session.inbox?.read() }
         // MATRIX-304: not awaited. The rule can write to the server. The
         // model writes one change at a time, so the order stays.
         Task { [weak session] in await session?.inbox?.checkActivity() }

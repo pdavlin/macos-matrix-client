@@ -116,7 +116,7 @@ struct ChatTextView: NSViewRepresentable {
         }
 
         let currentPlaceholderFont =
-            textView.placeholderAttributedString?
+            unsafe textView.placeholderAttributedString?
                 .attribute(
                     .font,
                     at: 0,

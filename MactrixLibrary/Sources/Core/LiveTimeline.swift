@@ -235,7 +235,13 @@ public final class LiveTimeline {
                 paginating = status
 
                 if paginating == .idle(hitTimelineStart: false), timelineItems.count < 20 {
-                    try await Task.sleep(for: .milliseconds(500))
+                    // Only a cancel ends the sleep early, and a cancel ends
+                    // the task: no fault to show or log.
+                    do {
+                        try await Task.sleep(for: .milliseconds(500))
+                    } catch {
+                        break
+                    }
                     await fetchOlderMessages()
                 }
             }

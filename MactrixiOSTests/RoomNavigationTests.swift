@@ -16,28 +16,28 @@ final class RoomNavigationTests: XCTestCase {
 
     private var window: UIWindow?
 
-    override func tearDown() {
+    override func tearDown() async throws {
         window?.isHidden = true
         window = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
-    func testSelectingARoomOnIPhoneShowsTheTimelineScreen() {
-        let opened = host(usesStack: true, openedRoomID: "!dm1")
+    func testSelectingARoomOnIPhoneShowsTheTimelineScreen() throws {
+        let opened = try host(usesStack: true, openedRoomID: "!dm1")
 
         XCTAssertTrue(waitForTimeline(), "the selected room did not show the timeline container")
         XCTAssertEqual(opened.ids, ["!dm1"])
     }
 
-    func testSelectingARoomOnIPadShowsTheTimelineScreen() {
-        let opened = host(usesStack: false, openedRoomID: "!room1")
+    func testSelectingARoomOnIPadShowsTheTimelineScreen() throws {
+        let opened = try host(usesStack: false, openedRoomID: "!room1")
 
         XCTAssertTrue(waitForTimeline(), "the selected room did not show the timeline container")
         XCTAssertEqual(opened.ids, ["!room1"])
     }
 
-    func testNoSelectionShowsNoTimeline() {
-        let opened = host(usesStack: true, openedRoomID: nil)
+    func testNoSelectionShowsNoTimeline() throws {
+        let opened = try host(usesStack: true, openedRoomID: nil)
 
         XCTAssertFalse(waitForTimeline(timeout: 0.5))
         XCTAssertTrue(opened.ids.isEmpty)
@@ -64,24 +64,24 @@ final class RoomNavigationTests: XCTestCase {
 
     // MARK: Search results outside the list (MATRIX-247)
 
-    func testSearchResultOutsideTheListOpensOnIPhone() {
+    func testSearchResultOutsideTheListOpensOnIPhone() throws {
         let outside = Item(id: "!old", title: "Book club")
-        let opened = host(usesStack: true, openedRoomID: "!old") { $0 == outside.id ? outside : nil }
+        let opened = try host(usesStack: true, openedRoomID: "!old") { $0 == outside.id ? outside : nil }
 
         XCTAssertTrue(waitForTimeline(), "a room outside the list did not show the timeline container")
         XCTAssertEqual(opened.ids, ["!old"])
     }
 
-    func testSearchResultOutsideTheListOpensOnIPad() {
+    func testSearchResultOutsideTheListOpensOnIPad() throws {
         let outside = Item(id: "!low", title: "Newsletters")
-        let opened = host(usesStack: false, openedRoomID: "!low") { $0 == outside.id ? outside : nil }
+        let opened = try host(usesStack: false, openedRoomID: "!low") { $0 == outside.id ? outside : nil }
 
         XCTAssertTrue(waitForTimeline(), "a room outside the list did not show the timeline container")
         XCTAssertEqual(opened.ids, ["!low"])
     }
 
-    func testRoomTheLookUpCannotFindShowsNoTimeline() {
-        let opened = host(usesStack: true, openedRoomID: "!gone") { _ in nil }
+    func testRoomTheLookUpCannotFindShowsNoTimeline() throws {
+        let opened = try host(usesStack: true, openedRoomID: "!gone") { _ in nil }
 
         XCTAssertFalse(waitForTimeline(timeout: 0.5))
         XCTAssertTrue(opened.ids.isEmpty)
@@ -98,7 +98,7 @@ final class RoomNavigationTests: XCTestCase {
         usesStack: Bool,
         openedRoomID: String?,
         roomOutsideList: (@MainActor (String) -> Item?)? = nil
-    ) -> OpenedRooms {
+    ) throws -> OpenedRooms {
         let opened = OpenedRooms()
         let feed = TimelineFixtureFeed()
         let shell = RoomNavigationShell(
@@ -120,16 +120,15 @@ final class RoomNavigationTests: XCTestCase {
             controller.traitOverrides.horizontalSizeClass = .regular
         }
         let frame = usesStack ? CGRect(x: 0, y: 0, width: 390, height: 844) : CGRect(x: 0, y: 0, width: 1024, height: 768)
-        let window = makeWindow(frame: frame)
+        let window = try makeWindow(frame: frame)
         window.rootViewController = controller
         window.makeKeyAndVisible()
         self.window = window
         return opened
     }
 
-    private func makeWindow(frame: CGRect) -> UIWindow {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        guard let scene else { return UIWindow(frame: frame) }
+    private func makeWindow(frame: CGRect) throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = frame
         return window

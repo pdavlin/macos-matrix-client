@@ -259,7 +259,12 @@ struct MainView: View {
 
     func onLoginModalDismiss() {
         Task {
-            try await Task.sleep(for: .milliseconds(100))
+            // Only a cancel ends the sleep early: no fault to show or log.
+            do {
+                try await Task.sleep(for: .milliseconds(100))
+            } catch {
+                return
+            }
             if let matrixClient = appState.matrixClient {
                 onMatrixLoaded(matrixClient: matrixClient)
             } else {

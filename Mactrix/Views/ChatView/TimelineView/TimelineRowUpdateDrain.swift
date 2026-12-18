@@ -29,7 +29,7 @@ extension TimelineViewController {
 
         // No window means nothing is being presented, so there is no frame to
         // pace against and no cost to paying the whole queue at once.
-        guard view.window != nil else {
+        guard unsafe view.window != nil else {
             scheduleUnpacedRowUpdateDrain()
             return
         }

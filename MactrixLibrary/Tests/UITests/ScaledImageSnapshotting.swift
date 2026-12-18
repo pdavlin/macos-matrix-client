@@ -83,12 +83,14 @@ extension Snapshotting where Value == NSViewController, Format == NSImage {
     /// Use this rather than `.image` for any reference committed to the repo.
     /// `.image` is scale-dependent — see ``ScaledImageSnapshotting``.
     static var scaledImage: Snapshotting {
-        ScaledImageSnapshotting.image().pullback { $0.view }
+        ScaledImageSnapshotting.image().pullback { controller in MainActor.assumeIsolated { controller.view } }
     }
 
     /// `scaledImage` with a tolerance: `precision` is the fraction of the
     /// bitmap bytes that must match the reference.
     static func scaledImage(precision: Float) -> Snapshotting {
-        ScaledImageSnapshotting.image(precision: precision).pullback { $0.view }
+        ScaledImageSnapshotting.image(precision: precision).pullback { controller in
+            MainActor.assumeIsolated { controller.view }
+        }
     }
 }

@@ -10,8 +10,11 @@ import UI
 import UniformTypeIdentifiers
 import Utils
 
+// The SDK delegate's conformance is here and its methods are in
+// MatrixClient+Listeners.swift: the delegate is Sendable, and Swift wants a
+// Sendable conformance in the file of the class (MATRIX-308).
 @MainActor @Observable
-public class MatrixClient {
+public class MatrixClient: MatrixRustSDK.ClientDelegate {
     public let storeID: String
     public let storePassphrase: String
     public var client: ClientProtocol!

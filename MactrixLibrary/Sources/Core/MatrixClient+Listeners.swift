@@ -264,8 +264,9 @@ extension MatrixClient {
     }
 }
 
-extension MatrixClient: MatrixRustSDK.ClientDelegate {
-    public nonisolated func onBackgroundTaskErrorReport(taskName: String, error: MatrixRustSDK.BackgroundTaskFailureReason) {
+/// `MatrixRustSDK.ClientDelegate`: the conformance is in MatrixClient.swift.
+public extension MatrixClient {
+    nonisolated func onBackgroundTaskErrorReport(taskName: String, error: MatrixRustSDK.BackgroundTaskFailureReason) {
         // Both fields public: a task name and a failure reason are diagnostics,
         // not secrets, and the redacted version of this line was useless while
         // chasing an empty room list.
@@ -274,7 +275,7 @@ extension MatrixClient: MatrixRustSDK.ClientDelegate {
         )
     }
 
-    public nonisolated func didReceiveAuthError(isSoftLogout: Bool) {
+    nonisolated func didReceiveAuthError(isSoftLogout: Bool) {
         Task { @MainActor in
             if isSoftLogout {
                 Logger.matrixClient.debug("did receive auth error: soft logout true")

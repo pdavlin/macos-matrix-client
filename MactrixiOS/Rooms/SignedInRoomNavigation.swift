@@ -226,7 +226,7 @@ struct SignedInRoomNavigation: View {
                     document: matrixClient.mergedChats?.document ?? MergedChatDocument()
                 )
             },
-            detail: { [matrixClient] mergeId in
+            detail: { mergeId in
                 AnyView(MergedChatScreen(mergeId: mergeId, imageLoader: imageLoader))
             }
         )

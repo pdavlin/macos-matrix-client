@@ -18,10 +18,10 @@ final class TimelineComposerInsetTests: XCTestCase {
 
     private var window: UIWindow?
 
-    override func tearDown() {
+    override func tearDown() async throws {
         window?.isHidden = true
         window = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     /// A timeline of `count` messages in a window, with the composer's inset.

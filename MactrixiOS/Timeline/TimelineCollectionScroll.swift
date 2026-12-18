@@ -87,8 +87,8 @@ extension TimelineCollectionController: UICollectionViewDelegate {
         withVelocity _: CGPoint,
         targetContentOffset: UnsafeMutablePointer<CGPoint>
     ) {
-        if returnsToNewestEnd(afterDragTo: targetContentOffset.pointee.y) {
-            targetContentOffset.pointee = scrollView.contentOffset
+        if unsafe returnsToNewestEnd(afterDragTo: targetContentOffset.pointee.y) {
+            unsafe targetContentOffset.pointee = scrollView.contentOffset
         } else {
             newestEndUnderDrag = nil
         }

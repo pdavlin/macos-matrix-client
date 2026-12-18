@@ -9,10 +9,10 @@ import XCTest
 final class ComposerFocusTests: XCTestCase {
     private var window: UIWindow?
 
-    override func tearDown() {
+    override func tearDown() async throws {
         window?.isHidden = true
         window = nil
-        super.tearDown()
+        try await super.tearDown()
     }
 
     /// A key window with an empty root view, for the text view to join.
