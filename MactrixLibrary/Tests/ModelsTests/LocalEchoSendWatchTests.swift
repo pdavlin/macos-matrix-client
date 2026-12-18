@@ -72,6 +72,23 @@ struct LocalEchoSendWatchTests {
         #expect(watch.update(echoes: [first, failed], isSendQueueEnabled: false) == .failed(message: "No network"))
     }
 
+    /// The SDK took the quote out of the start of the body.
+    @Test func aBodyWithoutTheQuoteAtItsStartMatches() {
+        var watch = LocalEchoSendWatch(text: "> quote\nhi")
+        #expect(watch.update(echoes: [earlierFailure], isSendQueueEnabled: true) == nil)
+        let changed = Echo(id: "txn", state: .sending, body: "hi")
+        #expect(watch.update(echoes: [earlierFailure, changed], isSendQueueEnabled: true) == nil)
+        #expect(watch.update(echoes: [earlierFailure, Echo(id: "txn", state: .sent, body: "hi")], isSendQueueEnabled: true) == .sent)
+    }
+
+    /// No body is the text or its end: no echo is taken.
+    @Test func twoNewEchoesWithAnotherTextAreNotTheSend() {
+        var watch = LocalEchoSendWatch(text: "> quote\nhi")
+        #expect(watch.update(echoes: [], isSendQueueEnabled: true) == nil)
+        let echoes = [Echo(id: "a", state: .sent, body: "x"), Echo(id: "b", state: .sent, body: "y")]
+        #expect(watch.update(echoes: echoes, isSendQueueEnabled: true) == nil)
+    }
+
     /// No echo yet: the send queue did not report the message.
     @Test func noNewEchoKeepsTheWait() {
         var watch = watch(after: [earlierFailure])

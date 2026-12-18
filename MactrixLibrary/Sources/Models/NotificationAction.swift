@@ -182,8 +182,8 @@ public protocol NotificationActionPerformer: AnyObject {
     func sendReply(_ text: String, toRoom roomId: String, threadRoot: String?) async
     /// Sends a read receipt on the latest event of each room.
     func markAsRead(roomIds: [String]) async
-    /// MATRIX-255: sends a read receipt on the notified event of `roomId`
-    /// if the local store does not have that event. The iOS Mark as Read
+    /// MATRIX-255: sends an unthreaded read receipt on the notified event of
+    /// `roomId` if a timeline of the room does not have that event. The iOS Mark as Read
     /// calls it after `markAsRead(roomIds:)`.
     func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String) async
     /// Sets a MATRIX-207 reminder on the rooms for `date`.

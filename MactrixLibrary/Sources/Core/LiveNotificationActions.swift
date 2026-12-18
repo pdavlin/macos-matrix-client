@@ -12,9 +12,9 @@ import OSLog
 ///   goes out through a timeline with the focus on that thread.
 /// - Mark as Read: `MatrixClient.markAsRead(roomIds:)`, the chat list's Mark
 ///   as Read: `Room.markAsRead(receiptType: .read)` on the latest event, and
-///   the marked-unread flag cleared. MATRIX-255: on iOS, then a receipt on
-///   the notified event if the store does not have it
-///   (`MatrixClient.markNotifiedEventAsRead(_:inRoom:)`).
+///   the marked-unread flag cleared. MATRIX-255: on iOS, then an unthreaded
+///   receipt on the notified event if a timeline of the room does not have
+///   it (`MatrixClient.markNotifiedEventAsRead(_:inRoom:)`).
 /// - Remind in 1 Hour: `InboxStateModel.remind(roomIds:at:)` (MATRIX-207).
 @MainActor
 final class LiveNotificationActions: NotificationActionPerformer {

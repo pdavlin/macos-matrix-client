@@ -138,6 +138,12 @@ final class FakeSDKRoom: MatrixRustSDK.Room, @unchecked Sendable {
         try await log.call("read \(roomID)")
     }
 
+    /// MATRIX-255: the receipt of a notification's Mark as Read.
+    @MainActor
+    override func sendSingleReceipt(receiptType _: ReceiptType, thread: ReceiptThread, eventId: String) async throws {
+        try await log.call("receipt \(roomID) \(thread) \(eventId)")
+    }
+
     @MainActor
     override func setUnreadFlag(newValue: Bool) async throws {
         try await log.call("flag \(roomID) \(newValue)")

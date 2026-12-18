@@ -16,6 +16,11 @@ import Foundation
 /// the same time, or an older queued message that the SDK adds after the
 /// first update. If two new echoes have the text, the last one is this
 /// send's. The watch keeps the echo that it found first.
+///
+/// The SDK can take lines out of the start of a body (a quote that starts
+/// with "> "), so a body that is the end of the text also matches. A rule
+/// of "the only new echo" would take an older queued echo that the SDK adds
+/// late, and a failure of that echo would abort this send.
 public struct LocalEchoSendWatch: Sendable {
     /// A local echo of the timeline.
     public struct Echo: Equatable, Sendable {
@@ -57,6 +62,12 @@ public struct LocalEchoSendWatch: Sendable {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Whether `body` is the sent text, or its end.
+    private func matches(_ body: String?) -> Bool {
+        guard let body = body.map(Self.trimmed), !body.isEmpty else { return false }
+        return text.hasSuffix(body)
+    }
+
     /// Reads one update of the timeline.
     ///
     /// - Parameters:
@@ -73,7 +84,7 @@ public struct LocalEchoSendWatch: Sendable {
             return nil
         }
         if echoId == nil {
-            echoId = echoes.last { !earlierEchoes.contains($0.id) && $0.body.map(Self.trimmed) == text }?.id
+            echoId = echoes.last { !earlierEchoes.contains($0.id) && matches($0.body) }?.id
         }
         guard let echoId else { return nil }
         // The remote echo of a sync replaced the local echo.

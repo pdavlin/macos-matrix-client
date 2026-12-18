@@ -259,13 +259,18 @@ public extension MatrixClient {
     /// lack the pushed event. `markAsRead(roomIds:)` then put the receipt on
     /// an older event, and the server keeps the chat unread. The rule:
     ///
-    /// - The store has the event (`Timeline.getEventTimelineItemByEventId`):
-    ///   nothing more. The first step's receipt is on that event or on a
-    ///   newer one, and it does not move back.
-    /// - The store does not have it: a read receipt on that event
-    ///   (`Timeline.sendReadReceipt(receiptType: .read, eventId:)`), then
-    ///   the marked-unread flag cleared where it is set, as the first step
-    ///   does.
+    /// - A new live timeline of the room has the event in its items
+    ///   (`Timeline.getEventTimelineItemByEventId`, which reads only the
+    ///   items that the timeline loaded from the store): nothing more. The
+    ///   first step's receipt is on that event or on a newer one, and it
+    ///   does not move back.
+    /// - The timeline does not have it: an unthreaded read receipt on that
+    ///   event (`Room.sendSingleReceipt(receiptType: .read, thread:
+    ///   .unthreaded, eventId:)`), then the marked-unread flag cleared where
+    ///   it is set, as the first step does. Unthreaded, because the app does
+    ///   not know the thread of an event that it does not have, and the
+    ///   server refuses a main-timeline receipt on a reply in a thread. An
+    ///   unthreaded receipt reads the room up to that event.
     ///
     /// The timeline shows the events of threads, so that the lookup finds a
     /// message in a thread too. A failure is logged.
@@ -280,12 +285,12 @@ public extension MatrixClient {
             var configuration = Self.forwardTimelineConfiguration
             configuration.focus = .live(hideThreadedEvents: false)
             let timeline: Timeline = try await room.timelineWithConfiguration(configuration: configuration)
-            let isInTheStore = await (try? timeline.getEventTimelineItemByEventId(eventId: eventId)) != nil
-            if isInTheStore {
-                Logger.mergedChats.info("notification Mark as Read: the store has the event of \(roomId, privacy: .public)")
+            let timelineHasEvent = await (try? timeline.getEventTimelineItemByEventId(eventId: eventId)) != nil
+            if timelineHasEvent {
+                Logger.mergedChats.info("notification Mark as Read: the timeline has the event of \(roomId, privacy: .public)")
                 return
             }
-            try await timeline.sendReadReceipt(receiptType: .read, eventId: eventId)
+            try await room.sendSingleReceipt(receiptType: .read, thread: .unthreaded, eventId: eventId)
             if try await room.roomInfo().isMarkedUnread {
                 try await room.setUnreadFlag(newValue: false)
             }

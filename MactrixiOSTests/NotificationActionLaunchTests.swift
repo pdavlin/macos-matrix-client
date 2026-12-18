@@ -41,18 +41,14 @@ private final class RecordingPerformer: NotificationActionPerformer {
 }
 
 /// The timeline of `MatrixClient.markNotifiedEventAsRead`: it finds the
-/// events of the store and logs each receipt.
+/// events that it loaded from the store.
 private final class FakeReceiptTimeline: MatrixRustSDK.Timeline, @unchecked Sendable {
     private struct NotInTheStore: Error {}
 
-    nonisolated(unsafe) var log: FakeSDKLog!
-    nonisolated(unsafe) var roomId = ""
     nonisolated(unsafe) var storedEvents: Set<String> = []
 
-    convenience init(log: FakeSDKLog, roomId: String, storedEvents: Set<String>) {
+    convenience init(storedEvents: Set<String>) {
         self.init(noHandle: .init())
-        self.log = log
-        self.roomId = roomId
         self.storedEvents = storedEvents
     }
 
@@ -81,11 +77,6 @@ private final class FakeReceiptTimeline: MatrixRustSDK.Timeline, @unchecked Send
             canBeRepliedTo: true,
             lazyProvider: LazyTimelineItemProvider(noHandle: .init())
         )
-    }
-
-    @MainActor
-    override func sendReadReceipt(receiptType _: ReceiptType, eventId: String) async throws {
-        try await log.call("receipt \(roomId) \(eventId)")
     }
 }
 
@@ -184,18 +175,19 @@ final class NotificationActionLaunchTests: XCTestCase {
     // MARK: Mark as Read with no sync
 
     /// The store does not have the pushed event: the receipt of the chat is
-    /// on an older event, so the pushed event gets its own receipt, and the
-    /// marked-unread flag goes.
+    /// on an older event, so the pushed event gets its own unthreaded
+    /// receipt (the app does not know its thread), and the marked-unread
+    /// flag goes.
     func testAnEventThatIsNotInTheStoreGetsItsReceipt() async throws {
         let log = FakeSDKLog()
         let room = FakeSDKRoom(rooms[0], log, isMarkedUnread: true)
-        room.timeline = FakeReceiptTimeline(log: log, roomId: rooms[0], storedEvents: ["$old"])
+        room.timeline = FakeReceiptTimeline(storedEvents: ["$old"])
         let client = try await FakeSDKClient.makeClient([room], log: log)
 
         await client.markAsRead(roomIds: [rooms[0]])
         await client.markNotifiedEventAsRead("$pushed", inRoom: rooms[0])
 
-        XCTAssertEqual(log.calls, ["read \(rooms[0])", "flag \(rooms[0]) false", "receipt \(rooms[0]) $pushed"])
+        XCTAssertEqual(log.calls, ["read \(rooms[0])", "flag \(rooms[0]) false", "receipt \(rooms[0]) unthreaded $pushed"])
     }
 
     /// The store has the event: the chat's receipt is on it or on a newer
@@ -203,7 +195,7 @@ final class NotificationActionLaunchTests: XCTestCase {
     func testAnEventInTheStoreGetsNoSecondReceipt() async throws {
         let log = FakeSDKLog()
         let room = FakeSDKRoom(rooms[0], log)
-        room.timeline = FakeReceiptTimeline(log: log, roomId: rooms[0], storedEvents: ["$pushed", "$newer"])
+        room.timeline = FakeReceiptTimeline(storedEvents: ["$pushed", "$newer"])
         let client = try await FakeSDKClient.makeClient([room], log: log)
 
         await client.markAsRead(roomIds: [rooms[0]])
@@ -218,8 +210,8 @@ final class NotificationActionLaunchTests: XCTestCase {
         let log = FakeSDKLog()
         let first = FakeSDKRoom(rooms[0], log)
         let second = FakeSDKRoom(rooms[1], log)
-        first.timeline = FakeReceiptTimeline(log: log, roomId: rooms[0], storedEvents: [])
-        second.timeline = FakeReceiptTimeline(log: log, roomId: rooms[1], storedEvents: [])
+        first.timeline = FakeReceiptTimeline(storedEvents: [])
+        second.timeline = FakeReceiptTimeline(storedEvents: [])
         let client = try await FakeSDKClient.makeClient([first, second], log: log)
         let merges = MergedChatDocument(merges: [MergedChat(id: "merge", name: "Merged", rooms: rooms)])
 
@@ -232,7 +224,7 @@ final class NotificationActionLaunchTests: XCTestCase {
             platform: .iOS
         )
 
-        XCTAssertEqual(log.calls, ["read \(rooms[0])", "read \(rooms[1])", "receipt \(rooms[1]) $pushed"])
+        XCTAssertEqual(log.calls, ["read \(rooms[0])", "read \(rooms[1])", "receipt \(rooms[1]) unthreaded $pushed"])
     }
 
     // MARK: A reply that cannot start
