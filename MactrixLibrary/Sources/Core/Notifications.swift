@@ -118,7 +118,8 @@ extension MatrixNotifications: @MainActor UNUserNotificationCenterDelegate {
     /// A click opens the chat. Reply, Mark as Read, and Remind in 1 Hour
     /// (MATRIX-221) run in the background: they open no window, and they
     /// need no window that shows the chat. macOS waits until this method
-    /// returns, so each action is done or queued by then.
+    /// returns, so each action is done or queued by then. MATRIX-255: on
+    /// iOS a reply is sent by then.
     public func userNotificationCenter(_: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let target = NotificationTarget(userInfo: response.notification.request.content.userInfo)
         let action = NotificationAction(
@@ -130,6 +131,12 @@ extension MatrixNotifications: @MainActor UNUserNotificationCenterDelegate {
             "Notification delegate didReceive \(response.actionIdentifier, privacy: .public): \(target?.roomId ?? "<no room id>")"
         )
         guard let target, let action else { return }
+        await perform(action, on: target)
+    }
+
+    /// Runs the action of a notification response (MATRIX-255: a test
+    /// cannot make a response).
+    func perform(_ action: NotificationAction, on target: NotificationTarget) async {
         if action == .open {
             selectedRoomId = target.roomId
             return
@@ -238,51 +245,50 @@ extension MatrixNotifications: @MainActor UNUserNotificationCenterDelegate {
 #endif
 
 extension MatrixNotifications {
-    /// The notification categories of this platform. No action has the
-    /// `.foreground` option, so none of them brings the app forward.
+    /// The notification categories of this platform
+    /// (`NotificationAction.categoryActionIdentifiers(on:)`): a message, and
+    /// a message in a thread. No action has the `.foreground` option, so
+    /// none of them brings the app forward.
     ///
-    /// - macOS: a message (MATRIX-221: Reply, Mark as Read, Remind in 1
-    ///   Hour), and a message in a thread (MATRIX-286: the same and Unfollow
-    ///   Thread).
-    /// - iOS: a push in a thread gets Unfollow Thread (MATRIX-286). The
-    ///   Notification Service Extension sets the category.
+    /// - macOS: Reply, Mark as Read, Remind in 1 Hour (MATRIX-221).
+    /// - iOS: Reply and Mark as Read (MATRIX-255). The Notification Service
+    ///   Extension sets the category of a push.
+    ///
+    /// A message in a thread also has Unfollow Thread (MATRIX-286).
     public nonisolated static var categories: Set<UNNotificationCategory> {
-        #if os(macOS)
-            [
-                category(NotificationAction.messageCategoryIdentifier, actions: messageActions),
-                category(NotificationAction.threadMessageCategoryIdentifier, actions: messageActions + [unfollowThreadAction]),
-            ]
-        #else
-            [category(NotificationAction.threadMessageCategoryIdentifier, actions: [unfollowThreadAction])]
-        #endif
+        Set(NotificationAction.categoryActionIdentifiers(on: .current).map { identifier, actions in
+            category(identifier, actions: actions.compactMap(action(identifier:)))
+        })
     }
 
-    /// MATRIX-286: the title is the Follow control's, so the app uses one
-    /// term for the action.
-    private nonisolated static var unfollowThreadAction: UNNotificationAction {
-        UNNotificationAction(
-            identifier: NotificationAction.unfollowThreadIdentifier,
-            title: ThreadFollowControl.unfollowTitle,
-            options: [],
-            icon: UNNotificationActionIcon(systemImageName: "bell.slash")
-        )
-    }
-
-    #if os(macOS)
-        private nonisolated static var messageActions: [UNNotificationAction] {
-            [
-                UNTextInputNotificationAction(
-                    identifier: NotificationAction.replyIdentifier,
-                    title: "Reply",
-                    options: [],
-                    textInputButtonTitle: "Send",
-                    textInputPlaceholder: "Message"
-                ),
-                UNNotificationAction(identifier: NotificationAction.markAsReadIdentifier, title: "Mark as Read", options: []),
-                UNNotificationAction(identifier: NotificationAction.remindInOneHourIdentifier, title: "Remind in 1 Hour", options: []),
-            ]
+    /// The action of an identifier in `NotificationAction`.
+    private nonisolated static func action(identifier: String) -> UNNotificationAction? {
+        switch identifier {
+        case NotificationAction.replyIdentifier:
+            UNTextInputNotificationAction(
+                identifier: identifier,
+                title: "Reply",
+                options: [],
+                textInputButtonTitle: "Send",
+                textInputPlaceholder: "Message"
+            )
+        case NotificationAction.markAsReadIdentifier:
+            UNNotificationAction(identifier: identifier, title: "Mark as Read", options: [])
+        case NotificationAction.remindInOneHourIdentifier:
+            UNNotificationAction(identifier: identifier, title: "Remind in 1 Hour", options: [])
+        case NotificationAction.unfollowThreadIdentifier:
+            // MATRIX-286: the title is the Follow control's, so the app uses
+            // one term for the action.
+            UNNotificationAction(
+                identifier: identifier,
+                title: ThreadFollowControl.unfollowTitle,
+                options: [],
+                icon: UNNotificationActionIcon(systemImageName: "bell.slash")
+            )
+        default:
+            nil
         }
-    #endif
+    }
 
     private nonisolated static func category(_ identifier: String, actions: [UNNotificationAction]) -> UNNotificationCategory {
         UNNotificationCategory(identifier: identifier, actions: actions, intentIdentifiers: [], options: [])
@@ -360,16 +366,11 @@ public extension MatrixNotifications {
                 threadRoot: event.threadRootEventId() ?? notification.threadId
             ).userInfo
             // MATRIX-221: Reply, Mark as Read, Remind in 1 Hour on the Mac.
-            // MATRIX-286: and Unfollow Thread for a message in a thread, on
-            // both platforms. An invite gets none of them.
+            // MATRIX-255: Reply and Mark as Read on iOS. MATRIX-286: and
+            // Unfollow Thread for a message in a thread. An invite gets none
+            // of them.
             let threadRoot = event.threadRootEventId() ?? notification.threadId
-            #if os(macOS)
-                content.categoryIdentifier = NotificationAction.categoryIdentifier(threadRoot: threadRoot)
-            #else
-                if threadRoot != nil {
-                    content.categoryIdentifier = NotificationAction.threadMessageCategoryIdentifier
-                }
-            #endif
+            content.categoryIdentifier = NotificationAction.categoryIdentifier(threadRoot: threadRoot)
         } else {
             content.userInfo = NotificationTarget(roomId: roomId).userInfo
         }

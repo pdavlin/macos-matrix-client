@@ -16,7 +16,7 @@ final class InAppMessagePushTests: XCTestCase {
         notifications.chatRow = { ChatListRowModel(id: $0, title: "Design") }
         let content = Self.content(title: "Design Team", subtitle: "Ada", body: "Lunch?")
         let target = NotificationTarget(roomId: "!a:x", eventId: "$e", threadRoot: "$r")
-        PushNotificationContent.apply(target, to: content)
+        PushNotificationContent.apply(target, category: NotificationAction.threadMessageCategoryIdentifier, to: content)
 
         let push = await notifications.foregroundPush(content)
         XCTAssertEqual(push, ForegroundPush(target: target))

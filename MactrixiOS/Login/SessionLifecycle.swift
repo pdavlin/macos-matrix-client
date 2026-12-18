@@ -337,7 +337,7 @@ final class SessionLifecycle {
     /// before it suspends the app.
     private func stopForBackground(_ client: MatrixClient) {
         Self.syncLogger.info("sync lifecycle: stop for background")
-        let backgroundTask = SyncBackgroundTask(name: "Stop sync") {
+        let backgroundTask = AppBackgroundTask(name: "Stop sync") {
             Self.syncLogger.error("sync lifecycle: the background time ended before the stop")
         }
         let stop = enqueueSyncStep {
@@ -384,9 +384,10 @@ final class SessionLifecycle {
 }
 
 /// MATRIX-242: a UIKit background task. iOS lets the app run until `end()`,
-/// or until the background time ends.
+/// or until the background time ends. MATRIX-255: a notification action
+/// uses it too (`NotificationActionRunner`).
 @MainActor
-private final class SyncBackgroundTask {
+final class AppBackgroundTask {
     private var identifier = UIBackgroundTaskIdentifier.invalid
 
     /// - Parameter onExpiry: called when the background time ends before

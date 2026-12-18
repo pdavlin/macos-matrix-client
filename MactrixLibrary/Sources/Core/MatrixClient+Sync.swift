@@ -51,6 +51,24 @@ public extension MatrixClient {
         }
     }
 
+    /// MATRIX-255: makes Reply and Mark as Read on a notification ready
+    /// while sync does not run. A notification action can arrive while every
+    /// iOS scene is in the background, when no sync start connected the
+    /// actions (`SyncStart.connectNotifications()`). This connects them as
+    /// the start does, after it reads the merged chats from the local store:
+    /// Mark as Read then reads each room of a merged chat. It sends no
+    /// server request. After a sync start it does nothing.
+    func prepareNotificationActions() async {
+        guard notifications.actionPerformer == nil, !sessionHasEnded, let client else { return }
+        if mergedChats == nil {
+            let model = MergedChatsModel(client: client)
+            mergedChats = model
+            await model.refresh()
+        }
+        // Nil when the session ended during the read.
+        SyncStart(of: self)?.connectNotifications()
+    }
+
     /// Stops the sync loop, and keeps the service and its listeners.
     ///
     /// MATRIX-242: the iOS app calls this before iOS suspends it, and

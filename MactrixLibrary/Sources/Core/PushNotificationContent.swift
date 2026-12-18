@@ -25,6 +25,8 @@ public enum PushNotificationContent {
         /// MATRIX-286: the pushed message: its room, its event, and the
         /// root of its thread.
         let target: NotificationTarget
+        /// MATRIX-255: the category of the push, or nil for an invite.
+        let category: String?
 
         /// Whether the push shows as a banner. False: the Notification
         /// Center list only.
@@ -37,12 +39,13 @@ public enum PushNotificationContent {
         /// list-only push has no sound and the passive interruption level,
         /// so iOS shows no banner and does not light the screen.
         ///
-        /// MATRIX-286: a message in a thread also gets the thread category
-        /// (Unfollow Thread) and the target in its `userInfo`, which the
-        /// app's notification delegate reads.
+        /// MATRIX-286: the target goes in its `userInfo`, which the app's
+        /// notification delegate reads. MATRIX-255: a message gets the
+        /// message category (Reply, Mark as Read), a message in a thread the
+        /// thread category (and Unfollow Thread).
         public func apply(to content: UNMutableNotificationContent) {
             PushNotificationContent.apply(display, presentation: presentation, to: content)
-            PushNotificationContent.apply(target, to: content)
+            PushNotificationContent.apply(target, category: category, to: content)
         }
     }
 
@@ -61,15 +64,28 @@ public enum PushNotificationContent {
         }
     }
 
-    /// MATRIX-286: the target's keys in `userInfo`, and the thread category
-    /// for a message in a thread. The other keys of the push stay.
-    static func apply(_ target: NotificationTarget, to content: UNMutableNotificationContent) {
+    /// MATRIX-286: the target's keys in `userInfo`. The other keys of the
+    /// push stay. MATRIX-255: and the category, if not nil.
+    static func apply(_ target: NotificationTarget, category: String?, to content: UNMutableNotificationContent) {
         for (key, value) in target.userInfo {
             content.userInfo[key] = value
         }
-        if target.threadRoot != nil {
-            content.categoryIdentifier = NotificationAction.threadMessageCategoryIdentifier
+        if let category {
+            content.categoryIdentifier = category
         }
+    }
+
+    /// MATRIX-255: the push's own room and event, and the message category,
+    /// on the content that shows when the extension cannot resolve the
+    /// event. The push can be a message in a thread or an invite: the
+    /// extension does not know. The message category is the guess: Mark as
+    /// Read is right for each, and a Reply goes to the room's main timeline.
+    public static func applyFallback(_ payload: PushNotificationPayload, to content: UNMutableNotificationContent) {
+        apply(
+            NotificationTarget(roomId: payload.roomID, eventId: payload.eventID),
+            category: NotificationAction.messageCategoryIdentifier,
+            to: content
+        )
     }
 
     /// Resolves the pushed event with the SDK, or returns `nil` if the
@@ -92,7 +108,8 @@ public enum PushNotificationContent {
                     presentation: PushPresentation.presentation(decision: decision, isNoisy: item.isNoisy),
                     plan: item.communicationPlan(roomID: payload.roomID),
                     service: service,
-                    target: item.target(roomID: payload.roomID, eventID: payload.eventID)
+                    target: item.target(roomID: payload.roomID, eventID: payload.eventID),
+                    category: item.categoryIdentifier
                 )
             case .eventNotFound:
                 Logger.notification.warning("push: event not found, showing the generic content")
@@ -194,6 +211,13 @@ extension NotificationItem {
     func target(roomID: String, eventID: String) -> NotificationTarget {
         guard case let .timeline(event: event) = event else { return NotificationTarget(roomId: roomID, eventId: eventID) }
         return NotificationTarget(roomId: roomID, eventId: eventID, threadRoot: event.threadRootEventId() ?? threadId)
+    }
+
+    /// MATRIX-255: the category of a pushed message, with its actions. An
+    /// invite has none.
+    var categoryIdentifier: String? {
+        guard case let .timeline(event: event) = event else { return nil }
+        return NotificationAction.categoryIdentifier(threadRoot: event.threadRootEventId() ?? threadId)
     }
 
     /// MATRIX-284: the communication plan of a pushed message, or nil for

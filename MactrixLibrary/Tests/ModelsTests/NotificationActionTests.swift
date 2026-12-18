@@ -179,6 +179,32 @@ struct NotificationActionTests {
         #expect(NotificationAction.categoryIdentifier(threadRoot: nil) == NotificationAction.messageCategoryIdentifier)
     }
 
+    // MARK: Categories (MATRIX-255)
+
+    /// The Mac's actions do not change.
+    @Test func theMacCategoriesHaveReplyMarkAsReadAndRemind() {
+        let categories = NotificationAction.categoryActionIdentifiers(on: .macOS)
+        let message = [
+            NotificationAction.replyIdentifier,
+            NotificationAction.markAsReadIdentifier,
+            NotificationAction.remindInOneHourIdentifier,
+        ]
+        #expect(categories == [
+            NotificationAction.messageCategoryIdentifier: message,
+            NotificationAction.threadMessageCategoryIdentifier: message + [NotificationAction.unfollowThreadIdentifier],
+        ])
+    }
+
+    /// Remind in 1 Hour is Mac only (MATRIX-256).
+    @Test func theIOSCategoriesHaveReplyAndMarkAsRead() {
+        let categories = NotificationAction.categoryActionIdentifiers(on: .iOS)
+        let message = [NotificationAction.replyIdentifier, NotificationAction.markAsReadIdentifier]
+        #expect(categories == [
+            NotificationAction.messageCategoryIdentifier: message,
+            NotificationAction.threadMessageCategoryIdentifier: message + [NotificationAction.unfollowThreadIdentifier],
+        ])
+    }
+
     @Test func theThreadRootTravelsInUserInfo() {
         let target = NotificationTarget(roomId: "!room", eventId: "$reply", threadRoot: "$root")
         #expect(NotificationTarget(userInfo: target.userInfo) == target)

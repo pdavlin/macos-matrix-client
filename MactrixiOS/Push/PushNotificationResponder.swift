@@ -6,13 +6,14 @@ import UserNotifications
 /// MATRIX-286: the notification center's delegate of the iOS app, from the
 /// launch on. It forwards each call to the session's `MatrixNotifications`.
 ///
-/// A notification action, such as Unfollow Thread on a thread push, can
-/// launch the app in the background: no scene connects, so the launch screen
-/// does not restore the session. Before it forwards a response, the
-/// responder restores the session if none exists
-/// (`SessionLifecycle.restoreOnLaunch()`, which runs once). Sync does not
-/// start for it: sync waits for a scene in the foreground (MATRIX-242). iOS
-/// keeps the app running until the response method returns.
+/// A notification action, such as Unfollow Thread on a thread push, or
+/// Reply and Mark as Read on a message push (MATRIX-255), can launch the app
+/// in the background: no scene connects, so the launch screen does not
+/// restore the session. `NotificationActionRunner` restores the session if
+/// none exists (`SessionLifecycle.restoreOnLaunch()`, which runs once),
+/// connects the actions if no sync start did, and keeps the app running in
+/// a background task until the action ends. iOS keeps the app running until
+/// the response method returns.
 ///
 /// MATRIX-287: a tap on the notification itself opens its chat. The
 /// responder keeps the tap in the app model (`RootViewModel.notificationOpen`)
@@ -44,14 +45,9 @@ extension PushNotificationResponder: @MainActor UNUserNotificationCenterDelegate
             model.notificationOpen.receive(target)
             return
         }
-        if model.appState.matrixClient == nil {
-            await model.session.restoreOnLaunch()
+        await NotificationActionRunner(session: model.session).run(response.actionIdentifier) { notifications in
+            await notifications.userNotificationCenter(center, didReceive: response)
         }
-        guard let notifications = model.appState.matrixClient?.notifications else {
-            Self.logger.error("notification response \(response.actionIdentifier, privacy: .public): no session")
-            return
-        }
-        await notifications.userNotificationCenter(center, didReceive: response)
     }
 
     /// A push that arrives before the session exists shows as a notification.

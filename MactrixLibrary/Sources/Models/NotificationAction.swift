@@ -4,8 +4,9 @@ import Foundation
 ///
 /// A message notification has the category `messageCategoryIdentifier`,
 /// with three actions: Reply (a text input), Mark as Read, and Remind in
-/// 1 Hour. No action opens Mactrix: each one runs in the background. A
-/// click on the notification opens the chat.
+/// 1 Hour. The iOS app has Reply and Mark as Read (MATRIX-255). No action
+/// opens the app: each one runs in the background. A click on the
+/// notification opens the chat.
 public enum NotificationAction: Equatable, Sendable {
     /// A click on the notification: open its chat.
     case open
@@ -23,8 +24,7 @@ public enum NotificationAction: Equatable, Sendable {
     /// The category of a message notification.
     public static let messageCategoryIdentifier = "matrix.message"
     /// The category of a message notification in a thread (MATRIX-286): the
-    /// message actions and Unfollow Thread on the Mac, Unfollow Thread only
-    /// on iOS.
+    /// message actions and Unfollow Thread.
     public static let threadMessageCategoryIdentifier = "matrix.threadMessage"
     /// The identifier of the Reply action.
     public static let replyIdentifier = "matrix.reply"
@@ -39,6 +39,25 @@ public enum NotificationAction: Equatable, Sendable {
     /// category for a message in a thread, else the message category.
     public static func categoryIdentifier(threadRoot: String?) -> String {
         threadRoot == nil ? messageCategoryIdentifier : threadMessageCategoryIdentifier
+    }
+
+    /// The action identifiers of each category on `platform`, in the order
+    /// of the buttons.
+    ///
+    /// - macOS: Reply, Mark as Read, and Remind in 1 Hour (MATRIX-221).
+    /// - iOS (MATRIX-255): Reply and Mark as Read. Remind in 1 Hour is Mac
+    ///   only: reminders post on the Mac only (MATRIX-256).
+    ///
+    /// A message in a thread also has Unfollow Thread (MATRIX-286).
+    public static func categoryActionIdentifiers(on platform: NotificationPlatform) -> [String: [String]] {
+        var message = [replyIdentifier, markAsReadIdentifier]
+        if platform == .macOS {
+            message.append(remindInOneHourIdentifier)
+        }
+        return [
+            messageCategoryIdentifier: message,
+            threadMessageCategoryIdentifier: message + [unfollowThreadIdentifier],
+        ]
     }
 
     /// The action of a notification response.
@@ -66,6 +85,21 @@ public enum NotificationAction: Equatable, Sendable {
         default:
             return nil
         }
+    }
+}
+
+/// The platforms of the notification actions (MATRIX-255).
+public enum NotificationPlatform: Equatable, Sendable {
+    case macOS
+    case iOS
+
+    /// The platform of this build.
+    public static var current: Self {
+        #if os(macOS)
+            .macOS
+        #else
+            .iOS
+        #endif
     }
 }
 

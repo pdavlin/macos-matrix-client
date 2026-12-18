@@ -69,8 +69,12 @@ public extension MatrixClient {
     ///   - roomId: The room the message goes to.
     ///   - threadRoot: The root of the thread the message goes into, or nil
     ///     for the main timeline.
-    /// - Throws: `BroadcastSendError`, or the SDK error.
-    func sendText(_ text: String, toRoom roomId: String, threadRoot: String?) async throws {
+    ///   - waitsUntilSent: MATRIX-255: return when the send queue sent the
+    ///     message, not when it has it. See
+    ///     `sendText(_:to:packs:threadRoot:waitsUntilSent:)`.
+    /// - Throws: `BroadcastSendError`, the SDK error, `ReplySendFailure`, or
+    ///   `CancellationError`.
+    func sendText(_ text: String, toRoom roomId: String, threadRoot: String?, waitsUntilSent: Bool = false) async throws {
         guard let sdkClient: ClientProtocol = client else { throw BroadcastSendError.clientUnavailable }
         let sidebarRoom: MatrixRustSDK.Room? = rooms.first(where: { $0.id == roomId })?.room
         guard let room = try sidebarRoom ?? sdkClient.getRoom(roomId: roomId) else {
@@ -80,7 +84,7 @@ public extension MatrixClient {
         if BroadcastText.mayHoldEmojiToken(text) {
             packs = await loadedImagePacks(forRoom: roomId)
         }
-        try await Self.sendText(text, to: room, packs: packs, threadRoot: threadRoot)
+        try await Self.sendText(text, to: room, packs: packs, threadRoot: threadRoot, waitsUntilSent: waitsUntilSent)
         // MATRIX-286: a message in a thread follows the thread.
         if let threadRoot {
             ThreadFollowStore.shared.ownMessageQueued(inThread: threadRoot, room: room)
@@ -98,7 +102,18 @@ public extension MatrixClient {
     ///   - room: The SDK room.
     ///   - packs: The room's image packs, for the `:name:` tokens.
     ///   - threadRoot: The thread root, or nil for the main timeline.
-    static func sendText(_ text: String, to room: MatrixRustSDK.Room, packs: [ImagePack], threadRoot: String?) async throws {
+    ///   - waitsUntilSent: MATRIX-255: false returns when the send queue has
+    ///     the message. True keeps the timeline and listens to it until the
+    ///     message's local echo is sent or failed (`LocalEchoSendWatch`).
+    ///     A failure throws `ReplySendFailure`, and a cancel of the task
+    ///     throws `CancellationError`: the message then stays in the queue.
+    static func sendText(
+        _ text: String,
+        to room: MatrixRustSDK.Room,
+        packs: [ImagePack],
+        threadRoot: String?,
+        waitsUntilSent: Bool = false
+    ) async throws {
         let markdown = ComposerEmojiMarkup.resolving(markdown: text, packs: packs)
         let message: RoomMessageEventContentWithoutRelation = messageEventContentFromMarkdown(md: markdown)
         var configuration = forwardTimelineConfiguration
@@ -106,7 +121,50 @@ public extension MatrixClient {
             configuration.focus = .thread(rootEventId: threadRoot)
         }
         let timeline: Timeline = try await room.timelineWithConfiguration(configuration: configuration)
+        guard waitsUntilSent else {
+            _ = try await timeline.send(msg: message)
+            return
+        }
+        // The listener first, so that its first update has the items from
+        // before the send.
+        let listener = AsyncSDKListener<[TimelineDiff]>()
+        let handle = await timeline.addListener(listener: listener)
+        defer {
+            handle.cancel()
+            withExtendedLifetime(timeline) {}
+        }
         _ = try await timeline.send(msg: message)
+
+        var items: [TimelineItem] = []
+        var watch = LocalEchoSendWatch()
+        for await diffs in listener {
+            for diff in diffs {
+                ThreadReplyWatch.apply(diff, to: &items)
+            }
+            let echoes = items.compactMap { item -> LocalEchoSendWatch.Echo? in
+                guard let event = item.asEvent(), let state = event.sendState else { return nil }
+                return LocalEchoSendWatch.Echo(id: event.eventOrTransactionId.id, state: state)
+            }
+            switch watch.update(echoes: echoes, isSendQueueEnabled: room.isSendQueueEnabled()) {
+            case .sent:
+                return
+            case let .failed(message):
+                throw ReplySendFailure(message: message)
+            case nil:
+                continue
+            }
+        }
+        // The listener ends only when the task is cancelled.
+        throw CancellationError()
+    }
+}
+
+/// MATRIX-255: the send queue had the message, and its send failed.
+public struct ReplySendFailure: LocalizedError, Equatable {
+    public let message: String
+
+    public var errorDescription: String? {
+        message
     }
 }
 

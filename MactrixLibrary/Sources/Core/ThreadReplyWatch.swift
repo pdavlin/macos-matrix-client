@@ -144,7 +144,8 @@ public final class ThreadReplyWatch {
 
     /// Applies one SDK diff to the items of a thread timeline. A diff with
     /// an index outside the items is dropped; the SDK does not send one.
-    private static func apply(_ diff: TimelineDiff, to items: inout [TimelineItem]) {
+    /// MATRIX-255: the wait of a notification reply uses it too.
+    static func apply(_ diff: TimelineDiff, to items: inout [TimelineItem]) {
         switch diff {
         case let .append(values):
             items.append(contentsOf: values)

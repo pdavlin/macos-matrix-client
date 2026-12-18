@@ -22,13 +22,31 @@ final class LiveNotificationActions: NotificationActionPerformer {
         self.client = client
     }
 
+    /// MATRIX-255: whether a reply waits until the send queue sent it. iOS
+    /// can suspend the app when the action returns, also in a background
+    /// launch, so the iOS reply waits. The Mac reply returns when the queue
+    /// has it.
+    #if os(macOS)
+        private static let waitsUntilSent = false
+    #else
+        private static let waitsUntilSent = true
+    #endif
+
     /// The reply reaches the send queue, or a notification says that it
     /// did not. A failure after that shows on the local echo in the chat.
+    ///
+    /// MATRIX-255: on iOS the reply waits until the queue sent it. A failed
+    /// send also posts "Reply not sent". When the background time ends
+    /// first (the task is cancelled), the reply stays in the send queue,
+    /// which sends it in the next run of the app, and nothing posts.
     func sendReply(_ text: String, toRoom roomId: String, threadRoot: String?) async {
         guard let client else { return }
         do {
-            try await client.sendText(text, toRoom: roomId, threadRoot: threadRoot)
-            Logger.notification.info("notification reply queued for \(roomId) in thread \(threadRoot ?? "<none>")")
+            try await client.sendText(text, toRoom: roomId, threadRoot: threadRoot, waitsUntilSent: Self.waitsUntilSent)
+            let result = Self.waitsUntilSent ? "sent" : "queued"
+            Logger.notification.info("notification reply \(result, privacy: .public) for \(roomId) in thread \(threadRoot ?? "<none>")")
+        } catch is CancellationError {
+            Logger.notification.error("notification reply to \(roomId): the background time ended; the reply stays in the send queue")
         } catch {
             Logger.notification.error("notification reply to \(roomId) not sent: \(String(describing: error), privacy: .public)")
             await client.notifications.postLocalNotification(title: "Reply not sent", body: text, roomId: roomId)

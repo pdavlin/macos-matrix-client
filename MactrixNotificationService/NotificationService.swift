@@ -49,8 +49,10 @@ final class NotificationService: UNNotificationServiceExtension {
         }
 
         fallback.threadIdentifier = payload.roomID
-        // The key that `MatrixNotifications` reads when the user taps a notification.
-        fallback.userInfo[MatrixNotifications.roomIDUserInfoKey] = payload.roomID
+        // The keys that `MatrixNotifications` reads when the user taps a
+        // notification or one of its actions. MATRIX-255: and the message
+        // category, so a long press shows Reply and Mark as Read.
+        PushNotificationContent.applyFallback(payload, to: fallback)
         // MATRIX-244: the unread chat count, from the app's last count and
         // this push's chat. No snapshot (the app has not counted yet) leaves
         // the badge as it is.
