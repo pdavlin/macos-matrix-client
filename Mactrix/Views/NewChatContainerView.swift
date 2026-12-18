@@ -39,7 +39,7 @@ struct NewChatContainerView: View {
             UI.NewChatScreen(
                 mode: modeBinding,
                 recentContacts: matrixClient.recentDirectContacts(limit: 8),
-                ownUserId: try? matrixClient.client.userId(),
+                ownUserId: matrixClient.ownUserId,
                 imageLoader: matrixClient,
                 actions: NewChatActions(
                     search: { try await matrixClient.searchNewChatPeople(query: $0) },

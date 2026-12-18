@@ -23,6 +23,12 @@ struct RoomWindowPhaseTests {
         #expect(phase(.signedOut, loaded: true, .found(.joined)) == .unavailable(.signedOut))
     }
 
+    /// MATRIX-309: the saved session did not open. That is not a sign-out.
+    @Test func aFailedRestoreIsNotSignedOut() {
+        #expect(phase(.restoreFailed, loaded: false, .notFound) == .unavailable(.restoreFailed))
+        #expect(phase(.restoreFailed, loaded: true, .found(.joined)) == .unavailable(.restoreFailed))
+    }
+
     @Test func aMissingRoomIsStillLoadingUntilTheRoomListLoads() {
         #expect(phase(.signedIn, loaded: false, .notFound) == .lookingUpRoom)
         #expect(phase(.signedIn, loaded: true, .notFound) == .unavailable(.notInRoomList))

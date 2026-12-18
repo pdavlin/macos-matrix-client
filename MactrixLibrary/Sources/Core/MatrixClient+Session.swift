@@ -8,7 +8,7 @@ import Utils
 
 public extension MatrixClient {
     func userSession() throws -> UserSession {
-        return try UserSession(session: client.session(), storeID: storeID, storePassphrase: storePassphrase)
+        return try UserSession(session: liveClient().session(), storeID: storeID, storePassphrase: storePassphrase)
     }
 
     /// MATRIX-286: the SDK's MSC4306 support is off in every process, so the
@@ -235,7 +235,7 @@ public extension MatrixClient {
         let matrixClient = try await MatrixClient(userSession: userSession)
 
         // Restore the client using the session.
-        try await matrixClient.client.restoreSession(session: userSession.session)
+        try await matrixClient.liveClient().restoreSession(session: userSession.session)
 
         // `restoreSession` succeeds on an empty store: the access token and the
         // device ID come from the keychain, not from the store. So a missing
@@ -294,7 +294,8 @@ extension MatrixClient: MatrixRustSDK.ClientSessionDelegate {
     public nonisolated func retrieveSessionFromKeychain(userId: String) throws -> MatrixRustSDK.Session {
         Logger.matrixClient.debug("client session delegate: retrieve session from keychain: \(userId, privacy: .sensitive)")
 
-        let userSession = try UserSession.loadUserFromKeychain()
+        // MATRIX-309: only the saved session of this client.
+        let userSession = try keychainGate.load()
         if let userSession {
             if userSession.userID == userId {
                 return userSession.session
@@ -312,7 +313,11 @@ extension MatrixClient: MatrixRustSDK.ClientSessionDelegate {
     public nonisolated func saveSessionInKeychain(session: MatrixRustSDK.Session) {
         Logger.matrixClient.debug("client session delegate: save session in keychain")
         do {
-            try UserSession(session: session, storeID: storeID, storePassphrase: storePassphrase).saveUserToKeychain()
+            // MATRIX-309: not over the session of another client.
+            let userSession = UserSession(session: session, storeID: storeID, storePassphrase: storePassphrase)
+            if try !keychainGate.save(userSession) {
+                Logger.matrixClient.info("client session delegate: this client ended or is not the saved session: no save")
+            }
         } catch {
             Logger.matrixClient.error("failed to save session in keychain: \(error)")
         }

@@ -8,6 +8,7 @@ import SwiftUI
 import Tokens
 import UI
 import UniformTypeIdentifiers
+import UserNotifications
 import Utils
 
 // The SDK delegate's conformance is here and its methods are in
@@ -17,7 +18,17 @@ import Utils
 public class MatrixClient: MatrixRustSDK.ClientDelegate {
     public let storeID: String
     public let storePassphrase: String
-    public var client: ClientProtocol!
+    /// MATRIX-309: the keychain of the session delegate. A client that ended
+    /// or that a sign-in replaced writes nothing over the saved session.
+    let keychainGate: SessionKeychainGate
+    /// The SDK client of the session. `reset()` sets it to nil, so that the
+    /// SDK client is gone before the store is removed.
+    ///
+    /// MATRIX-309: a normal optional, not `ClientProtocol!`. A view can run
+    /// after a sign-out, and an implicit unwrap then stopped the app. Read it
+    /// one time before the first wait (`liveClient()` or `guard let`), and
+    /// check `sessionHasEnded` after each wait before a write to the screen.
+    public var client: ClientProtocol?
 
     public var rooms: [SidebarRoom] = []
     /// MATRIX-305: when `markAsUnread(roomIds:)` last set the flag of a room
@@ -43,6 +54,20 @@ public class MatrixClient: MatrixRustSDK.ClientDelegate {
     /// MATRIX-304: whether this session is over: the homeserver rejected the
     /// token, or a sign-out began. Nothing may start for it.
     public var sessionHasEnded: Bool { resetHasBegun || authenticationFailed || client == nil }
+
+    /// MATRIX-309: the error of a call for a session that ended.
+    public struct SessionEnded: LocalizedError {
+        public init() {}
+        public var errorDescription: String? { "The session ended." }
+    }
+
+    /// MATRIX-309: the SDK client, or `SessionEnded` when the session ended
+    /// or its sign-out began.
+    public func liveClient() throws -> ClientProtocol {
+        guard let client, !sessionHasEnded else { throw SessionEnded() }
+        return client
+    }
+
     /// `reset()` deletes the saved session with it. A test replaces it, so
     /// that it does not clear a real keychain.
     @ObservationIgnored var removeSavedSession: () throws -> Void = { try AppKeychain().removeAll() }
@@ -79,36 +104,55 @@ public class MatrixClient: MatrixRustSDK.ClientDelegate {
     public init(userSession: UserSession) async throws {
         storeID = userSession.storeID
         storePassphrase = userSession.storePassphrase
+        keychainGate = SessionKeychainGate(storeID: userSession.storeID)
         restoreSpaceLaunchCache()
 
-        client = try await Self.clientBuilder(
+        let sdkClient = try await Self.clientBuilder(
             homeserver: .known(url: userSession.homeserverURL),
             storeId: storeID,
             storePassphrase: storePassphrase
         )
         .setSessionDelegate(sessionDelegate: self)
         .build()
+        client = sdkClient
 
-        spaceService = await LiveSpaceService(spaceService: client.spaceService())
+        spaceService = await LiveSpaceService(spaceService: sdkClient.spaceService())
         followJoinedSpaces()
-        configureMusicLinkTitles()
-        configureThreadFollow()
-        clientDelegateHandle = try? client.setDelegate(delegate: self)
+        claimSharedState()
+        clientDelegateHandle = try? sdkClient.setDelegate(delegate: self)
         await installUtdHook()
     }
 
     public init(storeID: String, storePassphrase: String, client: ClientProtocol) async {
         self.storeID = storeID
         self.storePassphrase = storePassphrase
+        keychainGate = SessionKeychainGate(storeID: storeID)
         self.client = client
         restoreSpaceLaunchCache()
 
         spaceService = await LiveSpaceService(spaceService: client.spaceService())
         followJoinedSpaces()
+        claimSharedState()
+        clientDelegateHandle = try? client.setDelegate(delegate: self)
+        await installUtdHook()
+    }
+
+    /// MATRIX-309: the session that set the objects of the process last:
+    /// the music link titles, thread follow, and the Mac notification
+    /// center's delegate.
+    weak static var sharedStateOwner: MatrixClient?
+
+    /// MATRIX-309: gives the objects of the process to this session. The
+    /// init calls it. A sign-in calls it again when the client of another
+    /// session was built after this one (`AppState`).
+    func claimSharedState() {
         configureMusicLinkTitles()
         configureThreadFollow()
-        clientDelegateHandle = try? self.client.setDelegate(delegate: self)
-        await installUtdHook()
+        #if os(macOS)
+            // The init of `MatrixNotifications` set it too. It is weak.
+            UNUserNotificationCenter.current().delegate = notifications
+        #endif
+        Self.sharedStateOwner = self
     }
 
     /// MATRIX-170: the last session's space data, before any SDK answer, so
@@ -134,6 +178,7 @@ public class MatrixClient: MatrixRustSDK.ClientDelegate {
     /// if a delegate is already set, which is why this lives in the
     /// once-per-client init path and not somewhere a view can re-enter.
     private func installUtdHook() async {
+        guard let client else { return }
         do {
             try await client.setUtdDelegate(utdDelegate: UtdReporter())
         } catch {
@@ -186,6 +231,12 @@ public class MatrixClient: MatrixRustSDK.ClientDelegate {
     /// MATRIX-237: the tasks that apply the SDK listener values above, in
     /// order. See `AsyncSDKListener.deliver(to:)`.
     @ObservationIgnored var listenerTasks: [Task<Void, Never>] = []
+    /// MATRIX-309: the pauses between the tries of the session
+    /// verification controller (`RetryUntilReady`). A test makes them short.
+    @ObservationIgnored var verificationControllerPauses: [Duration] = [1, 2, 4, 8, 15, 30].map { .seconds($0) }
+    /// MATRIX-309: the sync start that runs now. A second `startSync()`
+    /// waits for it.
+    @ObservationIgnored var syncStartTask: Task<Void, Error>?
     /// MATRIX-237: whether `syncService` was started. A second `startSync()`
     /// then restarts it and does not build a second service.
     @ObservationIgnored var syncServiceStarted = false

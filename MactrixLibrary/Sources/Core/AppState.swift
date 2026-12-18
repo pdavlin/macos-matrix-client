@@ -5,7 +5,26 @@ import OSLog
 
 @MainActor @Observable
 public final class AppState {
-    public var matrixClient: MatrixClient?
+    public var matrixClient: MatrixClient? {
+        didSet {
+            // MATRIX-309: a new sign-in replaced the session that did not open.
+            if matrixClient != nil { restoreFailed = false }
+        }
+    }
+
+    /// MATRIX-309: whether the last restore of the saved session failed on
+    /// this device (the keychain or the store). The session is still saved,
+    /// so this is not a sign-out: the Mac shows Retry and Sign In, and does
+    /// not quit. The iPhone has its own state (`SessionLifecycle`).
+    public private(set) var restoreFailed = false
+    /// MATRIX-309: whether a restore runs now.
+    public private(set) var isRestoring = false
+    /// MATRIX-309: the Mac sign-in sheets that are open. While one is open,
+    /// no restore runs, so a Retry in a room window cannot open a second
+    /// session beside the sign-in (the iPhone's `signsInAgain`).
+    private var signInSheets = 0
+    /// MATRIX-309: whether a sign-in sheet is open.
+    public var signInRuns: Bool { signInSheets > 0 }
 
     /// Whether the saved-session restore at launch finished, with or
     /// without a session (MATRIX-116). A room window restored on relaunch
@@ -15,6 +34,10 @@ public final class AppState {
     /// The one restore at launch. Every window that asks shares it.
     @ObservationIgnored private var sessionRestoreTask: Task<Void, Never>?
 
+    /// MATRIX-309: the logouts of restored clients that a sign-in made
+    /// unused. A test waits for them.
+    @ObservationIgnored var endingRestores: [UUID: Task<Void, Never>] = [:]
+
     /// MATRIX-304: the sign-out that runs now.
     @ObservationIgnored private var resetTask: Task<Void, Never>?
 
@@ -22,7 +45,72 @@ public final class AppState {
     /// the device for the account (MATRIX-305).
     @ObservationIgnored public var didReset: (@MainActor () -> Void)?
 
-    public init() {}
+    /// Loads the saved session. A test replaces it.
+    @ObservationIgnored private let restore: @MainActor () async throws -> MatrixClient?
+    /// MATRIX-309: saves the session of a client in the keychain. A test
+    /// replaces it.
+    @ObservationIgnored private let saveSession: @MainActor (MatrixClient) throws -> Void
+
+    public init() {
+        restore = { try await MatrixClient.attemptRestore() }
+        saveSession = { try $0.userSession().saveUserToKeychain() }
+    }
+
+    /// MATRIX-309: for a test, with no keychain.
+    init(
+        restore: @escaping @MainActor () async throws -> MatrixClient?,
+        saveSession: @escaping @MainActor (MatrixClient) throws -> Void = { _ in }
+    ) {
+        self.restore = restore
+        self.saveSession = saveSession
+    }
+
+    /// MATRIX-309: a Mac sign-in sheet opened. Call `signInDidClose()` when
+    /// it closes.
+    public func signInDidOpen() {
+        signInSheets += 1
+    }
+
+    /// MATRIX-309: a Mac sign-in sheet closed.
+    public func signInDidClose() {
+        signInSheets = max(0, signInSheets - 1)
+    }
+
+    /// MATRIX-309: makes the client of a Mac sign-in the session, and starts
+    /// its sync.
+    ///
+    /// A sign-in can end after its sheet closed (the browser step of an
+    /// OAuth sign-in). If a Retry opened the saved session in that time, that
+    /// session is signed out first, so that no client syncs with no owner.
+    /// Its sign-out removes the saved session from the keychain, which then
+    /// holds the new one, so the new session is saved again. Then the new
+    /// session takes the objects of the process again
+    /// (`MatrixClient.claimSharedState()`).
+    public func installSignedIn(_ client: MatrixClient) async {
+        if let previous = matrixClient, previous !== client {
+            Logger.viewCycle.info("a sign-in ended after a restore: signing out the restored session")
+            do {
+                try await previous.reset()
+            } catch {
+                Logger.viewCycle.error("Failed to reset the restored client: \(error)")
+            }
+            do {
+                try saveSession(client)
+            } catch {
+                Logger.viewCycle.error("Failed to save the new session: \(error)")
+            }
+            // The objects of the process belong to the new session, also
+            // when the restored client was built after it.
+            client.claimSharedState()
+        }
+        matrixClient = client
+        do {
+            try await client.startSync()
+        } catch {
+            // The sidebar shows "Sync error" with "Restart sync" (MATRIX-56).
+            Logger.viewCycle.error("Failed to start sync: \(String(describing: error), privacy: .public)")
+        }
+    }
 
     /// Restores the saved session and starts sync, once per app run.
     ///
@@ -40,21 +128,68 @@ public final class AppState {
             await sessionRestoreTask.value
             return
         }
-        let task = Task { await performSessionRestore() }
+        // Before the task: a Retry at the same time waits for it.
+        isRestoring = true
+        let task = Task {
+            await performSessionRestore()
+            isRestoring = false
+        }
         sessionRestoreTask = task
         await task.value
+    }
+
+    /// MATRIX-309: Retry after a failed restore. It runs the restore again,
+    /// or waits for the one that runs.
+    public func retrySessionRestore() async {
+        if isRestoring, let sessionRestoreTask {
+            await sessionRestoreTask.value
+            return
+        }
+        guard restoreFailed, matrixClient == nil, !signInRuns else { return }
+        sessionRestoreTask = nil
+        await restoreSavedSession()
     }
 
     private func performSessionRestore() async {
         defer { hasFinishedSessionRestore = true }
         guard matrixClient == nil else { return }
 
+        let restored: MatrixClient?
         do {
-            matrixClient = try await MatrixClient.attemptRestore()
+            restored = try await restore()
         } catch {
+            // MATRIX-304: a local failure, not a sign-out. The session stays
+            // saved, and Retry runs this again.
             Logger.viewCycle.error("Failed to restore matrix session: \(error)")
+            // MATRIX-309: a sign-in that ended during the wait is the session.
+            // The restore can throw after the init of its client, so that
+            // session takes the objects of the process again.
+            restoreFailed = matrixClient == nil
+            matrixClient?.claimSharedState()
             return
         }
+        // MATRIX-309: a sign-in ended during the wait. Its client is the
+        // session, and its sign-in saved its session in the keychain. The
+        // restored client goes, with no `reset()`, because that would remove
+        // the saved session. Its sync did not start. It ends with no keychain
+        // write and logs out its own device (`endUnusedRestore()`). Its init
+        // can have run after the init of the new client, so the new session
+        // takes the objects of the process again.
+        if let signedIn = matrixClient {
+            Logger.viewCycle.info("a sign-in ended during the restore: the restored client goes")
+            if let restored {
+                restored.keychainGate.end()
+                let id = UUID()
+                endingRestores[id] = Task {
+                    await restored.endUnusedRestore()
+                    endingRestores[id] = nil
+                }
+            }
+            signedIn.claimSharedState()
+            return
+        }
+        matrixClient = restored
+        restoreFailed = false
 
         guard let matrixClient else { return }
         do {

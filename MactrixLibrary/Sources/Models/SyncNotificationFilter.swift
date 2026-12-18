@@ -6,10 +6,23 @@ public struct SyncNotificationMemory: Codable, Equatable, Sendable {
     public var start: Date
     /// The event ID of the last message of each room.
     public var last: [String: String]
+    /// MATRIX-309: the account of the memory. Nil in a memory from before
+    /// MATRIX-309, which the next account takes (`belongs(to:)`).
+    public var userId: String?
 
-    public init(start: Date, last: [String: String] = [:]) {
+    public init(start: Date, last: [String: String] = [:], userId: String? = nil) {
         self.start = start
         self.last = last
+        self.userId = userId
+    }
+
+    /// MATRIX-309: whether this is the memory of `userId`. The memory of
+    /// another account is not: its messages are not the messages of this
+    /// account, so each unread chat of this account would show a
+    /// notification. A memory with no user ID is from the build before, and
+    /// only the one account that was signed in then wrote it.
+    public func belongs(to userId: String) -> Bool {
+        self.userId == nil || self.userId == userId
     }
 }
 

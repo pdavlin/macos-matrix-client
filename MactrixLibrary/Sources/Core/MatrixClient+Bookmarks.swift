@@ -12,7 +12,7 @@ public extension MatrixClient {
     func bookmarkRoom(roomId: String) -> BookmarkListRow.Room? {
         let room: MatrixRustSDK.Room?
         do {
-            room = try client.getRoom(roomId: roomId)
+            room = try liveClient().getRoom(roomId: roomId)
         } catch {
             Logger.bookmarks.info("bookmark room lookup failed: \(String(describing: error), privacy: .public)")
             return nil
@@ -30,7 +30,7 @@ public extension MatrixClient {
     /// else the homeserver. Nil when the room or the event does not load.
     func bookmarkMessage(_ key: BookmarkKey) async -> BookmarkListRow.Message? {
         do {
-            guard let room = try client.getRoom(roomId: key.roomId) else { return nil }
+            guard let room = try liveClient().getRoom(roomId: key.roomId) else { return nil }
             let event = try await room.loadOrFetchEvent(eventId: key.eventId)
             let senderId = event.senderId()
             let senderName = try? await room.memberDisplayName(userId: senderId)
@@ -53,7 +53,7 @@ public extension MatrixClient {
     func bookmarkLink(_ key: BookmarkKey) async -> (link: MatrixLink, url: URL) {
         let link = MatrixLink.room(.id(key.roomId), eventId: key.eventId, via: [])
         var permalink: String?
-        if let room = try? client.getRoom(roomId: key.roomId) {
+        if let room = try? liveClient().getRoom(roomId: key.roomId) {
             permalink = try? await room.matrixToEventPermalink(eventId: key.eventId)
         }
         let url = permalink.flatMap(URL.init(string:)) ?? URL(string: "https://matrix.to/")

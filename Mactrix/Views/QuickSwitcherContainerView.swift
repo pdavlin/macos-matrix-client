@@ -69,7 +69,7 @@ struct QuickSwitcherContainerView: View {
             UI.QuickSwitcherView(
                 rooms: detailedRooms(matrixClient: matrixClient),
                 currentRoomId: currentRoomId,
-                ownUserId: try? matrixClient.client.userId(),
+                ownUserId: matrixClient.ownUserId,
                 imageLoader: matrixClient,
                 actions: actions(matrixClient: matrixClient)
             )

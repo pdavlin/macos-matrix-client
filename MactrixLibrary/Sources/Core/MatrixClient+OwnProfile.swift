@@ -49,6 +49,30 @@ public extension MatrixClient {
         await refreshOwnAvatar()
     }
 
+    /// MATRIX-309: the account's user ID, or nil after a sign-out.
+    var ownUserId: String? {
+        try? client?.userId()
+    }
+
+    /// MATRIX-309: the ID of this device, or nil after a sign-out.
+    var ownDeviceId: String? {
+        try? client?.deviceId()
+    }
+
+    /// MATRIX-309: the account's display name from the server. Nil when the
+    /// session ended before or during the request.
+    func ownDisplayName() async throws -> String? {
+        let name = try await liveClient().displayName()
+        return sessionHasEnded ? nil : name
+    }
+
+    /// MATRIX-309: sets the account's display name. Throws `SessionEnded`
+    /// after a sign-out, so the caller does not show the new name.
+    func setOwnDisplayName(_ name: String) async throws {
+        try await liveClient().setDisplayName(name: name)
+        guard !sessionHasEnded else { throw SessionEnded() }
+    }
+
     /// An empty URL is no avatar.
     private static func normalizedAvatarUrl(_ url: String?) -> String? {
         guard let url, !url.isEmpty else { return nil }

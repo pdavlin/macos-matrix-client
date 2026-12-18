@@ -342,13 +342,13 @@ struct SignedInRoomNavigation: View {
     /// Whether the session knows `roomID`: a room of the list, or a room in
     /// the SDK's store that the list has not delivered.
     private func knowsRoom(_ roomID: String) -> Bool {
-        matrixClient.rooms.contains { $0.id == roomID } || (try? matrixClient.client.getRoom(roomId: roomID)) != nil
+        matrixClient.rooms.contains { $0.id == roomID } || (try? matrixClient.client?.getRoom(roomId: roomID)) != nil
     }
 
     /// A search result outside the loaded list: the Mac's fallback for a
     /// room that the room list has not delivered (`MainView`).
     private func roomOutsideList(_ roomID: String) -> SidebarRoom? {
-        (try? matrixClient.client.getRoom(roomId: roomID)).map(SidebarRoom.init(room:))
+        (try? matrixClient.client?.getRoom(roomId: roomID)).map(SidebarRoom.init(room:))
     }
 
     /// Opens a new directory when the search field opens, and closes it when

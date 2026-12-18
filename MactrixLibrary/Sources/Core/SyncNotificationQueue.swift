@@ -80,10 +80,22 @@ final class SyncNotificationQueue: SyncNotificationListener, RoomListServiceStat
     /// Call before the first sync of the session. With no memory, the memory
     /// begins now. It is saved at once: if this start is interrupted, the
     /// next one still knows which messages are old.
-    func start(at now: Date = .now) {
+    ///
+    /// - Parameter userId: the account of the session. MATRIX-309: the
+    ///   memory of another account is not used, and a new one begins now.
+    ///   Nil: the SDK did not tell, and the memory stays.
+    func start(userId: String? = nil, at now: Date = .now) {
+        if hasMemory, let userId, !filter.memory.belongs(to: userId) {
+            Logger.notification.info("the notification memory is of another account: a new memory begins")
+            filter.memory = SyncNotificationMemory(start: now)
+            hasMemory = false
+        }
         // After now: the device had a wrong clock.
         if !hasMemory || filter.memory.start > now {
             filter.memory.start = now
+        }
+        if let userId {
+            filter.memory.userId = userId
         }
         hasMemory = true
         save(filter.memory)

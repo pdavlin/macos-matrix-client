@@ -52,7 +52,7 @@ struct SearchRoomInspectorView: View {
                 if let rs = self.roomSearch {
                     roomSearch = rs
                 } else {
-                    roomSearch = await LiveRoomSearch(roomDirectorySearch: matrixClient.client.roomDirectorySearch())
+                    roomSearch = try await LiveRoomSearch(roomDirectorySearch: matrixClient.liveClient().roomDirectorySearch())
                     self.roomSearch = roomSearch
                 }
 

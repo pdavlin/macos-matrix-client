@@ -57,7 +57,7 @@ struct InspectorUserInfo: View {
                 guard let matrixClient = appState.matrixClient else { return }
 
                 do {
-                    profile = try await matrixClient.client.getProfile(userId: userId)
+                    profile = try await matrixClient.liveClient().getProfile(userId: userId)
                 } catch {
                     Logger.viewCycle.error("failed to get profile \(error)")
                 }

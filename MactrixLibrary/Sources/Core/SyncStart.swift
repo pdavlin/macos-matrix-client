@@ -170,17 +170,23 @@ struct SyncStart {
         // A start that failed runs again with the same client, and the SDK
         // keeps each listener.
         session.hasSyncBanners = true
-        session.notifications.syncQueue.start()
+        // MATRIX-309: the memory of another account is not used.
+        session.notifications.syncQueue.start(userId: try? client.userId())
         try await step { await client.registerNotificationHandler(listener: session.notifications) }
     }
 
     /// MATRIX-237: the session verification, verification, recovery and
     /// ignored users states, each through one ordered stream.
     private func subscribeToAccountStates() async throws {
-        let verificationController = try await step { try await client.getSessionVerificationController() }
         let sessionVerificationListener = AsyncSDKListener<SessionVerificationEvent>()
         session.listenerTasks.append(sessionVerificationListener.deliver { [weak session] in session?.applySessionVerification($0) })
-        verificationController.setDelegate(delegate: sessionVerificationListener)
+        // MATRIX-309: one try now, from the store, so that a request of the
+        // first sync finds the delegate. Only a failure waits for later.
+        if let controller = try await step({ await loadVerificationControllerOnce() }) {
+            controller.setDelegate(delegate: sessionVerificationListener)
+        } else {
+            session.listenerTasks.append(listenForVerificationRequests(with: sessionVerificationListener))
+        }
 
         let verificationStateListener = AsyncSDKListener<VerificationState>()
         session.listenerTasks.append(verificationStateListener.deliver { [weak session] in await session?.applyVerificationState($0) })
@@ -210,6 +216,47 @@ struct SyncStart {
             } catch {
                 Logger.matrixClient.error("failed to read ignored users: \(String(describing: error), privacy: .public)")
             }
+        }
+    }
+
+    /// MATRIX-309: the session verification controller, or nil when the SDK
+    /// does not have the account's own identity in the crypto store yet. A
+    /// restored session has it, so a normal launch loads the controller here.
+    private func loadVerificationControllerOnce() async -> SessionVerificationController? {
+        do {
+            return try await client.getSessionVerificationController()
+        } catch {
+            Logger.matrixClient.error("session verification controller: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
+    /// MATRIX-309: gives the session verification controller its delegate
+    /// later. Its error ("Failed retrieving user identity") made the start
+    /// fail just after a sign-in, and on a launch with no network of a
+    /// session that never synced: the own identity comes with the SDK's
+    /// encryption setup (a server request after a sign-in) or with a sync.
+    /// So the start does not wait. The task waits for that setup, then tries
+    /// again until the controller loads (`RetryUntilReady`).
+    ///
+    /// The task holds the session weakly and reads its client after each
+    /// wait, so that it does not keep a client that a sign-out let go. The
+    /// SDK's own wait keeps the SDK client until the setup ends: a cancel
+    /// does not end an SDK call.
+    private func listenForVerificationRequests(with delegate: SessionVerificationControllerDelegate) -> Task<Void, Never> {
+        let pauses = session.verificationControllerPauses
+        return Task { [weak session] in
+            await session?.client?.encryption().waitForE2eeInitializationTasks()
+            let controller = await RetryUntilReady.value(
+                of: "session verification controller",
+                pauses: pauses,
+                isOver: { session?.sessionHasEnded ?? true },
+                load: {
+                    guard let client = session?.client else { throw MatrixClient.SessionEnded() }
+                    return try await client.getSessionVerificationController()
+                }
+            )
+            controller?.setDelegate(delegate: delegate)
         }
     }
 

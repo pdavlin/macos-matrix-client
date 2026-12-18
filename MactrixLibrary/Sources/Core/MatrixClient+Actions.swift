@@ -24,7 +24,7 @@ public extension MatrixClient {
         public func ignoreUser() async {
             Logger.viewCycle.info("Ignore user \(userId)")
             do {
-                try await matrixClient.client.ignoreUser(userId: userId)
+                try await matrixClient.liveClient().ignoreUser(userId: userId)
             } catch {
                 Logger.viewCycle.error("failed to ignore user: \(error)")
             }
@@ -33,7 +33,7 @@ public extension MatrixClient {
         public func unignoreUser() async {
             Logger.viewCycle.info("Unignore user \(userId)")
             do {
-                try await matrixClient.client.unignoreUser(userId: userId)
+                try await matrixClient.liveClient().unignoreUser(userId: userId)
             } catch {
                 Logger.viewCycle.error("failed to unignore user: \(error)")
             }
@@ -53,13 +53,16 @@ public extension MatrixClient {
         public let windowState: WindowState
 
         public func joinRoom() async throws {
-            let room = try await matrixClient.client.joinRoomById(roomId: roomId)
+            let room = try await matrixClient.liveClient().joinRoomById(roomId: roomId)
+            // MATRIX-309: the window does not show a room of a session that ended.
+            guard !matrixClient.sessionHasEnded else { return }
             let timeline = LiveTimeline(room: LiveRoom(matrixRoom: room))
             windowState.selectedScreen = .joinedRoom(timeline: timeline)
         }
 
         public func knockRoom() async throws {
-            let room = try await matrixClient.client.knock(roomIdOrAlias: roomId, reason: nil, serverNames: ["matrix.org"])
+            let room = try await matrixClient.liveClient().knock(roomIdOrAlias: roomId, reason: nil, serverNames: ["matrix.org"])
+            guard !matrixClient.sessionHasEnded else { return }
             let timeline = LiveTimeline(room: LiveRoom(matrixRoom: room))
             windowState.selectedScreen = .joinedRoom(timeline: timeline)
         }

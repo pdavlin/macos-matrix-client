@@ -130,7 +130,7 @@ private struct JoinedRoomScreen: View {
             let roomID = sidebarRoom.id
             do {
                 try await Task.sleep(for: .seconds(2))
-                try await appState.matrixClient?.client.trackRecentlyVisitedRoom(room: roomID)
+                try await appState.matrixClient?.client?.trackRecentlyVisitedRoom(room: roomID)
                 Logger.roomList.debug("marked room as recently visited: \(roomID)")
             } catch is CancellationError {
                 /* sleep cancelled */

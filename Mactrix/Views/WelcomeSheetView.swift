@@ -46,7 +46,9 @@ struct WelcomeSheetView: View {
 
             do {
                 let client = try await homeserverLogin.loginPassword(homeServer: homeserverField, username: usernameField, password: passwordField)
-                appState.matrixClient = client
+                // MATRIX-309: a restore that a Retry opened meanwhile is
+                // signed out first, and the sync of this session starts.
+                await appState.installSignedIn(client)
                 dismiss()
             } catch {
                 showError = error
@@ -62,7 +64,9 @@ struct WelcomeSheetView: View {
 
             do {
                 let client = try await homeserverLogin.loginOidc(webAuthSession: webAuthenticationSession)
-                appState.matrixClient = client
+                // MATRIX-309: a restore that a Retry opened meanwhile is
+                // signed out first, and the sync of this session starts.
+                await appState.installSignedIn(client)
                 dismiss()
             } catch {
                 showError = error

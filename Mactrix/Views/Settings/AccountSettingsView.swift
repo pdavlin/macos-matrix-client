@@ -96,7 +96,7 @@ struct AccountSettingsView: View {
             Form {
                 ProfileImageSettingsRow(
                     profile: OwnProfile(
-                        userId: (try? matrixClient.client.userId()) ?? "",
+                        userId: matrixClient.ownUserId ?? "",
                         displayName: displayName,
                         avatarUrl: matrixClient.ownAvatarUrl
                     ),
@@ -117,7 +117,7 @@ struct AccountSettingsView: View {
 
                 ChangableField(name: "Display name", value: displayName ?? "loading...", onSave: { newDisplayName in
                     do {
-                        try await matrixClient.client.setDisplayName(name: newDisplayName)
+                        try await matrixClient.setOwnDisplayName(newDisplayName)
                         displayName = newDisplayName
                     } catch {
                         Logger.viewCycle.error("Failed to update display name: \(error)")
@@ -125,19 +125,19 @@ struct AccountSettingsView: View {
                 })
                 .task {
                     do {
-                        displayName = try await matrixClient.client.displayName()
+                        displayName = try await matrixClient.ownDisplayName()
                     } catch {
                         Logger.viewCycle.error("Failed to load display name: \(error)")
                     }
                 }
 
                 LabeledContent("User") {
-                    Text((try? matrixClient.client.userId()) ?? "error")
+                    Text(matrixClient.ownUserId ?? "error")
                         .textSelection(.enabled)
                 }
 
                 LabeledContent("Device") {
-                    Text((try? matrixClient.client.deviceId()) ?? "error")
+                    Text(matrixClient.ownDeviceId ?? "error")
                         .textSelection(.enabled)
                 }
 

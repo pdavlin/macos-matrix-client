@@ -3,6 +3,7 @@ import MatrixRustSDK
 import Models
 import OSLog
 import SwiftUI
+import UI
 
 /// A single-room window (MATRIX-116, D-8): one room's timeline and composer,
 /// no sidebar.
@@ -55,6 +56,8 @@ struct RoomWindowView: View {
         if let client = appState.matrixClient {
             return client.authenticationFailed ? .signedOut : .signedIn
         }
+        // MATRIX-309: not a sign-out. The session is still saved.
+        if appState.restoreFailed { return .restoreFailed }
         return appState.hasFinishedSessionRestore ? .signedOut : .restoring
     }
 
@@ -158,6 +161,15 @@ struct RoomWindowView: View {
                 Button("Show Main Window", action: showMainWindow)
                 closeButton
             }
+        case .restoreFailed:
+            // MATRIX-309: the main window has Sign In. No Retry while it
+            // shows the sign-in.
+            RestoreFailedView(
+                isTrying: appState.isRestoring,
+                canRetry: !appState.signInRuns,
+                retry: { Task { await appState.retrySessionRestore() } },
+                place: .roomWindow(showMainWindow: showMainWindow)
+            )
         case .notInRoomList:
             ContentUnavailableView {
                 Label("Room Not Available", systemImage: "questionmark.bubble")
@@ -208,7 +220,7 @@ struct RoomWindowView: View {
             matrixRoom = sidebarRoom.room
         } else {
             do {
-                matrixRoom = try client.client.getRoom(roomId: roomId)
+                matrixRoom = try client.liveClient().getRoom(roomId: roomId)
             } catch {
                 Logger.viewCycle.error("room window: failed to get room \(roomId): \(error)")
                 matrixRoom = nil

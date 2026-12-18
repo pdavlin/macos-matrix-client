@@ -46,7 +46,7 @@ struct SearchUserInspectorView: View {
 
                 try await Task.sleep(for: .milliseconds(500))
 
-                let results = try await matrixClient.client.searchUsers(searchTerm: windowState.searchQuery, limit: 100)
+                let results = try await matrixClient.liveClient().searchUsers(searchTerm: windowState.searchQuery, limit: 100)
 
                 searchedUsers = results.results
             } catch is CancellationError {

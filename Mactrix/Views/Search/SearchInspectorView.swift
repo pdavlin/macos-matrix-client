@@ -38,7 +38,8 @@ struct SearchResolvedRoomInspectorView: View {
         }
         .task(id: alias, priority: .utility) {
             do {
-                let preview = try await appState.matrixClient?.client.getRoomPreviewFromRoomId(roomId: resolvedRoom.roomId, viaServers: resolvedRoom.servers)
+                let client = try appState.matrixClient?.liveClient()
+                let preview = try await client?.getRoomPreviewFromRoomId(roomId: resolvedRoom.roomId, viaServers: resolvedRoom.servers)
                 self.roomPreview = preview
             } catch {
                 Logger.viewCycle.error("failed to get room preview: \(error)")

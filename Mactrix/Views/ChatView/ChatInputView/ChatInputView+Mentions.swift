@@ -17,7 +17,7 @@ extension ChatInputView {
                 MentionCandidate(userId: $0.userId, displayName: $0.displayName, avatarUrl: $0.avatarUrl)
             }
         }
-        if let ownUserId = try? appState.matrixClient?.client.userId() {
+        if let ownUserId = appState.matrixClient?.ownUserId {
             mentions.excludedUserIds = [ownUserId]
         }
         // MATRIX-156: the custom emoji of the room the message goes to. In a

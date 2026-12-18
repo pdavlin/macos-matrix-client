@@ -108,64 +108,16 @@ struct SearchViewModifier: ViewModifier {
         }
     }
 
+    /// MATRIX-309: the session can end during the wait, so the client is
+    /// read after it (`MatrixClient.resolveDirectSearch`).
     func calculateDirectSearchResults() async {
-        let query: String = {
-            var result = windowState.searchQuery.trimmingCharacters(in: .whitespaces)
-
-            let matrixToPrefix = "https://matrix.to/#/"
-            if result.starts(with: matrixToPrefix) {
-                result = String(result.dropFirst(matrixToPrefix.count))
-                result = result.removingPercentEncoding ?? result
-            }
-
-            if result.starts(with: "@") {
-                result = result.lowercased()
-            }
-
-            return result
-        }()
-
+        let query = MatrixClient.directSearchQuery(windowState.searchQuery)
         do {
-            guard let matrixClient = appState.matrixClient else { return }
             try await Task.sleep(for: .milliseconds(300))
-
-            let roomAliasRegex = /\#[^:]+\:[^\s]*/
-            let userIdRegex = /\@[a-z0-9._=\-\/+]+\:[^\s]*/
-            let roomIdRegex = /\![^:]+\:[^\s]*/
-
-            if try roomAliasRegex.wholeMatch(in: query) != nil {
-                Logger.viewCycle.debug("Matched room alias in query: \(query)")
-                windowState.searchDirectResult = .lookingForRoom(alias: query)
-                if let resolvedRoom = try await matrixClient.client.resolveRoomAlias(roomAlias: query) {
-                    windowState.searchDirectResult = .resolvedRoomAlias(alias: query, resolvedRoom: resolvedRoom)
-                } else {
-                    windowState.searchDirectResult = .roomNotFound(alias: query)
-                }
-            } else if try userIdRegex.wholeMatch(in: query) != nil {
-                Logger.viewCycle.debug("Matched user id in query: \(query)")
-                windowState.searchDirectResult = .lookingForUser(userId: query)
-                do {
-                    let userProfile = try await matrixClient.client.getProfile(userId: query)
-                    windowState.searchDirectResult = .resolvedUser(profile: userProfile)
-                } catch {
-                    Logger.viewCycle.error("failed to resolve user \(query): \(error)")
-                    windowState.searchDirectResult = .userNotFound(userId: query)
-                }
-            } else if try roomIdRegex.wholeMatch(in: query) != nil {
-                Logger.viewCycle.debug("Matched room id in query: \(query)")
-                windowState.searchDirectResult = .lookingForRoom(alias: query)
-                do {
-                    let roomPreview = try await matrixClient.client.getRoomPreviewFromRoomId(roomId: query, viaServers: ["matrix.org"])
-                    windowState.searchDirectResult = .resolvedRoomId(roomPreview: roomPreview)
-                } catch {
-                    Logger.viewCycle.error("failed to resolve room id \(query): \(error)")
-                    windowState.searchDirectResult = .roomNotFound(alias: query)
-                }
-            } else {
-                windowState.searchDirectResult = nil
-            }
-        } catch is CancellationError {} catch {
-            Logger.viewCycle.error("failed to resolve search query '\(query)': \(error)")
+        } catch {
+            return
         }
+        guard let matrixClient = appState.matrixClient else { return }
+        await matrixClient.resolveDirectSearch(query, in: windowState)
     }
 }

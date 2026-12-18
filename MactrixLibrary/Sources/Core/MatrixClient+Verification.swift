@@ -6,7 +6,7 @@ import MatrixRustSDK
 public extension MatrixClient {
     func declineVerificationRequest(request: SessionVerificationRequestDetails) async throws {
         // One controller for both calls: a sign-out sets `client` to nil.
-        let controller = try await client.getSessionVerificationController()
+        let controller = try await liveClient().getSessionVerificationController()
         try await controller.acknowledgeVerificationRequest(
             senderId: request.senderProfile.userId, flowId: request.flowId
         )
@@ -15,7 +15,7 @@ public extension MatrixClient {
 
     func acceptVerificationRequest(request: SessionVerificationRequestDetails) async throws {
         // One controller for both calls: a sign-out sets `client` to nil.
-        let controller = try await client.getSessionVerificationController()
+        let controller = try await liveClient().getSessionVerificationController()
         try await controller.acknowledgeVerificationRequest(
             senderId: request.senderProfile.userId, flowId: request.flowId
         )
@@ -23,6 +23,6 @@ public extension MatrixClient {
     }
 
     func requestDeviceVerification() async throws {
-        try await client.getSessionVerificationController().requestDeviceVerification()
+        try await liveClient().getSessionVerificationController().requestDeviceVerification()
     }
 }

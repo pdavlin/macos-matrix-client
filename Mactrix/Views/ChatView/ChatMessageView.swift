@@ -248,12 +248,7 @@ struct ChatMessageView: View, UI.MessageEventActions {
     }
 
     var ownUserId: String {
-        do {
-            return try appState.matrixClient?.client.userId() ?? ""
-        } catch {
-            Logger.viewCycle.error("failed to get user id for message \(error)")
-            return ""
-        }
+        appState.matrixClient?.ownUserId ?? ""
     }
 
     var typography: TimelineTypography {

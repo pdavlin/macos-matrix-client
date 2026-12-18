@@ -41,7 +41,9 @@ struct MainView: View {
         case .newRoom:
             UI.CreateRoomScreen(onSubmit: { params in
                 guard let matrixClient = appState.matrixClient else { return }
-                let newRoom = try await matrixClient.client.createRoom(request: params.asMatrixRequest)
+                let newRoom = try await matrixClient.liveClient().createRoom(request: params.asMatrixRequest)
+                // MATRIX-309: no selection for a session that ended.
+                guard !matrixClient.sessionHasEnded else { return }
                 windowState.selectedRoomId = newRoom
             })
         case .newChat(let mode, let prefill):
@@ -68,7 +70,7 @@ struct MainView: View {
                 if !isPresented {
                     Task {
                         do {
-                            try await appState.matrixClient?.client.getSessionVerificationController().declineVerification()
+                            try await appState.matrixClient?.client?.getSessionVerificationController().declineVerification()
                         } catch {
                             Logger.viewCycle.error("failed to decline verification: \(error)")
                             appState.matrixClient?.sessionVerificationData = nil
@@ -84,7 +86,7 @@ struct MainView: View {
 
         NavigationSplitView(
             sidebar: { SidebarView() },
-            detail: { details }
+            detail: { detailPane }
         )
         .inspector(isPresented: $windowState.inspectorVisible, content: {
             InspectorScreen()
@@ -103,6 +105,7 @@ struct MainView: View {
         .sheet(isPresented: $showWelcomeSheet, onDismiss: onLoginModalDismiss) {
             WelcomeSheetView()
         }
+        .modifier(SignInSheetTracking(showWelcomeSheet: $showWelcomeSheet))
         .sheet(isPresented: verificationSheetPresented, content: {
             if let verificationData = appState.matrixClient?.sessionVerificationData {
                 UI.SessionVerificationModal(verificationData: verificationData.asModel, onComplete: { response in
@@ -110,14 +113,14 @@ struct MainView: View {
                         switch response {
                         case .accept:
                             do {
-                                try await appState.matrixClient?.client.getSessionVerificationController().approveVerification()
+                                try await appState.matrixClient?.client?.getSessionVerificationController().approveVerification()
                             } catch {
                                 Logger.viewCycle.error("failed to approve verification: \(error)")
                                 appState.matrixClient?.sessionVerificationData = nil
                             }
                         case .decline:
                             do {
-                                try await appState.matrixClient?.client.getSessionVerificationController().declineVerification()
+                                try await appState.matrixClient?.client?.getSessionVerificationController().declineVerification()
                             } catch {
                                 Logger.viewCycle.error("failed to decline verification: \(error)")
                                 appState.matrixClient?.sessionVerificationData = nil
@@ -135,14 +138,27 @@ struct MainView: View {
             BookmarksSheetHost()
                 .environment(windowState)
         }
-        .onChange(of: appState.matrixClient == nil) { _, matrixClientIsNil in
-            if matrixClientIsNil {
+        .onChange(of: appState.matrixClient.map(ObjectIdentifier.init)) { previous, current in
+            if current == nil {
                 Logger.viewCycle.info("Matrix client is nil, present welcome sheet")
                 showWelcomeSheet = true
                 // The client and its room handles are torn down; drop the selection so the
                 // detail pane doesn't stay bound to a dead room.
                 windowState.chatSelection = nil
                 windowState.selectedScreen = .none
+                return
+            }
+            if showWelcomeSheet {
+                // MATRIX-309: Retry in a room window opened the saved session
+                // while this sign-in sheet showed.
+                showWelcomeSheet = false
+            }
+            if previous != nil {
+                // MATRIX-309: a sign-in replaced the restored session. The
+                // screen holds a room of the client that was signed out.
+                windowState.chatSelection = nil
+                windowState.selectedScreen = .none
+                Task { await onRoomSelected() }
             }
         }
         .task(id: windowState.chatSelection) {
@@ -235,26 +251,11 @@ struct MainView: View {
         // restored on relaunch (MATRIX-116), so it runs once.
         await appState.restoreSavedSession()
 
-        showWelcomeSheet = appState.matrixClient == nil
+        // MATRIX-309: a failed restore shows Retry and Sign In, not the
+        // sign-in sheet.
+        showWelcomeSheet = appState.matrixClient == nil && !appState.restoreFailed
         // check if a room is selected and load it
         await onRoomSelected()
-    }
-
-    func onMatrixLoaded(matrixClient: MatrixClient) {
-        Task {
-            do {
-                try await matrixClient.startSync()
-
-                // check if a room is selected and load it
-                await onRoomSelected()
-            } catch {
-                // `startSync()` records the throw (`syncStartFailed`), so the
-                // sidebar shows "Sync error" and its "Restart sync" button
-                // (SidebarSyncStateView), wired to retry startSync() — no
-                // separate failure UI needed here (MATRIX-56, MATRIX-237).
-                Logger.viewCycle.error("Failed to start sync: \(String(describing: error), privacy: .public)")
-            }
-        }
     }
 
     func onLoginModalDismiss() {
@@ -265,9 +266,12 @@ struct MainView: View {
             } catch {
                 return
             }
-            if let matrixClient = appState.matrixClient {
-                onMatrixLoaded(matrixClient: matrixClient)
-            } else {
+            // MATRIX-309: `AppState.installSignedIn(_:)` started the sync of
+            // a new session. After a failed restore, a closed sign-in goes
+            // back to Retry, and the app does not quit.
+            if appState.matrixClient != nil {
+                await onRoomSelected()
+            } else if !appState.restoreFailed {
                 NSApp.terminate(nil)
             }
         }
@@ -321,10 +325,11 @@ struct MainView: View {
                 // is already known to the sidebar.
                 if let sidebarRoom = matrixClient.rooms.first(where: { $0.id == roomId }) {
                     windowState.selectedScreen = .joinedRoom(timeline: LiveTimeline(room: LiveRoom(matrixRoom: sidebarRoom.room)))
-                } else if let selectedRoom = try matrixClient.client.getRoom(roomId: roomId) {
+                } else if let selectedRoom = try matrixClient.liveClient().getRoom(roomId: roomId) {
                     windowState.selectedScreen = .joinedRoom(timeline: LiveTimeline(room: LiveRoom(matrixRoom: selectedRoom)))
                 } else {
-                    let roomPreview = try await matrixClient.client.getRoomPreviewFromRoomId(roomId: roomId, viaServers: ["matrix.org"])
+                    let client = try matrixClient.liveClient()
+                    let roomPreview = try await client.getRoomPreviewFromRoomId(roomId: roomId, viaServers: ["matrix.org"])
 
                     Logger.viewCycle.debug("Selected room preview: \(roomPreview.info().debugDescription)")
                     windowState.selectedScreen = .previewRoom(roomPreview)
@@ -335,5 +340,60 @@ struct MainView: View {
         } catch {
             Logger.viewCycle.error("Failed to get room \(error)")
         }
+    }
+}
+
+// MARK: - MATRIX-309: a saved session that did not open
+
+extension MainView {
+    /// The chat, or Retry and Sign In when the saved session did not open.
+    /// That is not a sign-out.
+    @ViewBuilder var detailPane: some View {
+        if appState.matrixClient == nil, appState.restoreFailed {
+            UI.RestoreFailedView(
+                isTrying: appState.isRestoring,
+                retry: retryRestore,
+                place: .mainWindow(signIn: { showWelcomeSheet = true })
+            )
+        } else {
+            details
+        }
+    }
+
+    /// Retry of a failed restore. With no saved session any more, the
+    /// sign-in shows, as at a launch with none.
+    func retryRestore() {
+        Task {
+            await appState.retrySessionRestore()
+            showWelcomeSheet = appState.matrixClient == nil && !appState.restoreFailed
+            await onRoomSelected()
+        }
+    }
+}
+
+/// MATRIX-309: tells `AppState` while the sign-in sheet is open, so that no
+/// restore runs beside a sign-in. It shows the sheet again when a Retry in
+/// a room window finds no saved session.
+private struct SignInSheetTracking: ViewModifier {
+    @Environment(AppState.self) private var appState
+    @Binding var showWelcomeSheet: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: showWelcomeSheet) { _, shown in
+                if shown {
+                    appState.signInDidOpen()
+                } else {
+                    appState.signInDidClose()
+                }
+            }
+            .onDisappear {
+                if showWelcomeSheet { appState.signInDidClose() }
+            }
+            .onChange(of: appState.restoreFailed) { _, failed in
+                if !failed, appState.matrixClient == nil, !showWelcomeSheet {
+                    showWelcomeSheet = true
+                }
+            }
     }
 }

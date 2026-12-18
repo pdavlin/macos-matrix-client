@@ -58,7 +58,7 @@ struct MatrixImageView: View {
                 }
 
                 do {
-                    let data = try await matrixClient.client.getMediaContent(mediaSource: mediaSource)
+                    let data = try await matrixClient.liveClient().getMediaContent(mediaSource: mediaSource)
                     let contentType = mimeType.flatMap { UTType(mimeType: $0) }
                     image = try await Image(importing: data, contentType: contentType)
                     if let nsImage = NSImage(data: data) {

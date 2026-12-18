@@ -167,7 +167,7 @@ final class SyncStartTests: XCTestCase {
         let rooms = ["!a:example.org", "!b:example.org"]
         let merged = MergedChatDocument(merges: [MergedChat(id: "merge", name: "Merged name", rooms: rooms)])
         hooked.accountData = try [MergedChatDocument.eventType: MergedChatStoredDocument(merged).jsonString()]
-        let room = FakeRoom(noHandle: .init())
+        let room = HookedRoom(noHandle: .init())
         hooked.room = room
         client.mergedChats = MergedChatsModel(client: hooked)
         await client.mergedChats?.refresh()
@@ -188,6 +188,93 @@ final class SyncStartTests: XCTestCase {
         try await client.reset()
     }
 
+    /// MATRIX-309: a restored session has the own identity in the store, so
+    /// the verification controller loads in the start, before sync runs. A
+    /// request of the first sync then finds the delegate.
+    func testAReadyVerificationControllerLoadsBeforeSyncRuns() async throws {
+        let waits = WaitLog()
+        let client = try await makeClient(waits)
+        let hooked = try XCTUnwrap(client.client as? HookedClient)
+
+        try await client.startSync()
+
+        XCTAssertEqual(hooked.controllerLoads, 1)
+        XCTAssertEqual(hooked.controller.delegates, 1)
+        let load = try XCTUnwrap(waits.names.firstIndex(of: "verificationController"))
+        let start = try XCTUnwrap(waits.names.lastIndex(of: "start"))
+        XCTAssertLessThan(load, start, "\(waits.names)")
+        try await client.reset()
+    }
+
+    /// MATRIX-309: just after a sign-in, the SDK does not have the own
+    /// identity yet, and the verification controller fails with "Failed
+    /// retrieving user identity". That made the start fail. Now the start
+    /// tries one time and goes on. The controller loads after the SDK's
+    /// encryption setup, with a new try after a failure.
+    func testTheStartDoesNotWaitForAVerificationControllerThatFails() async throws {
+        let client = try await makeClient(WaitLog())
+        client.verificationControllerPauses = [.milliseconds(1)]
+        let hooked = try XCTUnwrap(client.client as? HookedClient)
+        hooked.controllerFailures = 2
+
+        try await client.startSync()
+
+        XCTAssertTrue(client.syncServiceStarted)
+        XCTAssertFalse(client.syncStartFailed)
+        XCTAssertEqual(hooked.controllerLoads, 1, "the next try waits for the encryption setup")
+        XCTAssertEqual(hooked.controller.delegates, 0)
+        hooked.encryptionSetup.continuation.finish()
+        while hooked.controller.delegates == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(hooked.controllerLoads, 3)
+        XCTAssertEqual(hooked.controller.delegates, 1)
+        try await client.reset()
+    }
+
+    /// MATRIX-309: no load of the controller after a sign-out.
+    func testASignOutStopsTheLoadOfTheVerificationController() async throws {
+        let client = try await makeClient(WaitLog())
+        let hooked = try XCTUnwrap(client.client as? HookedClient)
+        hooked.controllerFailures = 1
+        try await client.startSync()
+
+        try await client.reset()
+        hooked.encryptionSetup.continuation.finish()
+        for _ in 0 ..< 100 {
+            await Task.yield()
+        }
+
+        XCTAssertEqual(hooked.controllerLoads, 1)
+        XCTAssertEqual(hooked.controller.delegates, 0)
+    }
+
+    /// MATRIX-309: two starts at one time share one start. Before, the
+    /// second built a second sync service, and a sign-out stopped only the
+    /// last one (sequence A of the review: a Retry and a sign-in sheet).
+    func testTwoStartsAtOneTimeShareOne() async throws {
+        let waits = WaitLog()
+        let client = try await makeClient(waits)
+        @MainActor final class Second {
+            var start: Task<Void, Error>?
+        }
+        let second = Second()
+        waits.end(at: 0) {
+            second.start = Task { try await client.startSync() }
+            for _ in 0 ..< 20 {
+                await Task.yield()
+            }
+        }
+
+        try await client.startSync()
+        try await XCTUnwrap(second.start).value
+
+        XCTAssertEqual(waits.names.filter { $0 == "finish" }.count, 1, "\(waits.names)")
+        XCTAssertEqual(waits.names.filter { $0 == "start" }.count, 1, "\(waits.names)")
+        XCTAssertTrue(client.syncServiceStarted)
+        try await client.reset()
+    }
+
     // MARK: - Helpers
 
     /// The waits of one start that ends well, "finish" to "start".
@@ -201,24 +288,7 @@ final class SyncStartTests: XCTestCase {
     }
 
     private func makeClient(_ waits: WaitLog) async throws -> MatrixClient {
-        // No store and no request (`MatrixClient.Homeserver`).
-        let url = "http://127.0.0.1:1"
-        let sdkClient = try await MatrixClient.builder(for: .known(url: url)).build()
-        try await sdkClient.restoreSession(session: Session(
-            accessToken: "token",
-            refreshToken: nil,
-            userId: "@dev:example.org",
-            deviceId: "DEVICE",
-            homeserverUrl: url,
-            oauthData: nil,
-            slidingSyncVersion: .native
-        ))
-        let hooked = HookedClient(unsafeFromHandle: sdkClient.uniffiCloneHandle())
-        hooked.waits = waits
-        let client = await MatrixClient(storeID: "SyncStartTests-\(UUID())", storePassphrase: "", client: hooked)
-        // Not the keychain of the test host.
-        client.removeSavedSession = {}
-        return client
+        try await HookedClient.makeClient(waits)
     }
 
     private func assertNothingRuns(_ client: MatrixClient, _ waits: WaitLog, _ index: Int, line: UInt = #line) {
@@ -237,156 +307,5 @@ final class SyncStartTests: XCTestCase {
         XCTAssertFalse(client.syncStartFailed, message, line: line)
         // No service starts after the sign-out, and one that started stops.
         XCTAssertNotEqual(waits.names.last, "start", message, line: line)
-    }
-}
-
-/// The waits of the SDK calls, in order. It runs one action inside one wait.
-@MainActor
-private final class WaitLog {
-    private(set) var names: [String] = []
-    nonisolated(unsafe) var roomListLimit: UInt32?
-    private var endIndex: Int?
-    private var end: () async -> Void = {}
-
-    func end(at index: Int, with action: @escaping () async -> Void) {
-        endIndex = index
-        end = action
-    }
-
-    func wait(_ name: String) async {
-        names.append(name)
-        if names.count - 1 == endIndex {
-            await end()
-        }
-    }
-
-    func description(_ index: Int) -> String {
-        "ended at wait \(index) of \(names)"
-    }
-}
-
-private final class HookedClient: Client, @unchecked Sendable {
-    nonisolated(unsafe) var waits: WaitLog!
-    /// The account data by event type.
-    nonisolated(unsafe) var accountData: [String: String] = [:]
-    /// The room of every room ID.
-    nonisolated(unsafe) var room: FakeRoom?
-    /// A write ends when this stream ends.
-    nonisolated(unsafe) var silence: AsyncStream<Void>?
-
-    override func syncService() -> SyncServiceBuilder {
-        let builder = HookedSyncServiceBuilder(unsafeFromHandle: super.syncService().uniffiCloneHandle())
-        builder.waits = waits
-        return builder
-    }
-
-    override func notificationClient(processSetup: NotificationProcessSetup) async throws -> NotificationClient {
-        await waits.wait("notificationClient")
-        return try await super.notificationClient(processSetup: processSetup)
-    }
-
-    /// The real one needs the identity that a first sync brings.
-    override func getSessionVerificationController() async throws -> SessionVerificationController {
-        await waits.wait("verificationController")
-        return FakeVerificationController(noHandle: .init())
-    }
-
-    override func accountData(eventType: String) async throws -> String? {
-        await waits.wait("accountData")
-        return accountData[eventType]
-    }
-
-    override func setAccountData(eventType _: String, content _: String) async throws {
-        await waits.wait("setAccountData")
-        guard let silence else { return }
-        for await _ in silence {}
-    }
-
-    override func getRoom(roomId _: String) throws -> MatrixRustSDK.Room? {
-        room
-    }
-
-    override func ignoredUsers() async throws -> [String] {
-        []
-    }
-
-    override func logout() async throws {
-        await waits.wait("logout")
-    }
-}
-
-private final class FakeRoom: MatrixRustSDK.Room, @unchecked Sendable {
-    private struct NoInfo: Error {}
-
-    nonisolated(unsafe) var infoReads = 0
-
-    override func displayName() -> String? {
-        "Room name"
-    }
-
-    override func avatarUrl() -> String? {
-        nil
-    }
-
-    @MainActor
-    override func roomInfo() async throws -> MatrixRustSDK.RoomInfo {
-        infoReads += 1
-        throw NoInfo()
-    }
-}
-
-private final class FakeVerificationController: SessionVerificationController, @unchecked Sendable {
-    override func setDelegate(delegate _: SessionVerificationControllerDelegate?) {}
-}
-
-private final class HookedSyncServiceBuilder: SyncServiceBuilder, @unchecked Sendable {
-    nonisolated(unsafe) var waits: WaitLog!
-
-    override func withOfflineMode() -> SyncServiceBuilder {
-        let builder = HookedSyncServiceBuilder(unsafeFromHandle: super.withOfflineMode().uniffiCloneHandle())
-        builder.waits = waits
-        return builder
-    }
-
-    override func withRoomListTimelineLimit(limit: UInt32) -> SyncServiceBuilder {
-        waits.roomListLimit = limit
-        let builder = HookedSyncServiceBuilder(unsafeFromHandle: super.withRoomListTimelineLimit(limit: limit).uniffiCloneHandle())
-        builder.waits = waits
-        return builder
-    }
-
-    override func finish() async throws -> SyncService {
-        await waits.wait("finish")
-        let service = try await HookedSyncService(unsafeFromHandle: super.finish().uniffiCloneHandle())
-        service.waits = waits
-        return service
-    }
-}
-
-private final class HookedSyncService: SyncService, @unchecked Sendable {
-    nonisolated(unsafe) var waits: WaitLog!
-
-    override func roomListService() -> RoomListService {
-        let service = HookedRoomListService(unsafeFromHandle: super.roomListService().uniffiCloneHandle())
-        service.waits = waits
-        return service
-    }
-
-    /// No request: the log is the result.
-    override func start() async {
-        await waits.wait("start")
-    }
-
-    override func stop() async {
-        await waits.wait("stop")
-    }
-}
-
-private final class HookedRoomListService: RoomListService, @unchecked Sendable {
-    nonisolated(unsafe) var waits: WaitLog!
-
-    override func allRooms() async throws -> RoomList {
-        await waits.wait("allRooms")
-        return try await super.allRooms()
     }
 }

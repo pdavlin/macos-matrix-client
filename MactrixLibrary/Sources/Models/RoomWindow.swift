@@ -19,6 +19,9 @@ public enum RoomWindowSession: Equatable, Sendable {
     /// The saved session is still being restored. A restored window waits
     /// here on relaunch before it looks up its room.
     case restoring
+    /// MATRIX-309: the restore failed on this device. The session is still
+    /// saved, and the main window has Retry.
+    case restoreFailed
     /// The restore finished, or the session ended, and no client exists.
     case signedOut
     case signedIn
@@ -36,6 +39,8 @@ public enum RoomWindowRoomLookup: Equatable {
 public enum RoomWindowUnavailableReason: Equatable, Sendable {
     /// No session: the user signed out, or the auth failed.
     case signedOut
+    /// MATRIX-309: the saved session did not open on this device.
+    case restoreFailed
     /// The room list loaded and the room is not in it.
     case notInRoomList
     /// The user left the room, or was kicked.
@@ -82,6 +87,8 @@ public enum RoomWindowPhase: Equatable, Sendable {
         switch session {
         case .restoring:
             return .waitingForSession
+        case .restoreFailed:
+            return .unavailable(.restoreFailed)
         case .signedOut:
             return .unavailable(.signedOut)
         case .signedIn:

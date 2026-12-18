@@ -123,7 +123,7 @@ struct MessageImageView: View {
             //   here so `imageData` is populated for drag-and-drop, even when the decoded
             //   NSImage is already in the NSCache.
             do {
-                let data = try await matrixClient.client.getMediaContent(mediaSource: content.source)
+                let data = try await matrixClient.liveClient().getMediaContent(mediaSource: content.source)
                 imageData = data
 
                 let cacheKey = NSString(string: content.source.url())

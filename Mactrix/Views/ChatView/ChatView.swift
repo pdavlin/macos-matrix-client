@@ -85,7 +85,7 @@ struct ChatJoinedRoom: View {
         .task(priority: .background) {
             do {
                 try await Task.sleep(for: .seconds(2))
-                try await appState.matrixClient?.client.trackRecentlyVisitedRoom(room: timeline.room.id)
+                try await appState.matrixClient?.client?.trackRecentlyVisitedRoom(room: timeline.room.id)
                 Logger.viewCycle.debug("marked room as recently visited: \(timeline.room.id)")
             } catch is CancellationError {
                 /* sleep cancelled */

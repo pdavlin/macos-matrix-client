@@ -30,9 +30,9 @@ extension MatrixClient: @retroactive UI.ImageLoader {
         if let size {
             let width = UInt64(size.width)
             let height = UInt64(size.height)
-            imageData = try await client.getMediaThumbnail(mediaSource: mediaSource, width: width, height: height)
+            imageData = try await liveClient().getMediaThumbnail(mediaSource: mediaSource, width: width, height: height)
         } else {
-            imageData = try await client.getMediaContent(mediaSource: mediaSource)
+            imageData = try await liveClient().getMediaContent(mediaSource: mediaSource)
         }
 
         do {

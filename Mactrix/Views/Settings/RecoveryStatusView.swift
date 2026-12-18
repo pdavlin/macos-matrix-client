@@ -30,7 +30,7 @@ struct RecoveryStatusView: View {
     }
 
     private var encryption: Encryption? {
-        appState.matrixClient?.client.encryption()
+        appState.matrixClient?.client?.encryption()
     }
 
     private var state: RecoveryState {

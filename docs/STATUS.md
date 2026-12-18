@@ -21,7 +21,22 @@ decisions. Update this file when a milestone or an epic changes state.
 
 Accounts and security
 
-- Password and SSO sign-in, session restore from the keychain.
+- Password and SSO sign-in, session restore from the keychain. A saved
+  session that does not open (the keychain or the store) shows "Could Not
+  Open Chats" with Retry and Sign In in the main window, and Retry and Show
+  Main Window in each room window. A closed sign-in sheet goes back to it,
+  and the app does not quit. A restore and a sign-in never run at the same
+  time. If a sign-in ends after a Retry, the new session keeps the
+  notifications, the music link titles, and thread follow, and the main
+  window drops the chat of the old session (MATRIX-309).
+- No view uses the SDK client after a sign-out: the client is a normal
+  optional, and the search field and the account settings stop when the
+  session ends (MATRIX-309).
+- The sync start loads the session verification controller before sync
+  runs. Just after a sign-in, or offline with a session that never synced,
+  the SDK does not have the own identity yet: the start goes on, and the
+  controller loads after the SDK's encryption setup, with a new try after a
+  failure. A verification request before that is lost (MATRIX-309).
 - Emoji device verification, recovery setup and use, identity reset.
 - Sign-out closes open rooms and stops the client.
 
@@ -78,6 +93,10 @@ Chat list (sidebar)
   start after an update or a sign-in gives none for the messages from
   before it. A message also gives none when more than about 20 reactions
   follow it while the app is closed; its number still shows (MATRIX-317).
+  The memory of these notifications keeps its account. After another
+  account signs in, the memory begins again, so the unread chats of the new
+  account give no notification. Only if the first launch after this update
+  also changes the account can it occur one time (MATRIX-309).
 - At the first start after the update of MATRIX-316, a chat that is open
   before the first answer can lose its unread marker and show only the
   newest 20 rows. A scroll up loads the others.
@@ -432,6 +451,10 @@ Tooling
   cut to fit the square while the image loads.
 - iOS: if a message comes while a finger holds the chat list at its end, the
   bar covers 24 pt of the last row until the next scroll (MATRIX-299).
+- A soft logout (the server says that the token expired, `soft_logout`)
+  only writes a log line. By read of the code, sync keeps sending the
+  rejected token, many times each second, and no UI shows it, until the user
+  signs out and in (MATRIX-309 report; its own story).
 - Mac (MATRIX-310): only the Inbox filter loads pages for a favourite. With
   People, Groups, or Unanswered, a favourite after the first page of 100
   rooms shows after a scroll to the end of the list.

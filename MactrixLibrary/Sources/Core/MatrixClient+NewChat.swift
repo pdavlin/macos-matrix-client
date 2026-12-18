@@ -21,13 +21,13 @@ public extension MatrixClient {
 
     /// The user directory search, limited to 20 results.
     func searchNewChatPeople(query: String) async throws -> [NewChatPerson] {
-        let results = try await client.searchUsers(searchTerm: query, limit: 20)
+        let results = try await liveClient().searchUsers(searchTerm: query, limit: 20)
         return results.results.map { NewChatPerson(userId: $0.userId, displayName: $0.displayName, avatarUrl: $0.avatarUrl) }
     }
 
     /// The profile for an exact user ID typed in the To: field.
     func newChatProfile(userId: String) async throws -> NewChatPerson {
-        let profile = try await client.getProfile(userId: userId)
+        let profile = try await liveClient().getProfile(userId: userId)
         return NewChatPerson(userId: profile.userId, displayName: profile.displayName, avatarUrl: profile.avatarUrl)
     }
 
@@ -56,6 +56,7 @@ public extension MatrixClient {
     /// New DMs are encrypted. Before MATRIX-75 the profile view's "Send
     /// message" created them unencrypted; it now routes through here too.
     func startChat(_ request: NewChatStartRequest) async throws -> String {
+        let client = try liveClient()
         var existingDirectRoomId: String?
         if case let .direct(userId) = request {
             existingDirectRoomId = try client.getDmRoom(userId: userId)?.id
@@ -96,7 +97,7 @@ public extension MatrixClient {
         guard let target = MatrixJoinTarget(address: address) else {
             throw UnrecognizedRoomAddress(address: address)
         }
-        let room = try await client.joinRoomByIdOrAlias(roomIdOrAlias: target.roomIdOrAlias, serverNames: target.viaServers)
+        let room = try await liveClient().joinRoomByIdOrAlias(roomIdOrAlias: target.roomIdOrAlias, serverNames: target.viaServers)
         Logger.matrixClient.info("new chat: joined \(room.id)")
         return room.id
     }

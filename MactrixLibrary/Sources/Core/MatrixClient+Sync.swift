@@ -15,6 +15,20 @@ public extension MatrixClient {
     /// the first one would keep its sync loop but lose its state listener,
     /// so the line showed "Connecting…" while messages came in.
     func startSync() async throws {
+        // MATRIX-309: a second call while a start runs waits for it. Two
+        // starts at one time built two sync services, and a sign-out stopped
+        // only the last one.
+        if let syncStartTask {
+            try await syncStartTask.value
+            return
+        }
+        let task = Task { try await runSyncStart() }
+        syncStartTask = task
+        defer { syncStartTask = nil }
+        try await task.value
+    }
+
+    private func runSyncStart() async throws {
         syncStartFailed = false
         // MATRIX-304: nil also when the homeserver rejected the token: a
         // start would only retry it. The session teardown follows.
@@ -62,7 +76,20 @@ public extension MatrixClient {
     }
 
     func clearCache() async throws {
-        try await client.clearCaches(syncService: syncService)
+        try await liveClient().clearCaches(syncService: syncService)
+    }
+
+    /// MATRIX-309: ends a restored client that a sign-in made unused
+    /// (`AppState`). Its token refresh no longer writes the keychain, which
+    /// holds the session of the sign-in, and it logs out its own device on
+    /// the server. It keeps its store: the next launch removes it.
+    internal func endUnusedRestore() async {
+        keychainGate.end()
+        do {
+            try await client?.logout()
+        } catch {
+            Logger.matrixClient.error("logout of an unused restored client failed: \(error)")
+        }
     }
 
     func reset() async throws {
@@ -71,6 +98,10 @@ public extension MatrixClient {
         // Before the first await: a sync start that runs now must stop at its
         // next step, and not build on a session that ends (`SyncStart`).
         resetHasBegun = true
+        // MATRIX-309: no token refresh writes this session to the keychain
+        // again, after the sign-out removed it or a sign-in replaced it. The
+        // loads stop after the logout, which can need them on iOS.
+        keychainGate.endSaves()
         Logger.matrixClient.debug("matrix client sign out")
 
         // Tear down the sync machinery BEFORE logout. Every handle below keeps
@@ -108,8 +139,10 @@ public extension MatrixClient {
         spaceService = nil
         // MATRIX-170: no cache write after the cache folder is removed.
         await roomAccounts.stop()
-        // MATRIX-191: the same for the music link titles.
-        await resetMusicLinkTitles()
+        // MATRIX-191: the same for the music link titles. MATRIX-309: the
+        // objects of the process are cleared only if this session set them
+        // last. It is read again after each wait.
+        if Self.sharedStateOwner === self { await resetMusicLinkTitles() }
 
         await syncService?.stop()
         syncService = nil
@@ -135,9 +168,13 @@ public extension MatrixClient {
         chatListTyping.reset()
         OwnReactionMarks.shared.removeAll()
         // MATRIX-261.
-        resetThreadFollow()
+        if Self.sharedStateOwner === self {
+            resetThreadFollow()
+            Self.sharedStateOwner = nil
+        }
 
         try? await client?.logout()
+        keychainGate.end()
         client = nil
 
         try? FileManager.default.removeItem(at: .sessionData(for: storeID))
