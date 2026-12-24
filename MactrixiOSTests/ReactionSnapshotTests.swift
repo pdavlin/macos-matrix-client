@@ -9,8 +9,9 @@ import XCTest
 /// MATRIX-249: the iOS reaction surfaces, in light and dark. A row with
 /// reaction chips (an own reaction, another, and a custom emoji), the card
 /// that a long press on a chip shows, and the reaction picker as its sheet
-/// draws it at the large and the medium detent (MATRIX-327). A system menu cannot be drawn into an image, so the long-press
-/// menus are tested in `ReactionMenuTests`.
+/// draws it at the large and the medium detent (MATRIX-327). A system menu
+/// cannot be drawn into an image, so the long-press menus are tested in
+/// `ReactionMenuTests`.
 ///
 /// The row is the iOS `TimelineRowContent` that a cell draws, on its non-SDK
 /// path (an SDK item cannot be built in a test). Both paths draw the chips

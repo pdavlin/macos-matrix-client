@@ -344,7 +344,7 @@ public struct ReactionPickerView: View {
         return Button {
             pick(entry)
         } label: {
-            ReactionPickerGlyph(entry: entry, fontSize: metrics.emojiFontSize, imageLoader: imageLoader)
+            cellGlyph(entry, metrics: metrics)
                 .frame(width: metrics.cellSize, height: metrics.cellSize)
                 .background(
                     RoundedRectangle(cornerRadius: Self.cornerRadius)
@@ -390,9 +390,10 @@ extension ReactionPickerView {
         }
     }
 
-    /// From the top: the recents row, the search field, the grid, and on
-    /// the Mac the name line. The fill layout has no name line: iOS has no
-    /// pointer to point at an emoji, and the grid takes that space.
+    /// From the top: the recents row, the search field, the grid, and in
+    /// the fixed layout the name line. The fill layout gives that space to
+    /// the grid: on touch the name line showed only the first or the
+    /// selected entry.
     func content(_ metrics: ReactionPickerMetrics) -> some View {
         let visible: EmojiPickerContent = gridContent
         let selected: Int? = visible.effectiveSelection(selection)
@@ -409,6 +410,12 @@ extension ReactionPickerView {
             }
         }
         .padding(Self.padding)
+    }
+
+    /// The glyph of a cell at the glyph size of the layout: a Unicode emoji
+    /// at that font size, or a custom emoji image with that side.
+    func cellGlyph(_ entry: EmojiCatalog.Entry, metrics: ReactionPickerMetrics) -> ReactionPickerGlyph {
+        ReactionPickerGlyph(entry: entry, fontSize: metrics.emojiFontSize, imageLoader: imageLoader)
     }
 }
 

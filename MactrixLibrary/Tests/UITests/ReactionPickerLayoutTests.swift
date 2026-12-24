@@ -1,4 +1,5 @@
 import CoreGraphics
+import Models
 import Testing
 @testable import UI
 
@@ -36,6 +37,25 @@ struct ReactionPickerLayoutTests {
         #expect(metrics.cellSize >= ReactionPickerMetrics.minimumFillCellSize)
         #expect(abs(CGFloat(metrics.columns) * metrics.cellSize - (width - 2 * padding)) < 0.001)
         #expect(metrics.emojiFontSize == 32)
+    }
+
+    /// A custom emoji of an image pack gets the glyph size of the fill
+    /// layout, as a Unicode emoji does: its image is 32 pt on each side.
+    @Test func aPackEmojiInTheFillLayoutGetsTheFillGlyphSize() throws {
+        let pack = ImagePack(
+            key: "acme",
+            displayName: "Acme emojis",
+            emoji: [ImagePackEmoji(shortcode: "party_parrot", url: "mxc://example.org/1")]
+        )
+        let picker = ReactionPickerView(catalog: .bundled, recents: [], packs: [pack], layout: .fill) { _ in }
+        let packEntry = try #require(picker.gridContent.sections.first(where: \.isImagePack)?.entries.first)
+        let unicodeEntry = try #require(picker.gridContent.sections.first(where: { !$0.isImagePack })?.entries.first)
+        let metrics = ReactionPickerMetrics.fill(width: 402, padding: padding)
+
+        #expect(packEntry.isImage)
+        #expect(picker.cellGlyph(packEntry, metrics: metrics).fontSize == ReactionPickerMetrics.fillEmojiFontSize)
+        #expect(picker.cellGlyph(unicodeEntry, metrics: metrics).fontSize == 32)
+        #expect(picker.cellGlyph(packEntry, metrics: .fixed).fontSize == 22)
     }
 
     /// A width too small for one cell, as in the first layout pass, still

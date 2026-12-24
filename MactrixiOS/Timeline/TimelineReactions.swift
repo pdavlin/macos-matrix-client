@@ -190,8 +190,8 @@ struct TimelineReactionMenuItem: View {
 ///
 /// The picker has the fill layout (MATRIX-327): it fills the sheet at the
 /// medium and the large detent, with cells of at least 44 pt and a column
-/// count from the sheet width. A drag in the grid scrolls the grid at the
-/// medium detent too; the grabber changes the detent.
+/// count from the sheet width. The sheet keeps the system's drag: at the
+/// medium detent, a drag up on the grid makes the sheet large first.
 struct TimelineReactionPickerSheet: View {
     let client: MatrixClient?
     /// The room the reaction goes to.
@@ -220,7 +220,6 @@ struct TimelineReactionPickerSheet: View {
         )
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .presentationContentInteraction(.scrolls)
         .task {
             // As the Mac picker does when it opens: the store reads the
             // workspace again only when its last read is old (MATRIX-161).
