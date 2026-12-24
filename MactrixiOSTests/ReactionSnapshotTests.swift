@@ -9,7 +9,7 @@ import XCTest
 /// MATRIX-249: the iOS reaction surfaces, in light and dark. A row with
 /// reaction chips (an own reaction, another, and a custom emoji), the card
 /// that a long press on a chip shows, and the reaction picker as its sheet
-/// draws it. A system menu cannot be drawn into an image, so the long-press
+/// draws it at the large and the medium detent (MATRIX-327). A system menu cannot be drawn into an image, so the long-press
 /// menus are tested in `ReactionMenuTests`.
 ///
 /// The row is the iOS `TimelineRowContent` that a cell draws, on its non-SDK
@@ -18,6 +18,13 @@ import XCTest
 @MainActor
 final class ReactionSnapshotTests: SnapshotTestCase {
     private static let own = "@me:example.org"
+
+    /// The space of the picker sheet on the iPhone 17 (402 by 874 pt) at
+    /// each detent, above the home indicator: about the screen less its top
+    /// safe area at `.large`, and about half the screen at `.medium`. A test
+    /// cannot show a real sheet, so these sizes stand in for it.
+    private static let largeSheet = CGSize(width: SnapshotTestCase.screen.width, height: 768)
+    private static let mediumSheet = CGSize(width: SnapshotTestCase.screen.width, height: 403)
 
     // MARK: Chips on a row
 
@@ -53,12 +60,21 @@ final class ReactionSnapshotTests: SnapshotTestCase {
 
     // MARK: Picker sheet
 
-    func testPickerSheetLight() {
-        assertPicture(of: picker(), .light)
+    /// The grid fills the sheet down to its bottom edge, 8 columns wide.
+    func testPickerSheetLargeLight() {
+        assertPicture(of: picker(in: Self.largeSheet), .light)
     }
 
-    func testPickerSheetDark() {
-        assertPicture(of: picker(), .dark)
+    func testPickerSheetLargeDark() {
+        assertPicture(of: picker(in: Self.largeSheet), .dark)
+    }
+
+    func testPickerSheetMediumLight() {
+        assertPicture(of: picker(in: Self.mediumSheet), .light)
+    }
+
+    func testPickerSheetMediumDark() {
+        assertPicture(of: picker(in: Self.mediumSheet), .dark)
     }
 
     // MARK: - Views
@@ -90,10 +106,10 @@ final class ReactionSnapshotTests: SnapshotTestCase {
             .background(Color(.secondarySystemBackground))
     }
 
-    private func picker() -> some View {
-        UI.ReactionPickerView(catalog: .bundled, recents: ["😂", "🔥", "👀", "🙏"]) { _ in }
-            .padding(.top, TimelineReactionPickerSheet.topPadding)
-            .frame(width: 390)
+    /// The sheet's own picker composition, in the space of a detent.
+    private func picker(in sheet: CGSize) -> some View {
+        TimelineReactionPickerSheet.picker(recents: ["😂", "🔥", "👀", "🙏"]) { _ in }
+            .frame(width: sheet.width, height: sheet.height)
             .background(Color(.systemBackground))
     }
 

@@ -187,6 +187,11 @@ struct TimelineReactionMenuItem: View {
 /// A pick calls `onPick`, and the picker closes its sheet through the
 /// environment's `dismiss`. A sheet is the navigation layer, so it keeps
 /// the system's sheet background.
+///
+/// The picker has the fill layout (MATRIX-327): it fills the sheet at the
+/// medium and the large detent, with cells of at least 44 pt and a column
+/// count from the sheet width. A drag in the grid scrolls the grid at the
+/// medium detent too; the grabber changes the detent.
 struct TimelineReactionPickerSheet: View {
     let client: MatrixClient?
     /// The room the reaction goes to.
@@ -206,24 +211,52 @@ struct TimelineReactionPickerSheet: View {
     }
 
     var body: some View {
-        UI.ReactionPickerView(
-            catalog: .bundled,
+        Self.picker(
             recents: client?.recentEmojis.emojis ?? [],
             packs: client?.imagePacks.packs(forRoom: roomId) ?? [],
             imageLoader: imageLoader,
             packRefresh: packRefresh,
             onPick: onPick
         )
-        .padding(.top, Self.topPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .presentationContentInteraction(.scrolls)
         .task {
             // As the Mac picker does when it opens: the store reads the
             // workspace again only when its last read is old (MATRIX-161).
             client?.loadImagePacks(forRoom: roomId)
             await client?.loadRecentEmojisIfNeeded()
         }
+    }
+
+    /// The picker as the sheet lays it out, with no presentation: the fill
+    /// layout under the top padding, in all the space of the sheet. The
+    /// snapshot tests draw it at the size of each detent.
+    ///
+    /// - Parameters:
+    ///   - recents: The account's recent emoji, most recent first.
+    ///   - packs: The custom emoji of the room's workspace.
+    ///   - imageLoader: Loads the images of `packs`.
+    ///   - packRefresh: The "Refresh Custom Emoji" button, or nil for none.
+    ///   - onPick: Called with the picked emoji.
+    static func picker(
+        recents: [String],
+        packs: [Models.ImagePack] = [],
+        imageLoader: (any UI.ImageLoader)? = nil,
+        packRefresh: UI.ImagePackRefreshControl? = nil,
+        onPick: @escaping @MainActor (String) -> Void
+    ) -> some View {
+        UI.ReactionPickerView(
+            catalog: .bundled,
+            recents: recents,
+            packs: packs,
+            imageLoader: imageLoader,
+            packRefresh: packRefresh,
+            layout: .fill,
+            onPick: onPick
+        )
+        .padding(.top, topPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 

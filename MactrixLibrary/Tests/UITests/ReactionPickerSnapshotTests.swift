@@ -136,7 +136,7 @@ struct ReactionPickerImagePackSnapshotTests {
             catalog: .bundled,
             recents: ["😂", "mxc://example.org/3", "😂", "", "👀"]
         ) { _ in }
-        #expect(picker.recentRow.map(\.value) == ["😂", "👀"])
+        #expect(picker.recentRow(columns: ReactionPickerMetrics.fixed.columns).map(\.value) == ["😂", "👀"])
     }
 
     @Test func aPickOfAPackEmojiGivesItsImageURL() throws {

@@ -47,9 +47,14 @@ public extension EmojiCatalog {
 /// `Models.EmojiPickerContent`.
 ///
 /// The composer's emoji button shows the same picker (MATRIX-234), made with
-/// `composer(catalog:recents:packs:imageLoader:packRefresh:onClose:onPick:)`.
+/// `composer(catalog:recents:packs:imageLoader:packRefresh:layout:onClose:onPick:)`.
 /// Its pick is a `Models.ComposerEmojiPick`, which keeps a custom emoji's
 /// shortcode: two shortcodes can share one image URL.
+///
+/// `layout` sets the size (MATRIX-327). The Mac popover uses `.fixed`, the
+/// default. The iOS sheet uses `.fill`: the picker fills the sheet, with
+/// cells of at least 44 pt and a column count from the width. The recents
+/// row, the grid, and the arrow keys use the column count of the layout.
 ///
 /// Usage:
 /// ```swift
@@ -60,9 +65,6 @@ public extension EmojiCatalog {
 /// }
 /// ```
 public struct ReactionPickerView: View {
-    static let columns = 9
-    static let cellSize: CGFloat = 32
-    static let emojiFontSize: CGFloat = 22
     static let footerEmojiFontSize: CGFloat = 18
     static let padding: CGFloat = 10
     static let gridHeight: CGFloat = 256
@@ -78,9 +80,10 @@ public struct ReactionPickerView: View {
         static let focusesSearchAtOpen = false
     #endif
 
-    /// The picker's width: the grid and its padding.
+    /// The width of the `.fixed` picker: the grid and its padding.
     public static var width: CGFloat {
-        CGFloat(columns) * cellSize + 2 * padding
+        let metrics = ReactionPickerMetrics.fixed
+        return CGFloat(metrics.columns) * metrics.cellSize + 2 * padding
     }
 
     let catalog: EmojiCatalog
@@ -89,6 +92,7 @@ public struct ReactionPickerView: View {
     let packs: [ImagePackSection]
     let imageLoader: ImageLoader?
     let packRefresh: ImagePackRefreshControl?
+    let layout: Layout
     /// Gets the picked cell. The reaction init passes on its value.
     let onPick: @MainActor (EmojiCatalog.Entry) -> Void
     let onClose: (@MainActor () -> Void)?
@@ -113,6 +117,7 @@ public struct ReactionPickerView: View {
     ///   - packRefresh: The refresh command of the pack sections, or nil
     ///     for no button.
     ///   - query: The starting search text. Snapshot tests set it.
+    ///   - layout: `.fixed` for the Mac popover, `.fill` for the iOS sheet.
     ///   - onClose: Closes the picker, after a pick and on Esc. Nil uses
     ///     the environment's `dismiss`, which ends a SwiftUI presentation.
     ///   - onPick: Called with the picked emoji, before the picker closes.
@@ -123,6 +128,7 @@ public struct ReactionPickerView: View {
         imageLoader: ImageLoader? = nil,
         packRefresh: ImagePackRefreshControl? = nil,
         query: String = "",
+        layout: Layout = .fixed,
         onClose: (@MainActor () -> Void)? = nil,
         onPick: @escaping @MainActor (String) -> Void
     ) {
@@ -133,6 +139,7 @@ public struct ReactionPickerView: View {
             imageLoader: imageLoader,
             packRefresh: packRefresh,
             query: query,
+            layout: layout,
             onClose: onClose,
             onPickEntry: { onPick($0.value) }
         )
@@ -148,6 +155,7 @@ public struct ReactionPickerView: View {
         packs: [ImagePack] = [],
         imageLoader: ImageLoader? = nil,
         packRefresh: ImagePackRefreshControl? = nil,
+        layout: Layout = .fixed,
         onClose: (@MainActor () -> Void)? = nil,
         onPick: @escaping @MainActor (ComposerEmojiPick) -> Void
     ) -> ReactionPickerView {
@@ -158,6 +166,7 @@ public struct ReactionPickerView: View {
             imageLoader: imageLoader,
             packRefresh: packRefresh,
             query: "",
+            layout: layout,
             onClose: onClose,
             onPickEntry: { onPick(ComposerEmojiPick(entry: $0)) }
         )
@@ -172,6 +181,7 @@ public struct ReactionPickerView: View {
         imageLoader: ImageLoader?,
         packRefresh: ImagePackRefreshControl?,
         query: String,
+        layout: Layout,
         onClose: (@MainActor () -> Void)?,
         onPickEntry: @escaping @MainActor (EmojiCatalog.Entry) -> Void
     ) {
@@ -180,6 +190,7 @@ public struct ReactionPickerView: View {
         self.packs = packs.map(ImagePackSection.init)
         self.imageLoader = imageLoader
         self.packRefresh = packRefresh
+        self.layout = layout
         self.onClose = onClose
         self.onPick = onPickEntry
         self._query = State(initialValue: query)
@@ -191,14 +202,14 @@ public struct ReactionPickerView: View {
         EmojiPickerContent(catalog: catalog, packs: packs, query: query)
     }
 
-    /// The recent emoji the top row shows: distinct, at most one row. An
-    /// image key that another client put in the shared list is left out: it
-    /// works only in the chats of its workspace.
-    var recentRow: [EmojiCatalog.Entry] {
+    /// The recent emoji the top row shows: distinct, at most one row of
+    /// `columns`. An image key that another client put in the shared list is
+    /// left out: it works only in the chats of its workspace.
+    func recentRow(columns: Int) -> [EmojiCatalog.Entry] {
         var row: [EmojiCatalog.Entry] = []
         for emoji in recents where !emoji.isEmpty && !ImagePack.isImageKey(emoji) && !row.contains(where: { $0.value == emoji }) {
             row.append(catalog.entry(for: emoji) ?? EmojiCatalog.Entry(value: emoji, name: "", group: "", subgroup: ""))
-            if row.count == Self.columns { break }
+            if row.count == columns { break }
         }
         return row
     }
@@ -206,39 +217,27 @@ public struct ReactionPickerView: View {
     // MARK: - Body
 
     public var body: some View {
-        let visible: EmojiPickerContent = gridContent
-        let selected: Int? = visible.effectiveSelection(selection)
-        let recentEmoji: [EmojiCatalog.Entry] = recentRow
-
-        VStack(alignment: .leading, spacing: 8) {
-            if !recentEmoji.isEmpty {
-                recentsSection(recentEmoji)
-            }
-            searchField
-            grid(visible, selected: selected)
-            nameLine(visible, selected: selected)
-        }
-        .padding(Self.padding)
-        .frame(width: Self.width)
-        .onAppear { isSearchFocused = Self.focusesSearchAtOpen }
-        .onChange(of: query) { _, _ in selection = nil }
+        sizedContent
+            .onAppear { isSearchFocused = Self.focusesSearchAtOpen }
+            .onChange(of: query) { _, _ in selection = nil }
         #if os(macOS)
             .onExitCommand(perform: close)
         #endif
     }
 
-    func recentsSection(_ emoji: [EmojiCatalog.Entry]) -> some View {
+    func recentsSection(_ emoji: [EmojiCatalog.Entry], metrics: ReactionPickerMetrics) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             sectionTitle(Text("Recent"))
             HStack(spacing: 0) {
                 ForEach(emoji) { entry in
-                    cell(entry, isSelected: false)
+                    cell(entry, isSelected: false, metrics: metrics)
                 }
             }
         }
     }
 
-    var searchField: some View {
+    /// The search field. The arrow keys move in a grid of `columns`.
+    func searchField(columns: Int) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
@@ -246,10 +245,10 @@ public struct ReactionPickerView: View {
                 .textFieldStyle(.plain)
                 .focused($isSearchFocused)
                 .onSubmit(pickSelection)
-                .onKeyPress(.upArrow) { move(.up) }
-                .onKeyPress(.downArrow) { move(.down) }
-                .onKeyPress(.leftArrow) { move(.left) }
-                .onKeyPress(.rightArrow) { move(.right) }
+                .onKeyPress(.upArrow) { move(.up, columns: columns) }
+                .onKeyPress(.downArrow) { move(.down, columns: columns) }
+                .onKeyPress(.leftArrow) { move(.left, columns: columns) }
+                .onKeyPress(.rightArrow) { move(.right, columns: columns) }
                 .onKeyPress(.escape) {
                     close()
                     return .handled
@@ -263,7 +262,7 @@ public struct ReactionPickerView: View {
         )
     }
 
-    func grid(_ content: EmojiPickerContent, selected: Int?) -> some View {
+    func grid(_ content: EmojiPickerContent, selected: Int?, metrics: ReactionPickerMetrics) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 if content.entries.isEmpty {
@@ -274,7 +273,7 @@ public struct ReactionPickerView: View {
                         .padding(.top, 24)
                 }
                 LazyVGrid(
-                    columns: Array(repeating: GridItem(.fixed(Self.cellSize), spacing: 0), count: Self.columns),
+                    columns: Array(repeating: GridItem(.fixed(metrics.cellSize), spacing: 0), count: metrics.columns),
                     alignment: .leading,
                     spacing: 0
                 ) {
@@ -282,7 +281,7 @@ public struct ReactionPickerView: View {
                     ForEach(content.sections) { section in
                         Section {
                             ForEach(Array(section.entries.enumerated()), id: \.element.id) { offset, entry in
-                                cell(entry, isSelected: section.startIndex + offset == selected)
+                                cell(entry, isSelected: section.startIndex + offset == selected, metrics: metrics)
                             }
                         } header: {
                             if let title = section.title {
@@ -301,7 +300,8 @@ public struct ReactionPickerView: View {
                     }
                 }
             }
-            .frame(height: Self.gridHeight)
+            .frame(height: layout == .fixed ? Self.gridHeight : nil)
+            .frame(maxHeight: layout == .fill ? .infinity : nil)
             .onChange(of: selection) { _, newSelection in
                 guard let newSelection, content.entries.indices.contains(newSelection) else { return }
                 proxy.scrollTo(content.entries[newSelection].id)
@@ -339,13 +339,13 @@ public struct ReactionPickerView: View {
 
     /// One emoji button. A custom emoji draws its image in the same cell as a
     /// Unicode emoji, with the shortcode as tooltip and accessibility label.
-    func cell(_ entry: EmojiCatalog.Entry, isSelected: Bool) -> some View {
+    func cell(_ entry: EmojiCatalog.Entry, isSelected: Bool, metrics: ReactionPickerMetrics) -> some View {
         let label: String = entry.name.isEmpty ? entry.value : entry.name
         return Button {
             pick(entry)
         } label: {
-            ReactionPickerGlyph(entry: entry, fontSize: Self.emojiFontSize, imageLoader: imageLoader)
-                .frame(width: Self.cellSize, height: Self.cellSize)
+            ReactionPickerGlyph(entry: entry, fontSize: metrics.emojiFontSize, imageLoader: imageLoader)
+                .frame(width: metrics.cellSize, height: metrics.cellSize)
                 .background(
                     RoundedRectangle(cornerRadius: Self.cornerRadius)
                         .fill(highlight(isSelected: isSelected, isHovered: hovered?.id == entry.id))
@@ -368,6 +368,47 @@ public struct ReactionPickerView: View {
         if isSelected { return Color.accentColor.opacity(0.25) }
         if isHovered { return Color.primary.opacity(0.08) }
         return Color.clear
+    }
+}
+
+// MARK: - Layout
+
+extension ReactionPickerView {
+    /// The content at the size of the layout. `.fixed` has no geometry
+    /// reader, so the Mac popover keeps its size. `.fill` reads its width
+    /// for the column count and fills the space it gets.
+    @ViewBuilder var sizedContent: some View {
+        switch layout {
+        case .fixed:
+            content(.fixed)
+                .frame(width: Self.width)
+        case .fill:
+            GeometryReader { proxy in
+                content(.fill(width: proxy.size.width, padding: Self.padding))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+        }
+    }
+
+    /// From the top: the recents row, the search field, the grid, and on
+    /// the Mac the name line. The fill layout has no name line: iOS has no
+    /// pointer to point at an emoji, and the grid takes that space.
+    func content(_ metrics: ReactionPickerMetrics) -> some View {
+        let visible: EmojiPickerContent = gridContent
+        let selected: Int? = visible.effectiveSelection(selection)
+        let recentEmoji: [EmojiCatalog.Entry] = recentRow(columns: metrics.columns)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            if !recentEmoji.isEmpty {
+                recentsSection(recentEmoji, metrics: metrics)
+            }
+            searchField(columns: metrics.columns)
+            grid(visible, selected: selected, metrics: metrics)
+            if layout == .fixed {
+                nameLine(visible, selected: selected)
+            }
+        }
+        .padding(Self.padding)
     }
 }
 
@@ -395,10 +436,12 @@ extension ReactionPickerView {
         pick(visible.entries[index])
     }
 
-    func move(_ move: EmojiPickerContent.Move) -> KeyPress.Result {
+    /// An arrow key: moves the selection in a grid of `columns`, the column
+    /// count of the layout.
+    func move(_ move: EmojiPickerContent.Move, columns: Int) -> KeyPress.Result {
         let visible: EmojiPickerContent = gridContent
         guard let current = visible.effectiveSelection(selection),
-              let next = visible.index(after: move, from: current, columns: Self.columns)
+              let next = visible.index(after: move, from: current, columns: columns)
         else { return .ignored }
         hovered = nil
         selection = next
