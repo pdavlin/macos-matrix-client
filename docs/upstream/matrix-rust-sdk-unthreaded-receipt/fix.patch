@@ -1,0 +1,1386 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Round <noreply@example.invalid>
+Date: Fri, 25 Dec 2026 12:00:00 +0000
+Subject: [PATCH 1/2] test(sdk): Add tests for an unthreaded receipt on an
+ in-thread event
+
+With thread support, the room unread counts ignore in-thread events. A
+stored `Unthreaded` receipt on an in-thread event then hides the stored
+`Main` receipt on the newest main-timeline event, and every loaded
+main-timeline event counts as unread.
+---
+ .../src/event_cache/caches/read_receipts.rs   | 484 +++++++++++++++++-
+ .../integration/event_cache/read_receipts.rs  | 197 ++++++-
+ 2 files changed, 676 insertions(+), 5 deletions(-)
+
+diff --git a/crates/matrix-sdk/src/event_cache/caches/read_receipts.rs b/crates/matrix-sdk/src/event_cache/caches/read_receipts.rs
+index 69b55c4..4986bad 100644
+--- a/crates/matrix-sdk/src/event_cache/caches/read_receipts.rs
++++ b/crates/matrix-sdk/src/event_cache/caches/read_receipts.rs
+@@ -775,9 +775,13 @@ impl FromIterator<(OwnedEventId, Receipts)> for MaybeReceiptEventContent {
+ mod tests {
+     use std::{num::NonZeroUsize, ops::Not as _};
+ 
+-    use matrix_sdk_base::{read_receipts::ReadReceipts, store::MemoryStore};
++    use matrix_sdk_base::{
++        StateChanges, StateStore as _,
++        read_receipts::{LatestReadReceipt, ReadReceipts},
++        store::MemoryStore,
++    };
+     use matrix_sdk_common::{deserialized_responses::TimelineEvent, ring_buffer::RingBuffer};
+-    use matrix_sdk_test::{User, event_factory::EventFactory};
++    use matrix_sdk_test::{User, async_test, event_factory::EventFactory};
+     use ruma::{
+         EventId, MilliSecondsSinceUnixEpoch, RoomId, UserId, event_id,
+         events::{
+@@ -791,7 +795,8 @@ mod tests {
+ 
+     use super::{
+         EventFilter, MaybeReceiptEventContent, ReadReceiptsExt as _, Receipts,
+-        RoomReadReceiptEventFilter, marks_as_unread, select_best_receipt, stop_on_event_ids,
++        RoomReadReceiptEventFilter, compute_unread_counts, marks_as_unread, select_best_receipt,
++        stop_on_event_ids,
+     };
+     use crate::event_cache::caches::{
+         event_linked_chunk::EventLinkedChunk, pagination::BackPaginationOutcome,
+@@ -1194,6 +1199,479 @@ mod tests {
+         assert_eq!(receipts.num_notifications, 0);
+     }
+ 
++    /// Build the timeline and the stored receipts of the "unthreaded receipt
++    /// on a thread reply" scenario:
++    ///
++    /// - `$main1` and `$main2` are main-timeline messages from Bob,
++    /// - `$reply` is the newest event: Alice's own reply in the thread of
++    ///   `$main1`,
++    /// - Alice's stored `m.read` receipts are `Unthreaded` on `$reply` (as sent
++    ///   by a client that sends unthreaded receipts on any event) and `Main` on
++    ///   `$main2`.
++    ///
++    /// `reply_sender` lets the caller pick who sent `$reply`.
++    async fn unthreaded_receipt_on_thread_reply(
++        room_id: &RoomId,
++        own_user_id: &UserId,
++        reply_sender: &UserId,
++    ) -> (EventLinkedChunk, MemoryStore) {
++        let f = EventFactory::new().room(room_id).sender(user_id!("@bob:example.org"));
++
++        let mut linked_chunk = EventLinkedChunk::new();
++        linked_chunk.push_events(vec![
++            f.text_msg("Main 1").event_id(event_id!("$main1")).into_event(),
++            f.text_msg("Main 2").event_id(event_id!("$main2")).into_event(),
++            f.text_msg("Reply")
++                .event_id(event_id!("$reply"))
++                .sender(reply_sender)
++                .in_thread(event_id!("$main1"), event_id!("$main1"))
++                .into_event(),
++        ]);
++
++        let state_store = MemoryStore::new();
++        let mut changes = StateChanges::default();
++        changes.add_receipts(
++            room_id,
++            f.read_receipts()
++                .add(event_id!("$reply"), own_user_id, ReceiptType::Read, ReceiptThread::Unthreaded)
++                .add(event_id!("$main2"), own_user_id, ReceiptType::Read, ReceiptThread::Main)
++                .into_content(),
++        );
++        state_store.save_changes(&changes).await.unwrap();
++
++        (linked_chunk, state_store)
++    }
++
++    /// On a cold start (no `latest_active` receipt yet), with threads enabled,
++    /// a stored `Unthreaded` receipt on an in-thread event is a read-up-to
++    /// receipt for the main timeline too: every main-timeline event before it
++    /// is read.
++    #[async_test]
++    async fn test_compute_unread_counts_cold_start_unthreaded_receipt_in_thread() {
++        let room_id = room_id!("!roomid:example.org");
++        let own_user_id = user_id!("@alice:example.org");
++        let (linked_chunk, state_store) =
++            unthreaded_receipt_on_thread_reply(room_id, own_user_id, own_user_id).await;
++
++        // The store has both receipts.
++        let unthreaded = state_store
++            .get_user_room_receipt_event(
++                room_id,
++                ReceiptType::Read,
++                &ReceiptThread::Unthreaded,
++                own_user_id,
++            )
++            .await
++            .unwrap();
++        assert_eq!(unthreaded.unwrap().0, "$reply");
++        let main = state_store
++            .get_user_room_receipt_event(
++                room_id,
++                ReceiptType::Read,
++                &ReceiptThread::Main,
++                own_user_id,
++            )
++            .await
++            .unwrap();
++        assert_eq!(main.unwrap().0, "$main2");
++
++        let event_filter = RoomReadReceiptEventFilter {
++            room_id,
++            with_threading_support: true,
++            state_store: &state_store,
++        };
++
++        let mut read_receipts = ReadReceipts::default();
++        compute_unread_counts(
++            own_user_id,
++            None,
++            &linked_chunk,
++            &event_filter,
++            &mut read_receipts,
++            None,
++        )
++        .await;
++
++        // Every main-timeline event is read.
++        assert_eq!(read_receipts.num_unread, 0);
++        assert_eq!(read_receipts.latest_active.unwrap().event_id, "$reply");
++    }
++
++    /// Same timeline and stored receipts as `unthreaded_receipt_on_thread_reply`,
++    /// with an own main-timeline message `$own` between `$main1` and `$main2`.
++    async fn unthreaded_receipt_on_thread_reply_after_own_event(
++        room_id: &RoomId,
++        own_user_id: &UserId,
++    ) -> (EventLinkedChunk, MemoryStore) {
++        let f = EventFactory::new().room(room_id).sender(user_id!("@bob:example.org"));
++
++        let mut linked_chunk = EventLinkedChunk::new();
++        linked_chunk.push_events(vec![
++            f.text_msg("Main 1").event_id(event_id!("$main1")).into_event(),
++            f.text_msg("Own").event_id(event_id!("$own")).sender(own_user_id).into_event(),
++            f.text_msg("Main 2").event_id(event_id!("$main2")).into_event(),
++            f.text_msg("Reply")
++                .event_id(event_id!("$reply"))
++                .sender(own_user_id)
++                .in_thread(event_id!("$main1"), event_id!("$main1"))
++                .into_event(),
++        ]);
++
++        let state_store = MemoryStore::new();
++        let mut changes = StateChanges::default();
++        changes.add_receipts(
++            room_id,
++            f.read_receipts()
++                .add(event_id!("$reply"), own_user_id, ReceiptType::Read, ReceiptThread::Unthreaded)
++                .add(event_id!("$main2"), own_user_id, ReceiptType::Read, ReceiptThread::Main)
++                .into_content(),
++        );
++        state_store.save_changes(&changes).await.unwrap();
++
++        (linked_chunk, state_store)
++    }
++
++    /// Same as the previous test, with an own main-timeline event before
++    /// `$main2`. Without the fix, this own event is taken as an implicit
++    /// receipt, and `$main2` stays unread.
++    #[async_test]
++    async fn test_compute_unread_counts_cold_start_unthreaded_receipt_in_thread_own_event() {
++        let room_id = room_id!("!roomid:example.org");
++        let own_user_id = user_id!("@alice:example.org");
++        let (linked_chunk, state_store) =
++            unthreaded_receipt_on_thread_reply_after_own_event(room_id, own_user_id).await;
++
++        let event_filter = RoomReadReceiptEventFilter {
++            room_id,
++            with_threading_support: true,
++            state_store: &state_store,
++        };
++
++        let mut read_receipts = ReadReceipts::default();
++        compute_unread_counts(
++            own_user_id,
++            None,
++            &linked_chunk,
++            &event_filter,
++            &mut read_receipts,
++            None,
++        )
++        .await;
++
++        assert_eq!(read_receipts.num_unread, 0);
++        assert_eq!(read_receipts.latest_active.unwrap().event_id, "$reply");
++    }
++
++    /// A room that a previous run left with `latest_active` on an own
++    /// main-timeline event (the implicit receipt), with `$main2` unread,
++    /// recovers: the stored receipts are read again, and the `Unthreaded`
++    /// receipt on `$reply`, the newest event, takes over.
++    #[async_test]
++    async fn test_compute_unread_counts_recovers_from_latest_active_on_own_event() {
++        let room_id = room_id!("!roomid:example.org");
++        let own_user_id = user_id!("@alice:example.org");
++        let (linked_chunk, state_store) =
++            unthreaded_receipt_on_thread_reply_after_own_event(room_id, own_user_id).await;
++
++        let event_filter = RoomReadReceiptEventFilter {
++            room_id,
++            with_threading_support: true,
++            state_store: &state_store,
++        };
++
++        // The state that the faulty computation saved in the `RoomInfo`.
++        let mut read_receipts = ReadReceipts {
++            num_unread: 1,
++            latest_active: Some(LatestReadReceipt { event_id: owned_event_id!("$own") }),
++            ..Default::default()
++        };
++        compute_unread_counts(
++            own_user_id,
++            None,
++            &linked_chunk,
++            &event_filter,
++            &mut read_receipts,
++            None,
++        )
++        .await;
++
++        assert_eq!(read_receipts.num_unread, 0);
++        assert_eq!(read_receipts.latest_active.unwrap().event_id, "$reply");
++    }
++
++    /// A room that a previous run left with `latest_active` on an in-thread
++    /// event (threads enabled) recovers on the next computation: this receipt
++    /// marks the main-timeline events before it as read.
++    #[async_test]
++    async fn test_compute_unread_counts_recovers_from_latest_active_in_thread() {
++        let room_id = room_id!("!roomid:example.org");
++        let own_user_id = user_id!("@alice:example.org");
++        let (linked_chunk, state_store) =
++            unthreaded_receipt_on_thread_reply(room_id, own_user_id, own_user_id).await;
++
++        let event_filter = RoomReadReceiptEventFilter {
++            room_id,
++            with_threading_support: true,
++            state_store: &state_store,
++        };
++
++        // The state that the faulty computation saved in the `RoomInfo`.
++        let mut read_receipts = ReadReceipts {
++            num_unread: 2,
++            latest_active: Some(LatestReadReceipt { event_id: owned_event_id!("$reply") }),
++            ..Default::default()
++        };
++        compute_unread_counts(
++            own_user_id,
++            None,
++            &linked_chunk,
++            &event_filter,
++            &mut read_receipts,
++            None,
++        )
++        .await;
++
++        assert_eq!(read_receipts.num_unread, 0);
++        assert_eq!(read_receipts.latest_active.unwrap().event_id, "$reply");
++    }
++
++    /// With threads enabled, a stored `Main` receipt on a main-timeline event
++    /// that is newer than the in-thread target of the stored `Unthreaded`
++    /// receipt wins.
++    #[async_test]
++    async fn test_compute_unread_counts_cold_start_main_receipt_newer_than_unthreaded_in_thread() {
++        let room_id = room_id!("!roomid:example.org");
++        let own_user_id = user_id!("@alice:example.org");
++        let f = EventFactory::new().room(room_id).sender(user_id!("@bob:example.org"));
++
++        let mut linked_chunk = EventLinkedChunk::new();
++        linked_chunk.push_events(vec![
++            f.text_msg("Main 1").event_id(event_id!("$main1")).into_event(),
++            f.text_msg("Reply")
++                .event_id(event_id!("$reply"))
++                .in_thread(event_id!("$main1"), event_id!("$main1"))
++                .into_event(),
++            f.text_msg("Main 2").event_id(event_id!("$main2")).into_event(),
++        ]);
++
++        let state_store = MemoryStore::new();
++        let mut changes = StateChanges::default();
++        changes.add_receipts(
++            room_id,
++            f.read_receipts()
++                .add(event_id!("$reply"), own_user_id, ReceiptType::Read, ReceiptThread::Unthreaded)
++                .add(event_id!("$main2"), own_user_id, ReceiptType::Read, ReceiptThread::Main)
++                .into_content(),
++        );
++        state_store.save_changes(&changes).await.unwrap();
++
++        let event_filter = RoomReadReceiptEventFilter {
++            room_id,
++            with_threading_support: true,
++            state_store: &state_store,
++        };
++
++        let mut read_receipts = ReadReceipts::default();
++        compute_unread_counts(
++            own_user_id,
++            None,
++            &linked_chunk,
++            &event_filter,
++            &mut read_receipts,
++            None,
++        )
++        .await;
++
++        assert_eq!(read_receipts.num_unread, 0);
++        assert_eq!(read_receipts.latest_active.unwrap().event_id, "$main2");
++    }
++
++    /// With threads enabled, an `Unthreaded` receipt on an in-thread event
++    /// marks the older main-timeline events as read, even if the `Main`
++    /// receipt is older (the `receipts` module of the spec: an unthreaded
++    /// receipt "denotes a read-up-to receipt regardless of threads").
++    #[async_test]
++    async fn test_compute_unread_counts_cold_start_unthreaded_receipt_in_thread_newer_than_main() {
++        let room_id = room_id!("!roomid:example.org");
++        let own_user_id = user_id!("@alice:example.org");
++        let f = EventFactory::new().room(room_id).sender(user_id!("@bob:example.org"));
++
++        let mut linked_chunk = EventLinkedChunk::new();
++        linked_chunk.push_events(vec![
++            f.text_msg("Main 1").event_id(event_id!("$main1")).into_event(),
++            f.text_msg("Main 2").event_id(event_id!("$main2")).into_event(),
++            f.text_msg("Reply")
++                .event_id(event_id!("$reply"))
++                .in_thread(event_id!("$main1"), event_id!("$main1"))
++                .into_event(),
++        ]);
++
++        let state_store = MemoryStore::new();
++        let mut changes = StateChanges::default();
++        changes.add_receipts(
++            room_id,
++            f.read_receipts()
++                .add(event_id!("$reply"), own_user_id, ReceiptType::Read, ReceiptThread::Unthreaded)
++                .add(event_id!("$main1"), own_user_id, ReceiptType::Read, ReceiptThread::Main)
++                .into_content(),
++        );
++        state_store.save_changes(&changes).await.unwrap();
++
++        let event_filter = RoomReadReceiptEventFilter {
++            room_id,
++            with_threading_support: true,
++            state_store: &state_store,
++        };
++
++        let mut read_receipts = ReadReceipts::default();
++        compute_unread_counts(
++            own_user_id,
++            None,
++            &linked_chunk,
++            &event_filter,
++            &mut read_receipts,
++            None,
++        )
++        .await;
++
++        assert_eq!(read_receipts.num_unread, 0);
++        assert_eq!(read_receipts.latest_active.unwrap().event_id, "$reply");
++    }
++
++    /// Same as the previous test, with the `Unthreaded` receipt coming from
++    /// sync instead of the store.
++    #[async_test]
++    async fn test_compute_unread_counts_new_unthreaded_receipt_in_thread() {
++        let room_id = room_id!("!roomid:example.org");
++        let own_user_id = user_id!("@alice:example.org");
++        let f = EventFactory::new().room(room_id).sender(user_id!("@bob:example.org"));
++
++        let mut linked_chunk = EventLinkedChunk::new();
++        linked_chunk.push_events(vec![
++            f.text_msg("Main 1").event_id(event_id!("$main1")).into_event(),
++            f.text_msg("Main 2").event_id(event_id!("$main2")).into_event(),
++            f.text_msg("Reply")
++                .event_id(event_id!("$reply"))
++                .in_thread(event_id!("$main1"), event_id!("$main1"))
++                .into_event(),
++        ]);
++
++        let state_store = MemoryStore::new();
++        let event_filter = RoomReadReceiptEventFilter {
++            room_id,
++            with_threading_support: true,
++            state_store: &state_store,
++        };
++
++        // The `Main` receipt on `$main1` is the latest active receipt.
++        let mut read_receipts = ReadReceipts {
++            num_unread: 1,
++            latest_active: Some(LatestReadReceipt { event_id: owned_event_id!("$main1") }),
++            ..Default::default()
++        };
++
++        let new_receipt_event = f
++            .read_receipts()
++            .add(event_id!("$reply"), own_user_id, ReceiptType::Read, ReceiptThread::Unthreaded)
++            .into_content();
++
++        compute_unread_counts(
++            own_user_id,
++            Some(&new_receipt_event),
++            &linked_chunk,
++            &event_filter,
++            &mut read_receipts,
++            None,
++        )
++        .await;
++
++        assert_eq!(read_receipts.num_unread, 0);
++        assert_eq!(read_receipts.latest_active.unwrap().event_id, "$reply");
++        assert!(read_receipts.pending.is_empty());
++    }
++
++    /// Control, threads disabled: the room timeline has no threads, so the
++    /// `Unthreaded` receipt on the newest event wins (thread-unaware
++    /// behaviour). This passes with and without the fix.
++    #[async_test]
++    async fn test_compute_unread_counts_cold_start_unthreaded_receipt_threads_disabled() {
++        let room_id = room_id!("!roomid:example.org");
++        let own_user_id = user_id!("@alice:example.org");
++        // Bob sends the newest event, so that it isn't an implicit receipt.
++        let (linked_chunk, state_store) =
++            unthreaded_receipt_on_thread_reply(room_id, own_user_id, user_id!("@bob:example.org"))
++                .await;
++
++        let event_filter = RoomReadReceiptEventFilter {
++            room_id,
++            with_threading_support: false,
++            state_store: &state_store,
++        };
++
++        let mut read_receipts = ReadReceipts::default();
++        compute_unread_counts(
++            own_user_id,
++            None,
++            &linked_chunk,
++            &event_filter,
++            &mut read_receipts,
++            None,
++        )
++        .await;
++
++        assert_eq!(read_receipts.num_unread, 0);
++        assert_eq!(read_receipts.latest_active.unwrap().event_id, "$reply");
++    }
++
++    /// Control, threads enabled: a thread-unaware client of the same user put
++    /// an `Unthreaded` receipt on a newer main-timeline event than the `Main`
++    /// receipt. The `Unthreaded` receipt wins. This passes with and without the
++    /// fix.
++    #[async_test]
++    async fn test_compute_unread_counts_cold_start_unthreaded_receipt_newer_than_main() {
++        let room_id = room_id!("!roomid:example.org");
++        let own_user_id = user_id!("@alice:example.org");
++        let f = EventFactory::new().room(room_id).sender(user_id!("@bob:example.org"));
++
++        let mut linked_chunk = EventLinkedChunk::new();
++        linked_chunk.push_events(vec![
++            f.text_msg("Main 1").event_id(event_id!("$main1")).into_event(),
++            f.text_msg("Main 2").event_id(event_id!("$main2")).into_event(),
++            f.text_msg("Main 3").event_id(event_id!("$main3")).into_event(),
++        ]);
++
++        let state_store = MemoryStore::new();
++        let mut changes = StateChanges::default();
++        changes.add_receipts(
++            room_id,
++            f.read_receipts()
++                .add(event_id!("$main1"), own_user_id, ReceiptType::Read, ReceiptThread::Main)
++                .add(event_id!("$main2"), own_user_id, ReceiptType::Read, ReceiptThread::Unthreaded)
++                .into_content(),
++        );
++        state_store.save_changes(&changes).await.unwrap();
++
++        let event_filter = RoomReadReceiptEventFilter {
++            room_id,
++            with_threading_support: true,
++            state_store: &state_store,
++        };
++
++        let mut read_receipts = ReadReceipts::default();
++        compute_unread_counts(
++            own_user_id,
++            None,
++            &linked_chunk,
++            &event_filter,
++            &mut read_receipts,
++            None,
++        )
++        .await;
++
++        assert_eq!(read_receipts.num_unread, 1);
++        assert_eq!(read_receipts.latest_active.unwrap().event_id, "$main2");
++    }
++
+     #[test]
+     fn test_select_best_receipt_noop() {
+         let room_id = room_id!("!roomid:example.org");
+diff --git a/crates/matrix-sdk/tests/integration/event_cache/read_receipts.rs b/crates/matrix-sdk/tests/integration/event_cache/read_receipts.rs
+index b777a2f..55c9983 100644
+--- a/crates/matrix-sdk/tests/integration/event_cache/read_receipts.rs
++++ b/crates/matrix-sdk/tests/integration/event_cache/read_receipts.rs
+@@ -34,7 +34,11 @@ use matrix_sdk::{
+     store::StoreConfig,
+     test_utils::mocks::{MatrixMockServer, RoomMessagesResponseTemplate},
+ };
+-use matrix_sdk_base::event_cache::store::{EventCacheStore, MemoryStore};
++use matrix_sdk_base::{
++    StateChanges, StateStore as _,
++    event_cache::store::{EventCacheStore, MemoryStore},
++    read_receipts::{LatestReadReceipt, ReadReceipts},
++};
+ use matrix_sdk_test::{JoinedRoomBuilder, User, async_test, event_factory::EventFactory};
+ use ruma::{
+     event_id,
+@@ -43,7 +47,7 @@ use ruma::{
+         receipt::{ReceiptThread, ReceiptType},
+         room::{member::MembershipState, message::RedactedRoomMessageEventContent},
+     },
+-    room_id,
++    owned_event_id, room_id,
+ };
+ 
+ /// Test that the unread count increases when new messages arrive and no read
+@@ -963,6 +967,195 @@ async fn test_all_read_receipts_from_store_used_as_latest_active() {
+     assert_eq!(room.num_unread_messages(), 0);
+ }
+ 
++/// Test that a room heals when a previous process saved its latest active
++/// receipt on an own main-timeline event, while the stored `Unthreaded`
++/// receipt is on an own thread reply, and the stored `Main` receipt is on a
++/// newer main-timeline event.
++#[async_test]
++async fn test_stored_main_receipt_heals_latest_active_saved_on_own_event() {
++    let state_store = Arc::new(MemoryStateStore::new());
++    let event_cache_store = MemoryStore::new();
++    let server = MatrixMockServer::new().await;
++
++    let room_id = room_id!("!omelette:fromage.fr");
++    let f = EventFactory::new().room(room_id).sender(User::Bob);
++
++    let store_config = |state_store: Arc<MemoryStateStore>, event_cache_store: MemoryStore| {
++        StoreConfig::new(CrossProcessLockConfig::MultiProcess { holder_name: "foo".to_owned() })
++            .state_store(state_store)
++            .event_cache_store(event_cache_store)
++    };
++
++    // A previous process stored the receipts, and saved this state in the
++    // `RoomInfo`: the latest active receipt is the own event `$own`, and
++    // `$main2` is unread.
++    {
++        let client = server
++            .client_builder()
++            .on_builder(|builder| {
++                builder
++                    .with_threading_support(ThreadingSupport::Enabled { with_subscriptions: false })
++                    .store_config(store_config(state_store.clone(), event_cache_store.clone()))
++            })
++            .build()
++            .await;
++
++        let own_user_id = client.user_id().unwrap();
++
++        let room = server
++            .sync_room(
++                &client,
++                JoinedRoomBuilder::new(room_id).add_receipt(
++                    f.read_receipts()
++                        .add(
++                            event_id!("$reply"),
++                            own_user_id,
++                            ReceiptType::Read,
++                            ReceiptThread::Unthreaded,
++                        )
++                        .add(
++                            event_id!("$main2"),
++                            own_user_id,
++                            ReceiptType::Read,
++                            ReceiptThread::Main,
++                        )
++                        .into_event(),
++                ),
++            )
++            .await;
++
++        let mut room_info = room.clone_info();
++        room_info.set_read_receipts(ReadReceipts {
++            num_unread: 1,
++            latest_active: Some(LatestReadReceipt { event_id: owned_event_id!("$own") }),
++            ..Default::default()
++        });
++        let mut changes = StateChanges::default();
++        changes.add_room(room_info);
++        state_store.save_changes(&changes).await.unwrap();
++    }
++
++    // Now, let's rebuild a client with the same stores.
++    let client = server
++        .client_builder()
++        .on_builder(|builder| {
++            builder
++                .with_threading_support(ThreadingSupport::Enabled { with_subscriptions: false })
++                .store_config(store_config(state_store, event_cache_store))
++        })
++        .build()
++        .await;
++    let own_user_id = client.user_id().unwrap();
++
++    let room = client.get_room(room_id).unwrap();
++    assert_eq!(room.read_receipts().latest_active.unwrap().event_id, "$own");
++
++    let (room_event_cache, _drop_handles) =
++        client.event_cache().unwrap().room(room_id).await.unwrap();
++    let (_, mut room_cache_updates) = room_event_cache.subscribe().await.unwrap();
++    assert!(room_cache_updates.is_empty());
++
++    server
++        .sync_room(
++            &client,
++            JoinedRoomBuilder::new(room_id)
++                .add_timeline_event(f.text_msg("main 1").event_id(event_id!("$main1")))
++                .add_timeline_event(
++                    f.text_msg("own").sender(own_user_id).event_id(event_id!("$own")),
++                )
++                .add_timeline_event(f.text_msg("main 2").event_id(event_id!("$main2")))
++                .add_timeline_event(
++                    f.text_msg("reply")
++                        .in_thread(event_id!("$main1"), event_id!("$main1"))
++                        .sender(own_user_id)
++                        .event_id(event_id!("$reply")),
++                ),
++        )
++        .await;
++
++    assert_let_timeout!(Ok(_) = room_cache_updates.recv());
++
++    // The stored `Unthreaded` receipt on `$reply`, the newest event, wins:
++    // nothing is unread.
++    assert_eq!(room.num_unread_messages(), 0);
++    assert_eq!(room.read_receipts().latest_active.unwrap().event_id, "$reply");
++}
++
++/// Test that the stored receipts are read at most once per room event cache
++/// when there's a latest active receipt: a receipt that only the store knows
++/// about, saved after the first update, isn't used.
++#[async_test]
++async fn test_stored_receipts_not_read_again_with_latest_active() {
++    let state_store = Arc::new(MemoryStateStore::new());
++    let server = MatrixMockServer::new().await;
++
++    let client = server
++        .client_builder()
++        .on_builder(|builder| {
++            builder.store_config(
++                StoreConfig::new(CrossProcessLockConfig::MultiProcess {
++                    holder_name: "foo".to_owned(),
++                })
++                .state_store(state_store.clone()),
++            )
++        })
++        .build()
++        .await;
++    let own_user_id = client.user_id().unwrap();
++
++    let room_id = room_id!("!omelette:fromage.fr");
++    let f = EventFactory::new().room(room_id).sender(User::Bob);
++
++    let room = server.sync_joined_room(&client, room_id).await;
++
++    let (room_event_cache, _drop_handles) =
++        client.event_cache().unwrap().room(room_id).await.unwrap();
++    let (_, mut room_cache_updates) = room_event_cache.subscribe().await.unwrap();
++    assert!(room_cache_updates.is_empty());
++
++    // A first update, with a receipt on `$2`: nothing is unread.
++    server
++        .sync_room(
++            &client,
++            JoinedRoomBuilder::new(room_id)
++                .add_timeline_event(f.text_msg("ev1").event_id(event_id!("$1")))
++                .add_timeline_event(f.text_msg("ev2").event_id(event_id!("$2")))
++                .add_receipt(
++                    f.read_receipts()
++                        .add(event_id!("$2"), own_user_id, ReceiptType::Read, ReceiptThread::Main)
++                        .into_event(),
++                ),
++        )
++        .await;
++
++    assert_let_timeout!(Ok(_) = room_cache_updates.recv());
++    assert_eq!(room.num_unread_messages(), 0);
++
++    // Put a receipt on `$3` in the store only, not in a sync response.
++    let mut changes = StateChanges::default();
++    changes.add_receipts(
++        room_id,
++        f.read_receipts()
++            .add(event_id!("$3"), own_user_id, ReceiptType::Read, ReceiptThread::Main)
++            .into_content(),
++    );
++    state_store.save_changes(&changes).await.unwrap();
++
++    server
++        .sync_room(
++            &client,
++            JoinedRoomBuilder::new(room_id)
++                .add_timeline_event(f.text_msg("ev3").event_id(event_id!("$3"))),
++        )
++        .await;
++
++    assert_let_timeout!(Ok(_) = room_cache_updates.recv());
++
++    // The store wasn't read again, so `$3` is unread.
++    assert_eq!(room.num_unread_messages(), 1);
++    assert_eq!(room.read_receipts().latest_active.unwrap().event_id, "$2");
++}
++
+ /// Test that the unread counts are recomputed when the read-receipt backfill
+ /// resolves the receipt's target event from the local store, instead of the
+ /// network.
+-- 
+2.54.0 (Apple Git-157)
+
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Round <noreply@example.invalid>
+Date: Fri, 25 Dec 2026 12:00:00 +0000
+Subject: [PATCH 2/2] fix(sdk): Count an unthreaded receipt on an in-thread
+ event as read-up-to for the room
+
+With thread support, the room unread counts ignore in-thread events. An
+`Unthreaded` read receipt on an in-thread event was then never matched,
+although the spec says that an unthreaded receipt "denotes a read-up-to
+receipt regardless of threads". With such a stored receipt, the room took
+an older own event as an implicit receipt, or counted all its loaded
+main-timeline events as unread, and saved this state in the `RoomInfo`.
+The stored receipts were never read again.
+
+- `select_best_receipt` now matches the latest active and the pending
+  receipts against all the events of the linked chunk, and
+  `compute_unread_counts` counts the accepted events after the receipt
+  event, even if the filter rejects the receipt event. Implicit receipts
+  still come only from accepted events.
+- `RoomReadReceiptEventFilter` returns both the `Unthreaded` and the
+  `Main` stored receipts. The first one becomes the latest active receipt
+  if there's none, the others go to the pending receipts (no duplicates),
+  and `select_best_receipt` picks the one on the most recent event.
+- `compute_unread_counts` gets a `load_stored_receipts` argument, and
+  returns whether the stored receipts were loaded without a store error.
+  The room event cache sets the argument until a load succeeds (a flag in
+  `RoomEventCacheState`, not persisted), so that the stored receipts are
+  read once per room per process, even if a latest active receipt was
+  saved. This heals a room that is already in the bad state.
+---
+ .../src/event_cache/caches/read_receipts.rs   | 314 +++++++++++++++---
+ .../src/event_cache/caches/room/state.rs      |  16 +-
+ .../src/event_cache/caches/thread/state.rs    |   4 +
+ 3 files changed, 278 insertions(+), 56 deletions(-)
+
+diff --git a/crates/matrix-sdk/src/event_cache/caches/read_receipts.rs b/crates/matrix-sdk/src/event_cache/caches/read_receipts.rs
+index 4986bad..2e6c597 100644
+--- a/crates/matrix-sdk/src/event_cache/caches/read_receipts.rs
++++ b/crates/matrix-sdk/src/event_cache/caches/read_receipts.rs
+@@ -109,7 +109,7 @@ use std::{
+ use matrix_sdk_base::{
+     read_receipts::{LatestReadReceipt, ReadReceipts},
+     serde_helpers::extract_relation,
+-    store::DynStateStore,
++    store::{DynStateStore, StoreError},
+ };
+ use matrix_sdk_common::{
+     deserialized_responses::TimelineEvent, ring_buffer::RingBuffer,
+@@ -305,12 +305,13 @@ pub trait EventFilter {
+     /// expectation of possible `ReceiptThread` for `Self`.
+     fn receipt_thread_matches(&self, receipt_thread: &ReceiptThread) -> bool;
+ 
+-    /// Find the receipt event for a specific user in the store.
+-    async fn stored_receipt_event_for_user(
++    /// Find the receipt events for a specific user in the store, by order of
++    /// priority.
++    async fn stored_receipt_events_for_user(
+         &self,
+         user_id: &UserId,
+         receipt_type: ReceiptType,
+-    ) -> Option<(OwnedEventId, Receipt)>;
++    ) -> Result<Vec<(OwnedEventId, Receipt)>, StoreError>;
+ }
+ 
+ /// Type to filter room events that are candidates for read receipts.
+@@ -355,15 +356,19 @@ impl<'cache> EventFilter for RoomReadReceiptEventFilter<'cache> {
+         matches!(receipt_thread, ReceiptThread::Unthreaded | ReceiptThread::Main)
+     }
+ 
+-    async fn stored_receipt_event_for_user(
++    async fn stored_receipt_events_for_user(
+         &self,
+         user_id: &UserId,
+         receipt_type: ReceiptType,
+-    ) -> Option<(OwnedEventId, Receipt)> {
++    ) -> Result<Vec<(OwnedEventId, Receipt)>, StoreError> {
+         // We want to prioritize an `Unthreaded` receipt over a `Main`-threaded
+-        // one, for better compatibility with thread-unaware clients.
++        // one, for better compatibility with thread-unaware clients. We return
++        // both, though, and `select_best_receipt` picks the one that points to
++        // the most recent event.
++        let mut receipt_events = Vec::new();
++
+         for receipt_thread in [ReceiptThread::Unthreaded, ReceiptThread::Main] {
+-            let receipt_event = self
++            if let Some(receipt_event) = self
+                 .state_store
+                 .get_user_room_receipt_event(
+                     self.room_id,
+@@ -371,16 +376,13 @@ impl<'cache> EventFilter for RoomReadReceiptEventFilter<'cache> {
+                     &receipt_thread,
+                     user_id,
+                 )
+-                .await
+-                .ok()
+-                .flatten();
+-
+-            if receipt_event.is_some() {
+-                return receipt_event;
++                .await?
++            {
++                receipt_events.push(receipt_event);
+             }
+         }
+ 
+-        None
++        Ok(receipt_events)
+     }
+ }
+ 
+@@ -424,21 +426,22 @@ impl<'cache> EventFilter for ThreadReadReceiptEventFilter<'cache> {
+         )
+     }
+ 
+-    async fn stored_receipt_event_for_user(
++    async fn stored_receipt_events_for_user(
+         &self,
+         user_id: &UserId,
+         receipt_type: ReceiptType,
+-    ) -> Option<(OwnedEventId, Receipt)> {
+-        self.state_store
++    ) -> Result<Vec<(OwnedEventId, Receipt)>, StoreError> {
++        Ok(self
++            .state_store
+             .get_user_room_receipt_event(
+                 self.room_id,
+                 receipt_type,
+                 &ReceiptThread::Thread(self.thread_id.to_owned()),
+                 user_id,
+             )
+-            .await
+-            .ok()
+-            .flatten()
++            .await?
++            .into_iter()
++            .collect())
+     }
+ }
+ 
+@@ -456,7 +459,10 @@ const ALL_RECEIPT_TYPES: [ReceiptType; 2] = [ReceiptType::ReadPrivate, ReceiptTy
+ /// - it was a pending receipt for which we found the event now.
+ ///
+ /// A receipt returned in this function **must** point to an event that is in
+-/// the linked chunk.
++/// the linked chunk. It may point to an event that the filter rejects, like an
++/// `Unthreaded` receipt on an in-thread event: such a receipt is a read-up-to
++/// receipt for the whole room ("regardless of threads", says the spec), so it
++/// marks the accepted events before it as read.
+ fn select_best_receipt<T>(
+     user_id: &UserId,
+     linked_chunk: &EventLinkedChunk,
+@@ -498,9 +504,9 @@ where
+ 
+     let mut receipt = None;
+ 
+-    for (event, event_id) in linked_chunk.revents().filter_map(|(_pos, event)| {
+-        event_filter.filter(event).then_some((event, event.event_id()?))
+-    }) {
++    for (event, event_id) in
++        linked_chunk.revents().filter_map(|(_pos, event)| Some((event, event.event_id()?)))
++    {
+         if receipt.is_none() {
+             // Try to see if the latest active receipt is still the most recent
+             // receipt.
+@@ -511,8 +517,9 @@ where
+                 receipt = Some(event_id.to_owned());
+             }
+             // Try to find an implicit read receipt (i.e. an event sent by the
+-            // current user).
+-            else if event.sender().as_deref() == Some(user_id) {
++            // current user). An event that the filter rejects isn't one: e.g.
++            // an in-thread event is an implicit receipt for its thread only.
++            else if event_filter.filter(event) && event.sender().as_deref() == Some(user_id) {
+                 trace!(implicit = %event_id, "found an implicit receipt; stopping search");
+                 receipt = Some(event_id.to_owned());
+             }
+@@ -556,33 +563,52 @@ where
+ /// Try to find extra read receipts that were in the store but never saved in
+ /// the [`ReadReceipts`] data structure.
+ ///
+-/// Doesn't return a `Result`, because this is entirely optional; if the store
+-/// fails to load these receipts, the worst that can happen is incorrect unread
+-/// counts until the next receipt event is received from sync.
++/// Returns whether the store loaded the receipts without an error. An error
++/// isn't fatal, because this is entirely optional; if the store fails to load
++/// these receipts, the worst that can happen is incorrect unread counts until
++/// the next receipt event is received from sync.
+ async fn try_find_stored_receipts<T>(
+     user_id: &UserId,
+     event_filter: &T,
+     read_receipts: &mut ReadReceipts,
+-) where
++) -> bool
++where
+     T: EventFilter,
+ {
+     for receipt_type in ALL_RECEIPT_TYPES {
+-        if let Some((event_id, _receipt)) =
+-            event_filter.stored_receipt_event_for_user(user_id, receipt_type).await
+-        {
++        let receipt_events =
++            match event_filter.stored_receipt_events_for_user(user_id, receipt_type).await {
++                Ok(receipt_events) => receipt_events,
++                Err(error) => {
++                    warn!(%error, "couldn't load the stored read receipts");
++                    return false;
++                }
++            };
++
++        for (event_id, _receipt) in receipt_events {
+             trace!(%event_id, "Found a dormant receipt in the store");
+ 
+-            if read_receipts.latest_active.is_none() {
+-                read_receipts.latest_active = Some(LatestReadReceipt { event_id });
+-            } else {
+-                // This loop has already flagged a read receipt as the new
+-                // `latest_active`. Extra read receipts can go to the pending
+-                // receipts list, as they're lower priority, by the
+-                // implementation notes above.
+-                read_receipts.pending.push(event_id);
++            match &read_receipts.latest_active {
++                None => {
++                    read_receipts.latest_active = Some(LatestReadReceipt { event_id });
++                }
++                Some(latest_active) => {
++                    // There's already a `latest_active` read receipt. Extra
++                    // read receipts can go to the pending receipts list, as
++                    // they're lower priority, by the implementation notes
++                    // above. `select_best_receipt` picks the one that points
++                    // to the most recent event.
++                    if latest_active.event_id != event_id
++                        && read_receipts.pending.iter().all(|pending| *pending != event_id)
++                    {
++                        read_receipts.pending.push(event_id);
++                    }
++                }
+             }
+         }
+     }
++
++    true
+ }
+ 
+ /// Given a set of events coming from sync, for a _timeline_, update the
+@@ -590,6 +616,17 @@ async fn try_find_stored_receipts<T>(
+ /// in place.
+ ///
+ /// See this module's documentation for more information.
++///
++/// If `load_stored_receipts` is true, the receipts stored for the user are
++/// read even if there's a latest active receipt, and are added to the pending
++/// receipts. The caller sets it for the first computation of a timeline, so
++/// that the store is read at most once per timeline in this process (and each
++/// time there's no latest active receipt). Without it, a latest active receipt
++/// saved by a previous process would hide a more recent stored receipt
++/// forever.
++///
++/// Returns whether the stored receipts were loaded without an error in this
++/// call, so that the caller can try again at the next computation if not.
+ #[instrument(skip_all, fields(room_id = %event_filter.room_id()))]
+ pub(crate) async fn compute_unread_counts<T>(
+     user_id: &UserId,
+@@ -598,16 +635,21 @@ pub(crate) async fn compute_unread_counts<T>(
+     event_filter: &T,
+     read_receipts: &mut ReadReceipts,
+     back_pagination_queue: Option<&BackPaginationQueue>,
+-) where
++    load_stored_receipts: bool,
++) -> bool
++where
+     T: EventFilter,
+ {
+     debug!(?read_receipts, "Starting");
+ 
+-    // If we don't have a latest active receipt for this timeline, try to reload
+-    // one from the state store into the `ReadReceipts`.
+-    if read_receipts.latest_active.is_none() {
+-        try_find_stored_receipts(user_id, event_filter, read_receipts).await;
+-    }
++    // If we don't have a latest active receipt for this timeline, or if the
++    // caller asks for it, try to reload the stored receipts into the
++    // `ReadReceipts`.
++    let stored_receipts_loaded = if read_receipts.latest_active.is_none() || load_stored_receipts {
++        try_find_stored_receipts(user_id, event_filter, read_receipts).await
++    } else {
++        false
++    };
+ 
+     let better_receipt = select_best_receipt(
+         user_id,
+@@ -629,17 +671,19 @@ pub(crate) async fn compute_unread_counts<T>(
+         read_receipts.latest_active = Some(LatestReadReceipt { event_id: event_id.clone() });
+ 
+         // The event for the receipt is in the linked chunk, so we'll find it
+-        // and can count safely from here.
++        // and can count safely from here. The receipt event is kept even if the
++        // filter rejects it (see `select_best_receipt`).
+         read_receipts.find_and_process_events(
+             &event_id,
+             user_id,
+-            linked_chunk
+-                .events()
+-                .filter_map(|(_pos, event)| event_filter.filter(event).then_some(event)),
++            linked_chunk.events().filter_map(|(_pos, event)| {
++                (event_filter.filter(event) || event.event_id() == Some(&*event_id))
++                    .then_some(event)
++            }),
+         );
+ 
+         debug!(?read_receipts, "after finding a better receipt");
+-        return;
++        return stored_receipts_loaded;
+     }
+ 
+     // Request a pagination: we haven't found a better receipt, but we haven't
+@@ -667,6 +711,8 @@ pub(crate) async fn compute_unread_counts<T>(
+     }
+ 
+     debug!(?read_receipts, "no better receipt");
++
++    stored_receipts_loaded
+ }
+ 
+ /// Is the event worth marking a timeline as unread?
+@@ -778,12 +824,12 @@ mod tests {
+     use matrix_sdk_base::{
+         StateChanges, StateStore as _,
+         read_receipts::{LatestReadReceipt, ReadReceipts},
+-        store::MemoryStore,
++        store::{MemoryStore, StoreError},
+     };
+     use matrix_sdk_common::{deserialized_responses::TimelineEvent, ring_buffer::RingBuffer};
+     use matrix_sdk_test::{User, async_test, event_factory::EventFactory};
+     use ruma::{
+-        EventId, MilliSecondsSinceUnixEpoch, RoomId, UserId, event_id,
++        EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, RoomId, UserId, event_id,
+         events::{
+             receipt::{Receipt, ReceiptThread, ReceiptType, UserReceipts},
+             room::{member::MembershipState, message::MessageType},
+@@ -1289,6 +1335,7 @@ mod tests {
+             &event_filter,
+             &mut read_receipts,
+             None,
++            true,
+         )
+         .await;
+ 
+@@ -1355,6 +1402,7 @@ mod tests {
+             &event_filter,
+             &mut read_receipts,
+             None,
++            true,
+         )
+         .await;
+ 
+@@ -1392,6 +1440,7 @@ mod tests {
+             &event_filter,
+             &mut read_receipts,
+             None,
++            true,
+         )
+         .await;
+ 
+@@ -1399,6 +1448,155 @@ mod tests {
+         assert_eq!(read_receipts.latest_active.unwrap().event_id, "$reply");
+     }
+ 
++    /// With a latest active receipt, the stored receipts are read only if the
++    /// caller asks for it (once per timeline): a computation without it keeps
++    /// the saved state, and the next one with it recovers.
++    #[async_test]
++    async fn test_compute_unread_counts_reads_stored_receipts_only_when_asked() {
++        let room_id = room_id!("!roomid:example.org");
++        let own_user_id = user_id!("@alice:example.org");
++        let (linked_chunk, state_store) =
++            unthreaded_receipt_on_thread_reply_after_own_event(room_id, own_user_id).await;
++
++        let event_filter = RoomReadReceiptEventFilter {
++            room_id,
++            with_threading_support: true,
++            state_store: &state_store,
++        };
++
++        let mut read_receipts = ReadReceipts {
++            num_unread: 1,
++            latest_active: Some(LatestReadReceipt { event_id: owned_event_id!("$own") }),
++            ..Default::default()
++        };
++
++        // The store isn't read: the saved state stays.
++        compute_unread_counts(
++            own_user_id,
++            None,
++            &linked_chunk,
++            &event_filter,
++            &mut read_receipts,
++            None,
++            false,
++        )
++        .await;
++
++        assert_eq!(read_receipts.num_unread, 1);
++        assert_eq!(read_receipts.latest_active.as_ref().unwrap().event_id, "$own");
++        assert!(read_receipts.pending.is_empty());
++
++        // The store is read: the `Unthreaded` receipt on `$reply`, the newest
++        // event, wins, and the older `Main` receipt on `$main2` is discarded.
++        compute_unread_counts(
++            own_user_id,
++            None,
++            &linked_chunk,
++            &event_filter,
++            &mut read_receipts,
++            None,
++            true,
++        )
++        .await;
++
++        assert_eq!(read_receipts.num_unread, 0);
++        assert_eq!(read_receipts.latest_active.as_ref().unwrap().event_id, "$reply");
++        assert!(read_receipts.pending.is_empty());
++    }
++
++    /// An event filter whose store always fails.
++    struct FailingStoreEventFilter<'a>(RoomReadReceiptEventFilter<'a>);
++
++    impl EventFilter for FailingStoreEventFilter<'_> {
++        fn room_id(&self) -> &RoomId {
++            self.0.room_id()
++        }
++
++        fn filter(&self, event: &TimelineEvent) -> bool {
++            self.0.filter(event)
++        }
++
++        fn receipt_thread_matches(&self, receipt_thread: &ReceiptThread) -> bool {
++            self.0.receipt_thread_matches(receipt_thread)
++        }
++
++        async fn stored_receipt_events_for_user(
++            &self,
++            _user_id: &UserId,
++            _receipt_type: ReceiptType,
++        ) -> Result<Vec<(OwnedEventId, Receipt)>, StoreError> {
++            Err(StoreError::StoreLocked)
++        }
++    }
++
++    /// `compute_unread_counts` says if the stored receipts were loaded, so that
++    /// the caller can try again after a store error.
++    #[async_test]
++    async fn test_compute_unread_counts_reports_stored_receipts_loaded() {
++        let room_id = room_id!("!roomid:example.org");
++        let own_user_id = user_id!("@alice:example.org");
++        let (linked_chunk, state_store) =
++            unthreaded_receipt_on_thread_reply_after_own_event(room_id, own_user_id).await;
++
++        let event_filter = RoomReadReceiptEventFilter {
++            room_id,
++            with_threading_support: true,
++            state_store: &state_store,
++        };
++        let saved_state = ReadReceipts {
++            num_unread: 1,
++            latest_active: Some(LatestReadReceipt { event_id: owned_event_id!("$own") }),
++            ..Default::default()
++        };
++
++        // The store fails: not loaded, and the saved state stays.
++        let mut read_receipts = saved_state.clone();
++        let loaded = compute_unread_counts(
++            own_user_id,
++            None,
++            &linked_chunk,
++            &FailingStoreEventFilter(RoomReadReceiptEventFilter {
++                room_id,
++                with_threading_support: true,
++                state_store: &state_store,
++            }),
++            &mut read_receipts,
++            None,
++            true,
++        )
++        .await;
++        assert!(loaded.not());
++        assert_eq!(read_receipts, saved_state);
++
++        // The store isn't read: not loaded.
++        let mut read_receipts = saved_state.clone();
++        let loaded = compute_unread_counts(
++            own_user_id,
++            None,
++            &linked_chunk,
++            &event_filter,
++            &mut read_receipts,
++            None,
++            false,
++        )
++        .await;
++        assert!(loaded.not());
++
++        // The store is read: loaded.
++        let loaded = compute_unread_counts(
++            own_user_id,
++            None,
++            &linked_chunk,
++            &event_filter,
++            &mut read_receipts,
++            None,
++            true,
++        )
++        .await;
++        assert!(loaded);
++        assert_eq!(read_receipts.num_unread, 0);
++    }
++
+     /// A room that a previous run left with `latest_active` on an in-thread
+     /// event (threads enabled) recovers on the next computation: this receipt
+     /// marks the main-timeline events before it as read.
+@@ -1428,6 +1626,7 @@ mod tests {
+             &event_filter,
+             &mut read_receipts,
+             None,
++            true,
+         )
+         .await;
+ 
+@@ -1479,6 +1678,7 @@ mod tests {
+             &event_filter,
+             &mut read_receipts,
+             None,
++            true,
+         )
+         .await;
+ 
+@@ -1531,6 +1731,7 @@ mod tests {
+             &event_filter,
+             &mut read_receipts,
+             None,
++            true,
+         )
+         .await;
+ 
+@@ -1582,6 +1783,7 @@ mod tests {
+             &event_filter,
+             &mut read_receipts,
+             None,
++            true,
+         )
+         .await;
+ 
+@@ -1616,6 +1818,7 @@ mod tests {
+             &event_filter,
+             &mut read_receipts,
+             None,
++            true,
+         )
+         .await;
+ 
+@@ -1665,6 +1868,7 @@ mod tests {
+             &event_filter,
+             &mut read_receipts,
+             None,
++            true,
+         )
+         .await;
+ 
+diff --git a/crates/matrix-sdk/src/event_cache/caches/room/state.rs b/crates/matrix-sdk/src/event_cache/caches/room/state.rs
+index d9cfd72..bddb36a 100644
+--- a/crates/matrix-sdk/src/event_cache/caches/room/state.rs
++++ b/crates/matrix-sdk/src/event_cache/caches/room/state.rs
+@@ -103,6 +103,13 @@ pub struct RoomEventCacheState {
+     /// timeline events.
+     waited_for_initial_prev_token: bool,
+ 
++    /// Have the user's stored read receipts been read for this room yet? This
++    /// is done once per room event cache, at the first read receipts update
++    /// where the store doesn't fail, because the latest active receipt saved
++    /// in the `RoomInfo` by a previous process can hide a more recent stored
++    /// receipt. Not persisted.
++    stored_read_receipts_loaded: bool,
++
+     /// A handle for subscribers.
+     subscribers_handle: SubscribersHandle,
+ 
+@@ -197,6 +204,7 @@ impl RoomEventCacheState {
+             linked_chunk_update_sender,
+             room_version_rules,
+             waited_for_initial_prev_token: false,
++            stored_read_receipts_loaded: false,
+             subscribers_handle: Default::default(),
+             back_pagination_queue,
+         })
+@@ -729,16 +737,22 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
+         let client = room.client();
+         let event_filter = RoomReadReceiptEventFilter::new(&self.state, client.state_store());
+ 
+-        compute_unread_counts(
++        let stored_receipts_loaded = compute_unread_counts(
+             &self.state.own_user_id,
+             receipt_event,
+             &self.state.room_linked_chunk,
+             &event_filter,
+             &mut read_receipts,
+             self.state.back_pagination_queue.as_ref(),
++            !self.state.stored_read_receipts_loaded,
+         )
+         .await;
+ 
++        // Try again at the next update if the store failed.
++        if stored_receipts_loaded {
++            self.state.stored_read_receipts_loaded = true;
++        }
++
+         if prev_read_receipts != read_receipts {
+             // The read receipt has changed! Do a little dance to update the
+             // `RoomInfo` in the state store, and then in the room itself, so
+diff --git a/crates/matrix-sdk/src/event_cache/caches/thread/state.rs b/crates/matrix-sdk/src/event_cache/caches/thread/state.rs
+index 2640691..8898c6d 100644
+--- a/crates/matrix-sdk/src/event_cache/caches/thread/state.rs
++++ b/crates/matrix-sdk/src/event_cache/caches/thread/state.rs
+@@ -527,6 +527,10 @@ impl<'a> StateLockWriteGuard<'a, ThreadEventCacheState> {
+             &event_filter,
+             &mut read_receipts,
+             None,
++            // A thread has a single kind of stored receipt, so the saved
++            // latest active receipt can't hide another stored receipt: no need
++            // to read the store again.
++            false,
+         )
+         .await;
+ 
+-- 
+2.54.0 (Apple Git-157)
+
