@@ -189,6 +189,8 @@ public final class LiveTimeline {
         }
 
         timeline = try await room.room.timelineWithConfiguration(configuration: Self.configuration(focus: focus))
+        // MATRIX-326: Mark as Read uses this timeline while it is open.
+        OpenRoomTimelines.register(self)
 
         await listenToTimelineChanges()
         fetchMissingSenderProfiles()

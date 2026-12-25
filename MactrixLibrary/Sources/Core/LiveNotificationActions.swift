@@ -11,10 +11,12 @@ import OSLog
 ///   `Timeline.send(msg:)` on a send-only timeline. A reply in a thread
 ///   goes out through a timeline with the focus on that thread.
 /// - Mark as Read: `MatrixClient.markAsRead(roomIds:)`, the chat list's Mark
-///   as Read: `Room.markAsRead(receiptType: .read)` on the latest event, and
-///   the marked-unread flag cleared. MATRIX-255: on iOS, then an unthreaded
-///   receipt on the notified event if a timeline of the room does not have
-///   it (`MatrixClient.markNotifiedEventAsRead(_:inRoom:)`).
+///   as Read: a main-thread receipt on the latest main-timeline event, and
+///   the marked-unread flag cleared (MATRIX-326). Then a receipt on the
+///   notified event (`MatrixClient.markNotifiedEventAsRead(_:inRoom:threadRoot:)`):
+///   a threaded one for a message in a thread (Mac and iOS), and on iOS a
+///   main one for an event that a timeline of the room does not have
+///   (MATRIX-255).
 /// - Remind in 1 Hour: `InboxStateModel.remind(roomIds:at:)` (MATRIX-207).
 @MainActor
 final class LiveNotificationActions: NotificationActionPerformer {
@@ -63,9 +65,10 @@ final class LiveNotificationActions: NotificationActionPerformer {
         await client?.markAsRead(roomIds: roomIds)
     }
 
-    /// MATRIX-255: the iOS Mark as Read, after `markAsRead(roomIds:)`.
-    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String) async {
-        await client?.markNotifiedEventAsRead(eventId, inRoom: roomId)
+    /// MATRIX-255, MATRIX-326: the receipt on the notified event, after
+    /// `markAsRead(roomIds:)`.
+    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String, threadRoot: String?) async {
+        await client?.markNotifiedEventAsRead(eventId, inRoom: roomId, threadRoot: threadRoot)
     }
 
     /// A notification says why when the reminder is not set (MATRIX-306).

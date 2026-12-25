@@ -19,6 +19,9 @@ final class FakeSDKLog: @unchecked Sendable {
     var accountData: [String: String] = [:]
     /// The account data events that were written, in order.
     var accountDataWrites: [String] = []
+    /// MATRIX-326: the focus of each timeline that a fake room built, in
+    /// order.
+    var timelineFocuses: [TimelineFocus] = []
     /// MATRIX-253: the saved composer drafts by room ID, then thread root
     /// ("" for the room timeline), and the draft writes, in order.
     var drafts: [String: [String: ComposerDraft]] = [:]
@@ -137,9 +140,11 @@ final class FakeSDKRoom: MatrixRustSDK.Room, @unchecked Sendable {
 
     // MARK: Changes
 
+    /// MATRIX-326: Round does not call it (its receipt is unthreaded). The
+    /// call shows in the log, so a test that expects "read" fails.
     @MainActor
     override func markAsRead(receiptType _: ReceiptType) async throws {
-        try await log.call("read \(roomID)")
+        try await log.call("unthreaded read \(roomID)")
     }
 
     /// MATRIX-255: the receipt of a notification's Mark as Read.
@@ -262,11 +267,25 @@ final class FakeSDKRoom: MatrixRustSDK.Room, @unchecked Sendable {
         nil
     }
 
-    /// MATRIX-255: the timeline of the room, if a test gives one.
-    nonisolated(unsafe) var timeline: Timeline?
+    /// MATRIX-255, MATRIX-326: the timeline of the room. Each call of
+    /// `timelineWithConfiguration` for a send-only timeline (one that
+    /// reports no decryption failures: Mark as Read and the notification
+    /// lookup) returns it and logs the focus. A view's timeline
+    /// (`LiveTimeline`, which reports them) gets `NoNetwork`, because the
+    /// fake has no listener and no pagination.
+    var timeline: FakeSDKTimeline {
+        if let builtTimeline { return builtTimeline }
+        let timeline = FakeSDKTimeline(roomID: roomID, log: log)
+        builtTimeline = timeline
+        return timeline
+    }
 
-    override func timelineWithConfiguration(configuration _: TimelineConfiguration) async throws -> Timeline {
-        guard let timeline else { throw FakeSDKLog.NoNetwork() }
+    private nonisolated(unsafe) var builtTimeline: FakeSDKTimeline?
+
+    @MainActor
+    override func timelineWithConfiguration(configuration: TimelineConfiguration) async throws -> Timeline {
+        guard !configuration.reportUtds else { throw FakeSDKLog.NoNetwork() }
+        log.timelineFocuses.append(configuration.focus)
         return timeline
     }
 
@@ -283,6 +302,55 @@ final class FakeSDKRoom: MatrixRustSDK.Room, @unchecked Sendable {
             numUnreadMessages: 0, numUnreadNotifications: 0, numUnreadMentions: 0, fullyReadEventId: nil,
             pinnedEventIds: [], joinRule: nil, historyVisibility: .joined, powerLevels: nil, roomVersion: nil,
             privilegedCreatorsRole: false
+        )
+    }
+}
+
+/// MATRIX-255, MATRIX-326: a room's timeline. Its Mark as Read logs
+/// "read <room>", and it finds the events that it loaded from the store.
+final class FakeSDKTimeline: MatrixRustSDK.Timeline, @unchecked Sendable {
+    private struct NotInTheStore: Error {}
+
+    nonisolated(unsafe) var roomID = ""
+    nonisolated(unsafe) var log: FakeSDKLog!
+    /// The events in the store, with the root of their thread or nil.
+    nonisolated(unsafe) var storedEvents: [String: String?] = [:]
+
+    convenience init(roomID: String, log: FakeSDKLog) {
+        self.init(noHandle: .init())
+        self.roomID = roomID
+        self.log = log
+    }
+
+    @MainActor
+    override func markAsRead(receiptType _: ReceiptType) async throws {
+        try await log.call("read \(roomID)")
+    }
+
+    override func getEventTimelineItemByEventId(eventId: String) async throws -> MatrixRustSDK.EventTimelineItem {
+        guard let threadRoot = storedEvents[eventId] else { throw NotInTheStore() }
+        return MatrixRustSDK.EventTimelineItem(
+            isRemote: true,
+            eventOrTransactionId: .eventId(eventId: eventId),
+            sender: "@alice:example.org",
+            senderProfile: .unavailable,
+            forwarder: nil,
+            forwarderProfile: nil,
+            isOwn: false,
+            isEditable: false,
+            content: .msgLike(content: MsgLikeContent(kind: .redacted, inReplyTo: nil, threadRoot: threadRoot, threadSummary: nil)),
+            reactions: [],
+            eventTypeRaw: nil,
+            timestamp: 1_700_000_000_000,
+            localSendState: nil,
+            editSendState: nil,
+            redactionSendState: nil,
+            redactionReason: nil,
+            localCreatedAt: nil,
+            readReceipts: [:],
+            origin: nil,
+            canBeRepliedTo: true,
+            lazyProvider: LazyTimelineItemProvider(noHandle: .init())
         )
     }
 }

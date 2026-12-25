@@ -12,7 +12,7 @@ private final class RecordingPerformer: NotificationActionPerformer {
     enum Call: Equatable {
         case send(text: String, roomId: String, threadRoot: String?)
         case markAsRead([String])
-        case markEvent(String, roomId: String)
+        case markEvent(String, roomId: String, threadRoot: String?)
         case removeDelivered([String])
         case remind([String])
     }
@@ -27,8 +27,8 @@ private final class RecordingPerformer: NotificationActionPerformer {
         calls.append(.markAsRead(roomIds))
     }
 
-    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String) async {
-        calls.append(.markEvent(eventId, roomId: roomId))
+    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String, threadRoot: String?) async {
+        calls.append(.markEvent(eventId, roomId: roomId, threadRoot: threadRoot))
     }
 
     func remind(roomIds: [String], at _: Date) async {
@@ -37,46 +37,6 @@ private final class RecordingPerformer: NotificationActionPerformer {
 
     func removeDeliveredNotifications(roomIds: [String]) async {
         calls.append(.removeDelivered(roomIds))
-    }
-}
-
-/// The timeline of `MatrixClient.markNotifiedEventAsRead`: it finds the
-/// events that it loaded from the store.
-private final class FakeReceiptTimeline: MatrixRustSDK.Timeline, @unchecked Sendable {
-    private struct NotInTheStore: Error {}
-
-    nonisolated(unsafe) var storedEvents: Set<String> = []
-
-    convenience init(storedEvents: Set<String>) {
-        self.init(noHandle: .init())
-        self.storedEvents = storedEvents
-    }
-
-    override func getEventTimelineItemByEventId(eventId: String) async throws -> MatrixRustSDK.EventTimelineItem {
-        guard storedEvents.contains(eventId) else { throw NotInTheStore() }
-        return MatrixRustSDK.EventTimelineItem(
-            isRemote: true,
-            eventOrTransactionId: .eventId(eventId: eventId),
-            sender: "@alice:example.org",
-            senderProfile: .unavailable,
-            forwarder: nil,
-            forwarderProfile: nil,
-            isOwn: false,
-            isEditable: false,
-            content: .callInvite,
-            reactions: [],
-            eventTypeRaw: nil,
-            timestamp: 1_700_000_000_000,
-            localSendState: nil,
-            editSendState: nil,
-            redactionSendState: nil,
-            redactionReason: nil,
-            localCreatedAt: nil,
-            readReceipts: [:],
-            origin: nil,
-            canBeRepliedTo: true,
-            lazyProvider: LazyTimelineItemProvider(noHandle: .init())
-        )
     }
 }
 
@@ -165,66 +125,11 @@ final class NotificationActionLaunchTests: XCTestCase {
         XCTAssertEqual(performer.calls, [
             .removeDelivered(rooms),
             .markAsRead(rooms),
-            .markEvent("$e", roomId: rooms[1]),
+            .markEvent("$e", roomId: rooms[1], threadRoot: nil),
             .removeDelivered(["!c:example.org"]),
             .markAsRead(["!c:example.org"]),
-            .markEvent("$f", roomId: "!c:example.org"),
+            .markEvent("$f", roomId: "!c:example.org", threadRoot: nil),
         ])
-    }
-
-    // MARK: Mark as Read with no sync
-
-    /// The store does not have the pushed event: the receipt of the chat is
-    /// on an older event, so the pushed event gets its own unthreaded
-    /// receipt (the app does not know its thread), and the marked-unread
-    /// flag goes.
-    func testAnEventThatIsNotInTheStoreGetsItsReceipt() async throws {
-        let log = FakeSDKLog()
-        let room = FakeSDKRoom(rooms[0], log, isMarkedUnread: true)
-        room.timeline = FakeReceiptTimeline(storedEvents: ["$old"])
-        let client = try await FakeSDKClient.makeClient([room], log: log)
-
-        await client.markAsRead(roomIds: [rooms[0]])
-        await client.markNotifiedEventAsRead("$pushed", inRoom: rooms[0])
-
-        XCTAssertEqual(log.calls, ["read \(rooms[0])", "flag \(rooms[0]) false", "receipt \(rooms[0]) unthreaded $pushed"])
-    }
-
-    /// The store has the event: the chat's receipt is on it or on a newer
-    /// one, and it does not move back.
-    func testAnEventInTheStoreGetsNoSecondReceipt() async throws {
-        let log = FakeSDKLog()
-        let room = FakeSDKRoom(rooms[0], log)
-        room.timeline = FakeReceiptTimeline(storedEvents: ["$pushed", "$newer"])
-        let client = try await FakeSDKClient.makeClient([room], log: log)
-
-        await client.markAsRead(roomIds: [rooms[0]])
-        await client.markNotifiedEventAsRead("$pushed", inRoom: rooms[0])
-
-        XCTAssertEqual(log.calls, ["read \(rooms[0])"])
-    }
-
-    /// The whole live path of a merged chat: each member room is read, and
-    /// the pushed event gets its receipt in its own room.
-    func testAMergedChatReadsEachRoomAndThePushedEventInItsRoom() async throws {
-        let log = FakeSDKLog()
-        let first = FakeSDKRoom(rooms[0], log)
-        let second = FakeSDKRoom(rooms[1], log)
-        first.timeline = FakeReceiptTimeline(storedEvents: [])
-        second.timeline = FakeReceiptTimeline(storedEvents: [])
-        let client = try await FakeSDKClient.makeClient([first, second], log: log)
-        let merges = MergedChatDocument(merges: [MergedChat(id: "merge", name: "Merged", rooms: rooms)])
-
-        await NotificationActionRouter.perform(
-            .markAsRead,
-            on: NotificationTarget(roomId: rooms[1], eventId: "$pushed"),
-            merges: merges,
-            now: .now,
-            performer: LiveNotificationActions(client: client),
-            platform: .iOS
-        )
-
-        XCTAssertEqual(log.calls, ["read \(rooms[0])", "read \(rooms[1])", "receipt \(rooms[1]) unthreaded $pushed"])
     }
 
     // MARK: A reply that cannot start

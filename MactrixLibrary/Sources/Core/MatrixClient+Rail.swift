@@ -125,8 +125,9 @@ public extension MatrixClient {
         )
     }
 
-    /// The most rooms that `markAsRead(_:)` marks at one time. The SDK opens
-    /// a timeline for each one, and a server can refuse many requests.
+    /// The most rooms that `markAsRead(_:)` marks at one time. Each one gets
+    /// a timeline (MATRIX-326: the room's open one or a new one), and a
+    /// server can refuse many requests.
     internal static let mostRoomsReadAtOneTime = 4
 
     /// Marks each chat of the group as read (`markAsRead(roomIds:)`), a few

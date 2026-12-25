@@ -8,7 +8,7 @@ private final class FakePerformer: NotificationActionPerformer {
     enum Call: Equatable {
         case send(text: String, roomId: String, threadRoot: String?)
         case markAsRead([String])
-        case markEvent(String, roomId: String)
+        case markEvent(String, roomId: String, threadRoot: String?)
         case remind([String], Date)
         case removeDelivered([String])
     }
@@ -23,8 +23,8 @@ private final class FakePerformer: NotificationActionPerformer {
         calls.append(.markAsRead(roomIds))
     }
 
-    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String) async {
-        calls.append(.markEvent(eventId, roomId: roomId))
+    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String, threadRoot: String?) async {
+        calls.append(.markEvent(eventId, roomId: roomId, threadRoot: threadRoot))
     }
 
     func remind(roomIds: [String], at date: Date) async {
@@ -154,7 +154,15 @@ struct NotificationActionTests {
     /// its room, after the chat.
     @Test func theIOSMarkAsReadAlsoReadsTheNotifiedEvent() async {
         let calls = await perform(.markAsRead, on: NotificationTarget(roomId: "!room", eventId: "$event"), platform: .iOS)
-        #expect(calls == [.removeDelivered(["!room"]), .markAsRead(["!room"]), .markEvent("$event", roomId: "!room")])
+        #expect(calls == [.removeDelivered(["!room"]), .markAsRead(["!room"]), .markEvent("$event", roomId: "!room", threadRoot: nil)])
+    }
+
+    /// MATRIX-326: the thread root goes with the event, so that the event
+    /// gets a threaded receipt.
+    @Test func theIOSMarkAsReadPassesTheThreadRoot() async {
+        let target = NotificationTarget(roomId: "!room", eventId: "$reply", threadRoot: "$root")
+        let calls = await perform(.markAsRead, on: target, platform: .iOS)
+        #expect(calls == [.removeDelivered(["!room"]), .markAsRead(["!room"]), .markEvent("$reply", roomId: "!room", threadRoot: "$root")])
     }
 
     /// Each member room is read; the notified event is in its own room.
@@ -164,7 +172,7 @@ struct NotificationActionTests {
         #expect(calls == [
             .removeDelivered(["!slack", "!groupme"]),
             .markAsRead(["!slack", "!groupme"]),
-            .markEvent("$event", roomId: "!groupme"),
+            .markEvent("$event", roomId: "!groupme", threadRoot: nil),
         ])
     }
 
@@ -174,11 +182,24 @@ struct NotificationActionTests {
         #expect(calls == [.removeDelivered(["!room"]), .markAsRead(["!room"])])
     }
 
-    /// The Mac syncs: its Mark as Read does not change.
+    /// The Mac syncs: a message in the main timeline gets no second
+    /// receipt.
     @Test func theMacMarkAsReadDoesNotReadTheNotifiedEvent() async {
         let target = NotificationTarget(roomId: "!groupme", eventId: "$event")
         let calls = await perform(.markAsRead, on: target, merges: [seth], platform: .macOS)
         #expect(calls == [.removeDelivered(["!slack", "!groupme"]), .markAsRead(["!slack", "!groupme"])])
+    }
+
+    /// MATRIX-326: the chat's receipt is for the main thread, so a message
+    /// in a thread also gets its threaded receipt on the Mac.
+    @Test func theMacMarkAsReadReadsANotifiedThreadEvent() async {
+        let target = NotificationTarget(roomId: "!groupme", eventId: "$reply", threadRoot: "$root")
+        let calls = await perform(.markAsRead, on: target, merges: [seth], platform: .macOS)
+        #expect(calls == [
+            .removeDelivered(["!slack", "!groupme"]),
+            .markAsRead(["!slack", "!groupme"]),
+            .markEvent("$reply", roomId: "!groupme", threadRoot: "$root"),
+        ])
     }
 
     // MARK: Remind in 1 Hour

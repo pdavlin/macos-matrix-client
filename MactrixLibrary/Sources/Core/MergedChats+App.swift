@@ -222,10 +222,29 @@ public extension MatrixClient {
         return failed
     }
 
-    /// Marks rooms as read (MATRIX-141, a merged row's "Mark as Read"): a
-    /// read receipt on each room's latest event, then the marked-unread flag
-    /// cleared where it is set. Rooms the client does not know are skipped. A
-    /// failure is logged and the other rooms still change.
+    /// Marks rooms as read (MATRIX-141, MATRIX-326): every Mark as Read of
+    /// the app (the room menu, a merged row's menu, the chat list, the rail,
+    /// a notification). For each room, a main-thread read receipt on the
+    /// newest main-timeline event, then the marked-unread flag cleared where
+    /// it is set. Rooms the client does not know are skipped. A failure is
+    /// logged and the other rooms still change.
+    ///
+    /// The receipt goes through a room timeline
+    /// (`.live(hideThreadedEvents: true)`) with
+    /// `Timeline.markAsRead(receiptType: .read)`: the SDK picks the event,
+    /// skips the account's own events, and sends no receipt that is already
+    /// on the server. The room's open timeline is used when there is one
+    /// (`OpenRoomTimelines`), else a send-only one. Round never sends an
+    /// unthreaded receipt (`TimelineReadReceiptRule`). `Room.markAsRead`
+    /// builds a timeline that shows the events of threads, so its receipt
+    /// is unthreaded and can be on a thread reply: Round does not call it.
+    ///
+    /// Known limit (MATRIX-328): in a room where the server already has an
+    /// unthreaded receipt on a thread reply, the SDK's count can stay above
+    /// 0 after a cold start. The server already has the main receipt on the
+    /// newest main event, so the SDK does not send it again, and this call
+    /// cannot clear that count. The SDK fix clears it. Round does not work
+    /// around it.
     ///
     /// - Parameter roomIds: the rooms.
     /// - Returns: The rooms that did not change because of a failure
@@ -238,7 +257,8 @@ public extension MatrixClient {
         for roomId in roomIds {
             do {
                 guard let room = try client.getRoom(roomId: roomId) else { continue }
-                try await room.markAsRead(receiptType: .read)
+                let timeline = try await Self.mainReceiptTimeline(of: room)
+                try await timeline.markAsRead(receiptType: .read)
                 if try await room.roomInfo().isMarkedUnread {
                     try await room.setUnreadFlag(newValue: false)
                 }
@@ -252,45 +272,85 @@ public extension MatrixClient {
         return failed
     }
 
-    /// MATRIX-255: the second step of Mark as Read on an iOS notification,
-    /// after `markAsRead(roomIds:)` read the chat.
+    /// MATRIX-326: a timeline of `room` whose read receipts are for the
+    /// main thread: the room's open room timeline, else a new send-only
+    /// one with `.live(hideThreadedEvents: true)`.
+    ///
+    /// - Parameter room: the room.
+    /// - Returns: The timeline.
+    private static func mainReceiptTimeline(of room: MatrixRustSDK.Room) async throws -> Timeline {
+        if let open = OpenRoomTimelines.mainTimeline(ofRoom: room.id()) {
+            return open
+        }
+        return try await room.timelineWithConfiguration(configuration: forwardTimelineConfiguration)
+    }
+
+    /// MATRIX-255, MATRIX-326: the second step of Mark as Read on a
+    /// notification, after `markAsRead(roomIds:)` read the chat with a
+    /// main-thread receipt. iOS calls it for every notified message, the
+    /// Mac only for a message in a thread (`NotificationActionRouter`).
     ///
     /// A notification action can run with no sync, so the local store can
     /// lack the pushed event. `markAsRead(roomIds:)` then put the receipt on
-    /// an older event, and the server keeps the chat unread. The rule:
+    /// an older event, and the server keeps the chat unread. A main receipt
+    /// also does not read a thread reply. The receipt thread comes from
+    /// `TimelineReadReceiptRule.notifiedEventReceipt`:
     ///
-    /// - A new live timeline of the room has the event in its items
-    ///   (`Timeline.getEventTimelineItemByEventId`, which reads only the
-    ///   items that the timeline loaded from the store): nothing more. The
-    ///   first step's receipt is on that event or on a newer one, and it
-    ///   does not move back.
-    /// - The timeline does not have it: an unthreaded read receipt on that
-    ///   event (`Room.sendSingleReceipt(receiptType: .read, thread:
-    ///   .unthreaded, eventId:)`), then the marked-unread flag cleared where
-    ///   it is set, as the first step does. Unthreaded, because the app does
-    ///   not know the thread of an event that it does not have, and the
-    ///   server refuses a main-timeline receipt on a reply in a thread. An
-    ///   unthreaded receipt reads the room up to that event.
+    /// - The thread root is known: from the notification, else from the
+    ///   event in a new live timeline of the room that shows the events of
+    ///   threads (`Timeline.getEventTimelineItemByEventId`, which reads
+    ///   only the items that the timeline loaded from the store). A threaded
+    ///   receipt on the event (`Room.sendSingleReceipt(receiptType: .read,
+    ///   thread: .thread(threadRootEventId:), eventId:)`).
+    /// - No thread root, and the timeline has the event: nothing more. The
+    ///   first step's receipt is on that event or on a newer one.
+    /// - No thread root, and the timeline does not have the event: a main
+    ///   receipt on it (`thread: .main`). The app cannot tell the thread of
+    ///   an event that it does not have. If the event is a thread reply,
+    ///   the server refuses the main receipt, the failure is logged, and the
+    ///   reply stays unread. Round sends no unthreaded receipt.
     ///
-    /// The timeline shows the events of threads, so that the lookup finds a
-    /// message in a thread too. A failure is logged.
+    /// After a receipt, the marked-unread flag is cleared where it is set,
+    /// as the first step does. The lookup timeline is built only when the
+    /// notification has no thread root, and it sends no receipt. A failure
+    /// is logged.
     ///
     /// - Parameters:
     ///   - eventId: the notified event.
     ///   - roomId: its room.
-    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String) async {
+    ///   - threadRoot: the thread root that the notification has, or nil.
+    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String, threadRoot: String?) async {
         guard let client else { return }
         do {
             guard let room = try client.getRoom(roomId: roomId) else { return }
-            var configuration = Self.forwardTimelineConfiguration
-            configuration.focus = .live(hideThreadedEvents: false)
-            let timeline: Timeline = try await room.timelineWithConfiguration(configuration: configuration)
-            let timelineHasEvent = await (try? timeline.getEventTimelineItemByEventId(eventId: eventId)) != nil
-            if timelineHasEvent {
+            var stored: MatrixRustSDK.EventTimelineItem?
+            var storedThreadRoot: String?
+            // A known thread root needs no lookup (the Mac always has one).
+            if threadRoot == nil {
+                var configuration = Self.forwardTimelineConfiguration
+                configuration.focus = .live(hideThreadedEvents: false)
+                let lookup: Timeline = try await room.timelineWithConfiguration(configuration: configuration)
+                stored = try? await lookup.getEventTimelineItemByEventId(eventId: eventId)
+                if case let .msgLike(content: content) = stored?.content {
+                    storedThreadRoot = content.threadRoot
+                }
+            }
+            let receipt = TimelineReadReceiptRule.notifiedEventReceipt(
+                threadRoot: threadRoot,
+                isInStore: stored != nil,
+                storedThreadRoot: storedThreadRoot
+            )
+            let thread: ReceiptThread
+            switch receipt {
+            case nil:
                 Logger.mergedChats.info("notification Mark as Read: the timeline has the event of \(roomId, privacy: .public)")
                 return
+            case let .thread(root: root)?:
+                thread = .thread(threadRootEventId: root)
+            case .main?:
+                thread = .main
             }
-            try await room.sendSingleReceipt(receiptType: .read, thread: .unthreaded, eventId: eventId)
+            try await room.sendSingleReceipt(receiptType: .read, thread: thread, eventId: eventId)
             if try await room.roomInfo().isMarkedUnread {
                 try await room.setUnreadFlag(newValue: false)
             }

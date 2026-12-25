@@ -13,3 +13,32 @@ struct TimelineReadReceiptRuleTests {
         #expect(!TimelineReadReceiptRule.sendsFullyReadMarker(isThreadTimeline: true))
     }
 }
+
+/// MATRIX-326: the receipt on a notified event. Round sends no unthreaded
+/// receipt.
+struct NotifiedEventReceiptRuleTests {
+    @Test func aThreadEventInTheStoreGetsAThreadedReceipt() {
+        let receipt = TimelineReadReceiptRule.notifiedEventReceipt(threadRoot: "$root", isInStore: true, storedThreadRoot: "$root")
+        #expect(receipt == .thread(root: "$root"))
+    }
+
+    @Test func aThreadEventThatIsNotInTheStoreGetsAThreadedReceipt() {
+        let receipt = TimelineReadReceiptRule.notifiedEventReceipt(threadRoot: "$root", isInStore: false, storedThreadRoot: nil)
+        #expect(receipt == .thread(root: "$root"))
+    }
+
+    /// A push that the extension did not resolve has no root: the stored
+    /// event tells it.
+    @Test func theStoredEventGivesTheRootThatThePushLacks() {
+        let receipt = TimelineReadReceiptRule.notifiedEventReceipt(threadRoot: nil, isInStore: true, storedThreadRoot: "$root")
+        #expect(receipt == .thread(root: "$root"))
+    }
+
+    @Test func aMainEventInTheStoreGetsNoReceipt() {
+        #expect(TimelineReadReceiptRule.notifiedEventReceipt(threadRoot: nil, isInStore: true, storedThreadRoot: nil) == nil)
+    }
+
+    @Test func anEventWithNoKnownThreadThatIsNotInTheStoreGetsAMainReceipt() {
+        #expect(TimelineReadReceiptRule.notifiedEventReceipt(threadRoot: nil, isInStore: false, storedThreadRoot: nil) == .main)
+    }
+}

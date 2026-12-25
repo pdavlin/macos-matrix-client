@@ -180,12 +180,17 @@ public protocol NotificationActionPerformer: AnyObject {
     /// nothing: into the thread of `threadRoot`, or into the main timeline
     /// when it is nil.
     func sendReply(_ text: String, toRoom roomId: String, threadRoot: String?) async
-    /// Sends a read receipt on the latest event of each room.
+    /// Sends a main-thread read receipt on the latest main-timeline event
+    /// of each room and clears the marked-unread flag (MATRIX-326).
     func markAsRead(roomIds: [String]) async
-    /// MATRIX-255: sends an unthreaded read receipt on the notified event of
-    /// `roomId` if a timeline of the room does not have that event. The iOS Mark as Read
-    /// calls it after `markAsRead(roomIds:)`.
-    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String) async
+    /// MATRIX-255, MATRIX-326: sends a read receipt on the notified event of
+    /// `roomId` by `TimelineReadReceiptRule.notifiedEventReceipt`: a
+    /// threaded receipt for an event in a thread, a main receipt for an
+    /// event that a timeline of the room does not have. Mark as Read calls
+    /// it after `markAsRead(roomIds:)`.
+    ///
+    /// - Parameter threadRoot: the thread root that the notification has.
+    func markNotifiedEventAsRead(_ eventId: String, inRoom roomId: String, threadRoot: String?) async
     /// Sets a MATRIX-207 reminder on the rooms for `date`.
     func remind(roomIds: [String], at date: Date) async
     /// Removes the delivered message notifications of the rooms.
@@ -203,8 +208,12 @@ public protocol NotificationActionPerformer: AnyObject {
 /// - MATRIX-255: on iOS, Mark as Read then also reads the notified event in
 ///   its room. A notification action can run with no sync, when the local
 ///   store does not have the pushed event yet: the receipt on the store's
-///   latest event is then older than the push. The Mac syncs, so it does
-///   not do this.
+///   latest event is then older than the push.
+/// - MATRIX-326: the chat's receipt is for the main thread, so it does not
+///   read a thread reply. Mark as Read on a notification of a message in a
+///   thread then also sends a threaded receipt on that message, on the Mac
+///   too. The Mac syncs, so for a main-timeline message it does nothing
+///   more.
 @MainActor
 public enum NotificationActionRouter {
     /// Runs `action` for the notification of `target`. `.open` does
@@ -236,8 +245,8 @@ public enum NotificationActionRouter {
             let roomIds = InboxStateDocument.chatRoomIds(for: [target.roomId], merges: merges)
             await performer.removeDeliveredNotifications(roomIds: roomIds)
             await performer.markAsRead(roomIds: roomIds)
-            if platform == .iOS, let eventId = target.eventId {
-                await performer.markNotifiedEventAsRead(eventId, inRoom: target.roomId)
+            if let eventId = target.eventId, platform == .iOS || target.threadRoot != nil {
+                await performer.markNotifiedEventAsRead(eventId, inRoom: target.roomId, threadRoot: target.threadRoot)
             }
         case .remindInOneHour:
             guard let date = InboxTimeChoice.oneHour.date(now: now) else { return }

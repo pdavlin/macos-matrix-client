@@ -23,25 +23,31 @@ struct RoomContextMenu: View {
         Divider()
 
         if let roomInfo = room.roomInfo {
+            // MATRIX-326: Mark as Read for a room that is unread for any
+            // reason (a count or the flag): a main-thread receipt and the
+            // flag cleared, as every Mark as Read of the app.
+            let readChoice = RoomReadMenuChoice(roomInfo: roomInfo)
             Button {
-                // MATRIX-222: Mark as Read on the open chat opens the next
-                // chat.
-                if roomInfo.isMarkedUnread {
+                switch readChoice {
+                case .markAsRead:
+                    // MATRIX-222: Mark as Read on the open chat opens the
+                    // next chat.
                     SidebarInbox.openNextChat(ifOpenChatIn: [room.id], client: appState.matrixClient, windowState: windowState)
-                }
-                Task {
-                    do {
-                        Logger.viewCycle.info("marking room unread/read")
-                        try await room.room.setUnreadFlag(newValue: !roomInfo.isMarkedUnread)
-                    } catch {
-                        Logger.viewCycle.error("failed to mark room unread/read: \(error)")
+                    Task { await appState.matrixClient?.markAsRead(roomIds: [room.id]) }
+                case .markAsUnread:
+                    Task {
+                        do {
+                            Logger.viewCycle.info("marking room unread")
+                            try await room.room.setUnreadFlag(newValue: true)
+                        } catch {
+                            Logger.viewCycle.error("failed to mark room unread: \(error)")
+                        }
                     }
                 }
             } label: {
-                if roomInfo.isMarkedUnread {
-                    Text("Mark as Read")
-                } else {
-                    Text("Mark as Unread")
+                switch readChoice {
+                case .markAsRead: Text("Mark as Read")
+                case .markAsUnread: Text("Mark as Unread")
                 }
             }
 
