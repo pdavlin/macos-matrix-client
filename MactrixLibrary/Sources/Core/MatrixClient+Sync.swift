@@ -189,7 +189,7 @@ public extension MatrixClient {
         // MATRIX-224.
         composerDrafts.reset()
         chatListTyping.reset()
-        OwnReactionMarks.shared.removeAll()
+        Self.resetTimelineTables()
         // MATRIX-261.
         if Self.sharedStateOwner === self {
             resetThreadFollow()
@@ -229,5 +229,16 @@ public extension MatrixClient {
         try? FileManager.default.removeItem(at: .sessionCaches(for: storeID))
         try removeSavedSession()
         Logger.matrixClient.debug("matrix client sign out complete")
+    }
+}
+
+extension MatrixClient {
+    /// Empties the timeline tables of the process when a session ends: the
+    /// own reaction marks (MATRIX-224), and the open room timelines that
+    /// Mark as Read uses (MATRIX-326), so that no timeline of an old client
+    /// is used again.
+    static func resetTimelineTables() {
+        OwnReactionMarks.shared.removeAll()
+        OpenRoomTimelines.removeAll()
     }
 }

@@ -239,6 +239,12 @@ public extension MatrixClient {
     /// builds a timeline that shows the events of threads, so its receipt
     /// is unthreaded and can be on a thread reply: Round does not call it.
     ///
+    /// Trade-off of that rule: Mark as Read reads only the main timeline.
+    /// Unread thread replies stay unread on the server, so other clients
+    /// and the server's counts for each thread keep them. Round's badge does
+    /// not change for them, because the SDK's room count ignores the events
+    /// of threads. A threaded receipt for each unread thread is out of scope.
+    ///
     /// Known limit (MATRIX-328): in a room where the server already has an
     /// unthreaded receipt on a thread reply, the SDK's count can stay above
     /// 0 after a cold start. The server already has the main receipt on the
