@@ -136,6 +136,18 @@ public enum FeedbackPayload {
         return try? JSONSerialization.data(withJSONObject: object)
     }
 
+    /// The body with no events, for the switch-off (MATRIX-331): the usage
+    /// data goes, the report stays. Nil when the body has no events or does
+    /// not decode.
+    public static func removingRecentEvents(from body: Data) -> Data? {
+        let key = FeedbackReportBody.CodingKeys.recentEvents.rawValue
+        guard var object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let events = object[key] as? [Any], !events.isEmpty
+        else { return nil }
+        object[key] = [Any]()
+        return try? JSONSerialization.data(withJSONObject: object)
+    }
+
     /// The facts of a body for `feedback.sent`: whether it has a screenshot,
     /// and the text's length. Never the text itself.
     public static func summary(of body: Data) -> (hasScreenshot: Bool, length: Int)? {

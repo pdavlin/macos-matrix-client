@@ -1,5 +1,6 @@
 import Core
 import Models
+import Observation
 import SwiftUI
 import UI
 import UIKit
@@ -13,12 +14,32 @@ extension Notification.Name {
 extension UIWindow {
     /// MATRIX-331: a shake sends feedback from any screen. The motion event
     /// goes up the responder chain to the window, which posts
-    /// `windowDidShake`, and then on to the app as before (shake to undo).
+    /// `windowDidShake`, and then on to the app as before. When the system
+    /// shows its undo alert for the shake (shake to undo is on, and the
+    /// text in focus has something to undo or redo), the alert wins and no
+    /// form opens.
     override open func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
-        if motion == .motionShake {
+        if motion == .motionShake, !shakeUndoes {
             NotificationCenter.default.post(name: .windowDidShake, object: self)
         }
         super.motionEnded(motion, with: event)
+    }
+
+    /// The shake shows the system's undo alert: the app and the system
+    /// setting (Accessibility > Touch > Shake to Undo) allow it.
+    private var shakeUndoes: Bool {
+        guard UIApplication.shared.applicationSupportsShakeToEdit, UIAccessibility.isShakeToUndoEnabled,
+              let undoManager = Self.firstResponder(in: self)?.undoManager
+        else { return false }
+        return undoManager.canUndo || undoManager.canRedo
+    }
+
+    private static func firstResponder(in view: UIView) -> UIResponder? {
+        if view.isFirstResponder { return view }
+        for subview in view.subviews {
+            if let found = firstResponder(in: subview) { return found }
+        }
+        return nil
     }
 }
 
@@ -43,7 +64,31 @@ extension EnvironmentValues {
 @MainActor
 enum FeedbackPresenter {
     /// The form's controller, so that a second shake shows no second form.
-    final class Host: UIHostingController<FeedbackForm> {}
+    /// It blocks a swipe down while the model says so (`blocksDismiss`):
+    /// `interactiveDismissDisabled` in the form does not reach a controller
+    /// that UIKit presents.
+    final class Host: UIHostingController<FeedbackForm> {
+        private let model: FeedbackFormModel
+
+        init(model: FeedbackFormModel, close: @escaping @MainActor () -> Void) {
+            self.model = model
+            super.init(rootView: FeedbackForm(model: model, close: close))
+            trackDismiss()
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) {
+            nil
+        }
+
+        private func trackDismiss() {
+            isModalInPresentation = withObservationTracking {
+                model.blocksDismiss
+            } onChange: { [weak self] in
+                Task { @MainActor in self?.trackDismiss() }
+            }
+        }
+    }
 
     /// Closes the form of `Host`.
     private final class Closer {
@@ -56,24 +101,29 @@ enum FeedbackPresenter {
             top = presented
         }
         guard !(top is Host) else { return }
-        // Before the form shows, so the picture has no form.
-        let screenshot = WindowScreenshot.png(of: window)
+        // Before the form shows, so the picture has no form. The encode
+        // runs while the form shows.
+        let capture = WindowScreenshot.capture(of: window)
         let recorder = AnalyticsRecorder.shared
         let model = FeedbackFormModel(
-            screenshot: screenshot,
+            screenshot: nil,
             send: { submission in
                 await recorder.sendFeedback(
                     FeedbackDraft(text: submission.text, screenshotPNG: submission.screenshotPNG, context: context),
-                    account: account
+                    account: account,
+                    id: submission.id
                 )
             },
             discard: { await recorder.discardFeedback($0) }
         )
+        if let capture {
+            model.prepareScreenshot { WindowScreenshot.png(from: capture) }
+        }
         Task { await model.show(refusals: recorder.refusedFeedback(userID: account.userID)) }
         let closer = Closer()
-        let host = Host(rootView: FeedbackForm(model: model) {
+        let host = Host(model: model) {
             closer.controller?.dismiss(animated: true)
-        })
+        }
         closer.controller = host
         host.modalPresentationStyle = .formSheet
         top.present(host, animated: true)

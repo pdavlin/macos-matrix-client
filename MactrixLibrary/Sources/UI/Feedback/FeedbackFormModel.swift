@@ -2,13 +2,16 @@ import Foundation
 import Models
 import Observation
 
-/// What the form hands to the sender: the text and, if the user keeps the
-/// box on, the screenshot.
+/// What the form hands to the sender: the report's ID, the text and, if
+/// the user keeps the box on, the screenshot. A second send of the same ID
+/// replaces the report in the outbox.
 public struct FeedbackSubmission: Equatable, Sendable {
+    public let id: UUID
     public let text: String
     public let screenshotPNG: Data?
 
-    public init(text: String, screenshotPNG: Data?) {
+    public init(id: UUID = UUID(), text: String, screenshotPNG: Data?) {
+        self.id = id
         self.text = text
         self.screenshotPNG = screenshotPNG
     }
@@ -16,8 +19,13 @@ public struct FeedbackSubmission: Equatable, Sendable {
 
 /// The state of the feedback form (MATRIX-331), on the Mac and on iOS.
 ///
-/// The app makes it with the screenshot, taken before the form shows, and
-/// with the send action, which knows the account and the context.
+/// The app makes it with the send action, which knows the account and the
+/// context, and gives it the screenshot, taken before the form shows: a
+/// finished PNG, or the work that makes one (`prepareScreenshot(_:)`).
+///
+/// A refusal while the form shows: the form shows the problem, keeps the
+/// text, and discards the refused report. A refusal after the form closed:
+/// the outbox keeps the report, marked, and the next form shows it.
 @MainActor @Observable
 public final class FeedbackFormModel {
     public enum Phase: Equatable, Sendable {
@@ -28,19 +36,28 @@ public final class FeedbackFormModel {
     }
 
     public var text: String
-    /// "Include a screenshot of this window": on by default when a
-    /// screenshot exists.
+    /// "Include a screenshot": on by default when a screenshot exists or
+    /// is in preparation.
     public var includesScreenshot: Bool
     /// A PNG of the window, or nil when none could be made.
-    public let screenshot: Data?
+    public private(set) var screenshot: Data?
+    /// The PNG is in preparation: the toggle shows progress.
+    public private(set) var isPreparingScreenshot = false
     public private(set) var phase: Phase
     /// The line of a send that failed, while the user edits again.
     public private(set) var problem: String?
-    /// Reports that the server refused after their form closed.
+    /// Reports that the server refused when no form showed the refusal.
     public private(set) var refusals: [FeedbackRefusal]
+    /// The ID of the report that the next send makes.
+    public private(set) var reportID = UUID()
+    /// The form closed: a refusal now stays in the outbox for the next form.
+    public private(set) var isClosed = false
 
     @ObservationIgnored private let sendAction: @MainActor (FeedbackSubmission) async -> FeedbackOutcome
     @ObservationIgnored private let discardAction: @MainActor (UUID) async -> Void
+    @ObservationIgnored private var screenshotTask: Task<Data?, Never>?
+    /// Refused reports whose text is in the form: they go after a good send.
+    @ObservationIgnored private var usedRefusals: [UUID] = []
 
     public init(
         text: String = "",
@@ -79,18 +96,70 @@ public final class FeedbackFormModel {
         }
     }
 
+    /// A swipe or a tap outside must not close the form: a send runs, or
+    /// the form has text.
+    public var blocksDismiss: Bool {
+        phase == .sending || (phase == .editing && !text.isEmpty)
+    }
+
+    /// Makes the screenshot with `make`, away from the main actor, while the
+    /// form shows. A send waits for it when the box is on.
+    public func prepareScreenshot(_ make: @escaping @Sendable () async -> Data?) {
+        let task = Task.detached(priority: .userInitiated) { await make() }
+        screenshotTask = task
+        isPreparingScreenshot = true
+        includesScreenshot = true
+        Task { [weak self] in
+            let png = await task.value
+            self?.screenshotDidFinish(png)
+        }
+    }
+
+    private func screenshotDidFinish(_ png: Data?) {
+        screenshot = png
+        isPreparingScreenshot = false
+        if png == nil { includesScreenshot = false }
+    }
+
     public func send() async {
         guard canSend else { return }
         phase = .sending
         problem = nil
-        let outcome = await sendAction(FeedbackSubmission(text: text, screenshotPNG: includesScreenshot ? screenshot : nil))
+        let png: Data? = if includesScreenshot {
+            if let screenshotTask {
+                await screenshotTask.value
+            } else {
+                screenshot
+            }
+        } else {
+            nil
+        }
+        let id = reportID
+        let outcome = await sendAction(FeedbackSubmission(id: id, text: text, screenshotPNG: png))
         if outcome.isSent || outcome == .willRetry {
             phase = .finished(outcome)
-        } else {
-            // Refused, not kept: the text stays in the form.
-            phase = .editing
-            problem = outcome.message
+            let used = usedRefusals
+            usedRefusals = []
+            for refusal in used {
+                await discardAction(refusal)
+            }
+            return
         }
+        // The text stays in the form.
+        phase = .editing
+        problem = outcome.message
+        if case .refused = outcome, !isClosed {
+            // The user sees the refusal: the outbox need not keep it. A
+            // closed form leaves it for the next form.
+            await discardAction(id)
+            reportID = UUID()
+        }
+        // `notSaved`: no report is kept, and a second send uses the same ID.
+    }
+
+    /// The form closed: Cancel, Done, Escape, or the window went.
+    public func closed() {
+        isClosed = true
     }
 
     /// Shows the refused reports that the outbox keeps.
@@ -98,10 +167,12 @@ public final class FeedbackFormModel {
         self.refusals = refusals
     }
 
-    /// Puts a refused report's text in the form, and removes the report.
-    public func useText(of refusal: FeedbackRefusal) async {
+    /// Puts a refused report's text in the form. The outbox keeps the report
+    /// until a send of the form goes well.
+    public func useText(of refusal: FeedbackRefusal) {
         text = text.isEmpty ? refusal.text : text + "\n\n" + refusal.text
-        await discard(refusal)
+        refusals.removeAll { $0.id == refusal.id }
+        usedRefusals.append(refusal.id)
     }
 
     public func discard(_ refusal: FeedbackRefusal) async {

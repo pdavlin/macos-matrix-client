@@ -98,11 +98,7 @@ public final class AnalyticsRecorder: Sendable {
         let uploader = configuration.transport.map {
             AnalyticsUploader(source: store, transport: $0, context: configuration.context, now: now)
         }
-        let feedback = uploader.map { uploader in
-            FeedbackSender(store: store, uploader: uploader, now: now, didSend: { [weak self] hasScreenshot, length in
-                self?.record(.feedbackSent(hasScreenshot: hasScreenshot, length: length))
-            })
-        }
+        let feedback = uploader.map { feedbackSender(store: store, uploader: $0) }
         let didStart = state.withLock { state in
             guard state.started == nil else { return false }
             state.started = Started(configuration: configuration, store: store, uploader: uploader, feedback: feedback)
@@ -388,22 +384,37 @@ public extension AnalyticsRecorder {
         state.withLock { $0.started?.feedback }
     }
 
+    /// The sender of a started recorder: the switch decides on the events of
+    /// a waiting report, and a send records `feedback.sent`.
+    private func feedbackSender(store: AnalyticsStoreQueue, uploader: AnalyticsUploader) -> FeedbackSender {
+        FeedbackSender(
+            store: store,
+            uploader: uploader,
+            now: now,
+            sharesUsageData: { [weak self] in self?.isEnabled ?? false },
+            didSend: { [weak self] hasScreenshot, length in
+                self?.record(.feedbackSent(hasScreenshot: hasScreenshot, length: length))
+            }
+        )
+    }
+
     /// Sends a feedback report of `account`: the outbox keeps it until the
     /// server takes it. The switch does not stop feedback, which the user
-    /// asks for; while it is off, `recent_events` is empty.
-    func sendFeedback(_ draft: FeedbackDraft, account: FeedbackAccount) async -> FeedbackOutcome {
+    /// asks for; while it is off, `recent_events` is empty. A second send
+    /// with the same `id` replaces the report.
+    func sendFeedback(_ draft: FeedbackDraft, account: FeedbackAccount, id: UUID = UUID()) async -> FeedbackOutcome {
         let started = state.withLock { $0.started }
         guard let feedback = started?.feedback, let context = started?.configuration.context else { return .unavailable }
         let events = await recentEvents(limit: FeedbackPayload.maxRecentEvents, userID: account.userID)
-        let envelope = FeedbackEnvelope(date: now(), account: account, app: context)
+        let envelope = FeedbackEnvelope(id: id, date: now(), account: account, app: context)
         guard let body = FeedbackPayload.body(envelope, draft: draft, recentEvents: events) else {
             return .refused(status: 400)
         }
         return await feedback.send(id: envelope.id, body: body, userID: account.userID)
     }
 
-    /// The reports of `userID` that the server refused after their form
-    /// closed.
+    /// The reports of `userID` that the server refused when no form showed
+    /// the refusal, and the reports that waited too long.
     func refusedFeedback(userID: String) async -> [FeedbackRefusal] {
         await feedback?.refused(userID: userID) ?? []
     }

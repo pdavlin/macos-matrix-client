@@ -70,21 +70,29 @@ final class AnalyticsStoreQueue: @unchecked Sendable {
     }
 
     /// Deletes the usage data, after the work that waits. Then the queue is
-    /// off. With an empty outbox the store closes and its file goes; with
-    /// feedback in the outbox (MATRIX-331) only the events go, and the file
-    /// is compacted.
+    /// off. With an empty outbox the store closes and its file goes. With
+    /// feedback in the outbox (MATRIX-331) the events go, also the events
+    /// in each report, and the file is compacted. When the outbox cannot be
+    /// read, the file stays: it can hold feedback.
     func deleteStore() {
         queue.async {
             self.isOff = true
-            let fileExists = FileManager.default.fileExists(atPath: self.fileURL.path(percentEncoded: false))
-            if fileExists, let count = self.run("count feedback", evenIfOff: true, { try $0.feedbackCount() }), count > 0 {
-                // A failed delete keeps the file: the feedback must not go.
-                // The run logs the failure.
-                _ = self.run("delete events", evenIfOff: true) { try $0.deleteEvents() }
+            guard FileManager.default.fileExists(atPath: self.fileURL.path(percentEncoded: false)) else {
+                self.store = nil
+                AnalyticsStore.delete(at: self.fileURL)
                 return
             }
-            self.store = nil
-            AnalyticsStore.delete(at: self.fileURL)
+            switch self.run("count feedback", evenIfOff: true, { try $0.feedbackCount() }) {
+            case 0:
+                self.store = nil
+                AnalyticsStore.delete(at: self.fileURL)
+            case nil:
+                Logger.analytics.fault("the switch-off could not read the feedback outbox: the store file stays")
+            default:
+                // The runs log a failure. The reports stay either way.
+                _ = self.run("strip feedback events", evenIfOff: true) { try $0.removeRecentEventsFromFeedback() }
+                _ = self.run("delete events", evenIfOff: true) { try $0.deleteEvents() }
+            }
         }
     }
 

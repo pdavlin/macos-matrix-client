@@ -10,7 +10,8 @@ import SwiftUI
 /// values and counts only.
 ///
 /// On the Mac, ⌘Return sends (Return makes a new line) and Escape cancels.
-/// When the server has the report, the form shows the issue and closes by
+/// While a send runs, Cancel and Escape do nothing, so that no refusal goes
+/// unseen. When the server has the report, the form shows the issue and closes by
 /// itself after 2 seconds. When the report waits in the outbox, the form
 /// says so and stays until Done.
 public struct FeedbackForm: View {
@@ -35,6 +36,7 @@ public struct FeedbackForm: View {
             .onAppear {
                 if focusesText { isTextFocused = true }
             }
+            .onDisappear { model.closed() }
             .task(id: model.phase) {
                 guard model.closesBySelf else { return }
                 do {
@@ -42,13 +44,24 @@ public struct FeedbackForm: View {
                 } catch {
                     return
                 }
-                close()
+                dismiss()
             }
-            .interactiveDismissDisabled(model.phase == .sending || (model.phase == .editing && !model.text.isEmpty))
+            .interactiveDismissDisabled(model.blocksDismiss)
     }
 
     static let intro = "Round files your feedback as a ticket for the Round agent."
-    static let screenshotLabel = "Include a screenshot of this window"
+    #if os(macOS)
+        static let screenshotLabel = "Include a screenshot of this window"
+    #else
+        static let screenshotLabel = "Include a screenshot of this screen"
+    #endif
+
+    /// Closes the form, but not while a send runs.
+    private func dismiss() {
+        guard model.phase != .sending else { return }
+        model.closed()
+        close()
+    }
 
     // MARK: - Parts
 
@@ -62,9 +75,18 @@ public struct FeedbackForm: View {
     }
 
     private var screenshotToggle: some View {
-        Toggle(Self.screenshotLabel, isOn: $model.includesScreenshot)
-            .disabled(model.screenshot == nil || model.phase == .sending)
-            .accessibilityIdentifier("feedbackScreenshotToggle")
+        Toggle(isOn: $model.includesScreenshot) {
+            HStack(spacing: 6) {
+                Text(Self.screenshotLabel)
+                if model.isPreparingScreenshot {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Preparing the screenshot")
+                }
+            }
+        }
+        .disabled((model.screenshot == nil && !model.isPreparingScreenshot) || model.phase == .sending)
+        .accessibilityIdentifier("feedbackScreenshotToggle")
     }
 
     /// The line under the form: a failed send, or a text over the limit.
@@ -112,7 +134,7 @@ public struct FeedbackForm: View {
                 .foregroundStyle(.secondary)
             HStack {
                 Button("Use Text") {
-                    Task { await model.useText(of: refusal) }
+                    model.useText(of: refusal)
                 }
                 Button("Remove", role: .destructive) {
                     Task { await model.discard(refusal) }
@@ -162,7 +184,7 @@ public struct FeedbackForm: View {
             }
             .padding(20)
             .sheetContentWidth(Self.width)
-            .cancelsOnExitCommand(close)
+            .cancelsOnExitCommand(dismiss)
         }
 
         private var macButtons: some View {
@@ -175,11 +197,12 @@ public struct FeedbackForm: View {
                 }
                 Spacer()
                 if isFinished {
-                    Button("Done", action: close)
+                    Button("Done", action: dismiss)
                         .keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Cancel", action: close)
+                    Button("Cancel", action: dismiss)
                         .keyboardShortcut(.cancelAction)
+                        .disabled(model.phase == .sending)
                     Button("Send", action: submit)
                         .keyboardShortcut(.return, modifiers: .command)
                         .buttonStyle(.borderedProminent)
@@ -224,11 +247,12 @@ public struct FeedbackForm: View {
         @ToolbarContentBuilder private var iosToolbar: some ToolbarContent {
             if isFinished {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", action: close)
+                    Button("Done", action: dismiss)
                 }
             } else {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: close)
+                    Button("Cancel", action: dismiss)
+                        .disabled(model.phase == .sending)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if model.phase == .sending {

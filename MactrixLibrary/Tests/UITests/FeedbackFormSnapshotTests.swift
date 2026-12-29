@@ -11,7 +11,7 @@ import Testing
 /// the other snapshots (contract R-8).
 @MainActor
 struct FeedbackFormSnapshotTests {
-    private static let png = FeedbackPayload.pngSignature + Data(repeating: 7, count: 100)
+    private nonisolated static let png = FeedbackPayload.pngSignature + Data(repeating: 7, count: 100)
     private static let text = "The chat list jumps to the top when a message arrives in a muted chat."
 
     private func host(_ model: FeedbackFormModel, appearance: NSAppearance.Name = .aqua) -> NSViewController {
@@ -101,7 +101,7 @@ struct FeedbackFormSnapshotTests {
 /// outcome shows.
 @MainActor
 struct FeedbackFormModelTests {
-    private static let png = FeedbackPayload.pngSignature + Data(repeating: 7, count: 100)
+    private nonisolated static let png = FeedbackPayload.pngSignature + Data(repeating: 7, count: 100)
 
     final class Sent {
         var submissions: [FeedbackSubmission] = []
@@ -125,7 +125,7 @@ struct FeedbackFormModelTests {
         await model.send()
         #expect(model.phase == .finished(.filed(issue: "MATRIX-412")))
         #expect(model.closesBySelf)
-        #expect(sent.submissions == [FeedbackSubmission(text: "Slow.", screenshotPNG: Self.png)])
+        #expect(sent.submissions == [FeedbackSubmission(id: model.reportID, text: "Slow.", screenshotPNG: Self.png)])
     }
 
     @Test func theBoxOffSendsNoScreenshot() async {
@@ -150,14 +150,93 @@ struct FeedbackFormModelTests {
         #expect(!model.closesBySelf)
     }
 
-    /// A refused report goes back to the text, with the reason.
+    /// A refused report goes back to the text, with the reason. The form
+    /// shows the refusal, so the outbox need not keep it, and the next send
+    /// is a new report.
     @Test func aRefusalKeepsTheText() async {
-        let model = model(.refused(status: 400), sent: Sent())
+        let sent = Sent()
+        let model = model(.refused(status: 400), sent: sent)
         model.text = "Slow."
+        let id = model.reportID
         await model.send()
         #expect(model.phase == .editing)
         #expect(model.text == "Slow.")
         #expect(model.problem == FeedbackOutcome.refused(status: 400).message)
+        #expect(sent.discarded == [id])
+        #expect(model.reportID != id)
+    }
+
+    /// A form that closes during the send leaves a refusal in the outbox,
+    /// for the next form.
+    @Test func aCloseDuringTheSendKeepsTheRefusal() async {
+        let sent = Sent()
+        let gate = AsyncStream<Void>.makeStream()
+        let model = FeedbackFormModel(screenshot: nil, send: { _ in
+            for await _ in gate.stream {
+                break
+            }
+            return .refused(status: 409)
+        }, discard: { sent.discarded.append($0) })
+        model.text = "Slow."
+        let send = Task { await model.send() }
+        while model.phase != .sending {
+            await Task.yield()
+        }
+        #expect(model.blocksDismiss)
+        model.closed()
+        gate.continuation.yield()
+        await send.value
+        #expect(sent.discarded.isEmpty)
+    }
+
+    /// No outbox row: a second Send is the same report.
+    @Test func aSecondSendAfterNotSavedHasTheSameID() async {
+        let sent = Sent()
+        let model = model(.notSaved, sent: sent)
+        model.text = "Slow."
+        await model.send()
+        #expect(model.phase == .editing)
+        await model.send()
+        #expect(sent.submissions.count == 2)
+        #expect(sent.submissions[0].id == sent.submissions[1].id)
+        #expect(sent.discarded.isEmpty)
+    }
+
+    /// A swipe cannot close a form with text or a send in progress.
+    @Test func textBlocksTheSwipe() {
+        let model = model(.queued, sent: Sent())
+        #expect(!model.blocksDismiss)
+        model.text = "Slow."
+        #expect(model.blocksDismiss)
+    }
+
+    /// The screenshot is made while the form shows. A send waits for it,
+    /// and with the box off it sends none.
+    @Test func aSendWaitsForTheScreenshot() async {
+        let sent = Sent()
+        let model = model(.queued, sent: sent, screenshot: nil)
+        model.prepareScreenshot {
+            try? await Task.sleep(for: .milliseconds(100))
+            return Self.png
+        }
+        #expect(model.isPreparingScreenshot)
+        #expect(model.includesScreenshot)
+        model.text = "Slow."
+        await model.send()
+        #expect(sent.submissions.first?.screenshotPNG == Self.png)
+
+        let other = Sent()
+        let off = self.model(.queued, sent: other, screenshot: nil)
+        off.prepareScreenshot { nil }
+        off.text = "Slow."
+        off.includesScreenshot = false
+        await off.send()
+        #expect(other.submissions.first?.screenshotPNG == nil)
+        while off.isPreparingScreenshot {
+            await Task.yield()
+        }
+        #expect(off.screenshot == nil)
+        #expect(!off.includesScreenshot)
     }
 
     @Test func aTextOverTheLimitDoesNotSend() {
@@ -167,15 +246,30 @@ struct FeedbackFormModelTests {
         #expect(!model.canSend)
     }
 
+    /// The earlier text goes in the form; its report goes only after a
+    /// good send.
     @Test func useTextTakesTheEarlierText() async {
         let sent = Sent()
         let model = model(.queued, sent: sent)
         let refusal = FeedbackRefusal(id: UUID(), text: "Earlier.", status: 400)
         model.show(refusals: [refusal])
-        await model.useText(of: refusal)
+        model.useText(of: refusal)
         #expect(model.text == "Earlier.")
         #expect(model.refusals.isEmpty)
+        #expect(sent.discarded.isEmpty)
+        await model.send()
         #expect(sent.discarded == [refusal.id])
+    }
+
+    /// A send that fails keeps the earlier report in the outbox.
+    @Test func useTextKeepsTheReportAfterAFailure() async {
+        let sent = Sent()
+        let model = model(.notSaved, sent: sent)
+        let refusal = FeedbackRefusal(id: UUID(), text: "Earlier.", status: 400)
+        model.show(refusals: [refusal])
+        model.useText(of: refusal)
+        await model.send()
+        #expect(sent.discarded.isEmpty)
     }
 }
 
@@ -213,27 +307,29 @@ struct WindowScreenshotTests {
         }
     }
 
-    @Test func aLargeWindowFitsInEightMiB() throws {
+    @Test func aLargeWindowFitsInEightMiB() async throws {
         let view = NoiseView(width: 2400, height: 1600)
-        let png = try #require(WindowScreenshot.png(of: view))
+        let png = try #require(await WindowScreenshot.png(of: view))
         #expect(png.count <= FeedbackPayload.maxScreenshotBytes)
         #expect(png.starts(with: FeedbackPayload.pngSignature))
-        let full = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         let image = try #require(NSBitmapImageRep(data: png))
-        #expect(image.pixelsWide < full.pixelsWide)
+        #expect(image.pixelsWide < 2400)
         #expect(image.pixelsWide > 0)
     }
 
     /// The path of the app: a window, through its frame view. The content
     /// area has the content's colour and the title bar is above it, so the
     /// frame view draws both.
-    @Test func aWindowShowsItsContent() throws {
+    @Test func aWindowShowsItsContent() async throws {
         let host = NSHostingController(rootView: Color(red: 1, green: 0, blue: 0).frame(width: 300, height: 200))
         let window = NSWindow(contentViewController: host)
         window.isReleasedWhenClosed = false
+        // A light title bar, also when the Mac is in Dark Mode.
+        window.appearance = NSAppearance(named: .aqua)
         window.setContentSize(NSSize(width: 300, height: 200))
         window.contentView?.layoutSubtreeIfNeeded()
-        let png = try #require(WindowScreenshot.png(of: window))
+        let capture = try #require(WindowScreenshot.capture(of: window))
+        let png = try #require(await Task.detached { WindowScreenshot.png(from: capture) }.value)
         let image = try #require(NSBitmapImageRep(data: png))
         let frame = try #require(window.contentView?.superview)
         // The frame view is larger than the content: the title bar is in it.
@@ -249,15 +345,17 @@ struct WindowScreenshotTests {
         #expect(top.greenComponent > 0.5)
     }
 
-    @Test func aSmallWindowKeepsItsPixels() throws {
+    /// One pixel for each point, also on a Retina display.
+    @Test func aSmallWindowHasOnePixelForEachPoint() async throws {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let png = try #require(WindowScreenshot.png(of: view))
-        let full = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        #expect(NSBitmapImageRep(data: png)?.pixelsWide == full.pixelsWide)
+        let png = try #require(await WindowScreenshot.png(of: view))
+        let image = try #require(NSBitmapImageRep(data: png))
+        #expect(image.pixelsWide == 300)
+        #expect(image.pixelsHigh == 200)
     }
 
-    @Test func anEmptyViewHasNoScreenshot() {
-        #expect(WindowScreenshot.png(of: NSView(frame: .zero)) == nil)
+    @Test func anEmptyViewHasNoScreenshot() async {
+        #expect(await WindowScreenshot.png(of: NSView(frame: .zero)) == nil)
     }
 
     @Test func theFitTriesSmallerScales() {

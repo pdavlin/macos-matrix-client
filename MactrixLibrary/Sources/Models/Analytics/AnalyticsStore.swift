@@ -399,6 +399,35 @@ extension AnalyticsStore {
         try stepDone(statement, step: "refuse feedback")
     }
 
+    /// Empties `recent_events` in every report of the outbox, and keeps
+    /// each report's ID: the switch-off deletes the usage data that a
+    /// waiting report holds (MATRIX-331).
+    func removeRecentEventsFromFeedback() throws {
+        let select = try prepare("SELECT id, body FROM feedback_outbox", step: "read feedback bodies")
+        defer { sqlite3_finalize(select) }
+        var rows: [(id: String, body: Data)] = []
+        while true {
+            let code = sqlite3_step(select)
+            if code == SQLITE_DONE { break }
+            guard code == SQLITE_ROW else { throw Failure(code: code, step: "read feedback bodies") }
+            let count = Int(sqlite3_column_bytes(select, 1))
+            let body = sqlite3_column_blob(select, 1).map { Data(bytes: $0, count: count) } ?? Data()
+            rows.append((text(select, 0), body))
+        }
+        try transaction {
+            let update = try prepare("UPDATE feedback_outbox SET body = ? WHERE id = ?", step: "strip feedback events")
+            defer { sqlite3_finalize(update) }
+            for row in rows {
+                guard let stripped = FeedbackPayload.removingRecentEvents(from: row.body) else { continue }
+                bindBlob(stripped, at: 1, in: update)
+                bind(row.id, at: 2, in: update)
+                try stepDone(update, step: "strip feedback events")
+                sqlite3_reset(update)
+                sqlite3_clear_bindings(update)
+            }
+        }
+    }
+
     func removeFeedback(_ id: UUID) throws {
         try update([id], sql: "DELETE FROM feedback_outbox WHERE id = ?", step: "remove feedback")
     }

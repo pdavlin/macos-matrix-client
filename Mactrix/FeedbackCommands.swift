@@ -33,7 +33,8 @@ struct FeedbackCommands: Commands {
 /// Shows the feedback form as a sheet on the key window (MATRIX-331).
 ///
 /// The screenshot is of the app's own window, taken before the sheet shows:
-/// the key window, or the window that a sheet in front belongs to.
+/// the key window, or the window that a sheet in front belongs to. The
+/// capture is on the main actor; the encode runs while the form shows.
 @MainActor
 enum FeedbackSheetPresenter {
     /// The form that shows. A second ⇧⌘F brings it forward.
@@ -48,20 +49,24 @@ enum FeedbackSheetPresenter {
         guard let client, let account = client.feedbackAccount else { return }
         let keyWindow = NSApp.keyWindow
         // Before the sheet shows, so the picture has no sheet.
-        let screenshot = keyWindow.map(rootWindow).flatMap(WindowScreenshot.png(of:))
+        let capture = keyWindow.map(rootWindow).flatMap(WindowScreenshot.capture(of:))
         let context = windowState?.feedbackContext(syncState: client.feedbackSyncState)
             ?? FeedbackContext(screen: .other, window: .other, syncState: client.feedbackSyncState)
         let recorder = AnalyticsRecorder.shared
         let model = FeedbackFormModel(
-            screenshot: screenshot,
+            screenshot: nil,
             send: { submission in
                 await recorder.sendFeedback(
                     FeedbackDraft(text: submission.text, screenshotPNG: submission.screenshotPNG, context: context),
-                    account: account
+                    account: account,
+                    id: submission.id
                 )
             },
             discard: { await recorder.discardFeedback($0) }
         )
+        if let capture {
+            model.prepareScreenshot { WindowScreenshot.png(from: capture) }
+        }
         Task { await model.show(refusals: recorder.refusedFeedback(userID: account.userID)) }
 
         let host = NSHostingController(rootView: FeedbackForm(model: model, close: close))
@@ -73,7 +78,9 @@ enum FeedbackSheetPresenter {
             keyWindow.beginSheet(sheet)
         } else {
             sheet.title = "Send Feedback"
-            sheet.styleMask.remove(.resizable)
+            // No close button: Cancel and Done close the form, and they do
+            // nothing while a send runs.
+            sheet.styleMask.remove([.resizable, .closable])
             sheet.center()
             sheet.makeKeyAndOrderFront(nil)
         }

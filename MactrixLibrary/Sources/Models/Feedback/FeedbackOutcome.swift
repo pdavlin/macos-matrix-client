@@ -14,7 +14,8 @@ public enum FeedbackOutcome: Equatable, Sendable {
     /// outbox and goes later.
     case willRetry
     /// The server refused the report (400, 403, 409, or 413 with no
-    /// screenshot). It is not kept: the form keeps the text.
+    /// screenshot). The outbox keeps it marked until the form that shows
+    /// the refusal discards it.
     case refused(status: Int)
     /// The post failed and the outbox could not keep the report.
     case notSaved
@@ -53,7 +54,9 @@ public enum FeedbackOutcome: Equatable, Sendable {
     /// Why the server refused a report, for the form's line on an earlier
     /// report.
     public static func refusalReason(_ status: Int) -> String {
-        "the server refused it (\(statusName(status)))"
+        status == FeedbackSender.expiredStatus
+            ? "it waited more than 7 days"
+            : "the server refused it (\(statusName(status)))"
     }
 
     private static func statusName(_ status: Int) -> String {
@@ -67,8 +70,9 @@ public enum FeedbackOutcome: Equatable, Sendable {
     }
 }
 
-/// A report that the server refused in a later try, after the form closed
-/// (MATRIX-331). It stays in the outbox, so that the next form shows it.
+/// A report that the server refused while no form showed the refusal, or
+/// that waited more than 7 days (MATRIX-331). It stays in the outbox, so
+/// that the next form shows it.
 public struct FeedbackRefusal: Equatable, Sendable, Identifiable {
     public let id: UUID
     public let text: String
@@ -91,8 +95,8 @@ public struct FeedbackOutboxRow: Equatable, Sendable {
     /// The JSON body. A try sends the same bytes again, so the server sees
     /// the same `id` and body (idempotent, and the 408 rule).
     public let body: Data
-    /// The status of a final refusal in a later try, or nil while the
-    /// report waits.
+    /// The status of a final refusal, or nil while the report waits.
+    /// `FeedbackSender.expiredStatus` (0): the report waited too long.
     public let refusedStatus: Int?
 
     public init(id: UUID, userID: String, createdAt: Int64, body: Data, refusedStatus: Int? = nil) {
