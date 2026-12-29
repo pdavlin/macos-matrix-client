@@ -327,10 +327,16 @@ struct MainView: View {
                 // client's room store (getRoom) may not have hydrated a joined
                 // room yet, especially right after launch, even though the room
                 // is already known to the sidebar.
+                // MATRIX-330: the visit of the room, with how it was opened.
+                let source = windowState.takeOpenSource(for: windowState.chatSelection)
                 if let sidebarRoom = matrixClient.rooms.first(where: { $0.id == roomId }) {
-                    windowState.selectedScreen = .joinedRoom(timeline: LiveTimeline(room: LiveRoom(matrixRoom: sidebarRoom.room)))
+                    let timeline = LiveTimeline(room: LiveRoom(matrixRoom: sidebarRoom.room))
+                    timeline.startVisit(source: source)
+                    windowState.selectedScreen = .joinedRoom(timeline: timeline)
                 } else if let selectedRoom = try matrixClient.liveClient().getRoom(roomId: roomId) {
-                    windowState.selectedScreen = .joinedRoom(timeline: LiveTimeline(room: LiveRoom(matrixRoom: selectedRoom)))
+                    let timeline = LiveTimeline(room: LiveRoom(matrixRoom: selectedRoom))
+                    timeline.startVisit(source: source)
+                    windowState.selectedScreen = .joinedRoom(timeline: timeline)
                 } else {
                     let client = try matrixClient.liveClient()
                     let roomPreview = try await client.getRoomPreviewFromRoomId(roomId: roomId, viaServers: ["matrix.org"])

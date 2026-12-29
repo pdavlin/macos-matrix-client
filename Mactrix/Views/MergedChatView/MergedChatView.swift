@@ -192,7 +192,12 @@ private struct MergedChatScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
             timeline.recomputeAll()
         }
+        // MATRIX-330: a visit of each member room while the chat shows.
+        .onAppear {
+            timeline.startVisits()
+        }
         .onDisappear {
+            timeline.endVisits()
             session.stopTyping()
             let timeline = timeline
             Task {

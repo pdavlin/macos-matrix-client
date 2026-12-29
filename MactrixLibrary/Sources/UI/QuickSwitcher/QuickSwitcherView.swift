@@ -129,6 +129,9 @@ public struct QuickSwitcherView: View {
     @State var isSearching = false
     @State var isBusy = false
     @State var errorMessage: String?
+    /// MATRIX-330: when the switcher opened, for `search.run`.
+    @State private var openedAt = ContinuousClock.now
+    @State private var searchIsNoted = false
     @FocusState var isFieldFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -214,6 +217,8 @@ public struct QuickSwitcherView: View {
             }
         }
         .onAppear { isFieldFocused = true }
+        // MATRIX-330: a close with no pick is a `search.run` too.
+        .onDisappear { noteSearch(picking: nil) }
         .onChange(of: query) { _, _ in highlightedId = nil }
         .task(id: trimmedQuery) { await runSearch() }
         #if os(macOS)
@@ -365,6 +370,7 @@ extension QuickSwitcherView {
         guard !isBusy else { return }
         let decision = QuickSwitcherRanking.decide(result, mode: actions.mode, key: key)
         guard let handler = actions.handler(for: decision) else { return }
+        noteSearch(picking: result)
 
         isBusy = true
         errorMessage = nil
@@ -377,6 +383,27 @@ extension QuickSwitcherView {
                 Logger.viewCycle.error("quick switcher: \(String(describing: decision)) failed: \(error)")
                 errorMessage = Self.startErrorMessage
             }
+        }
+    }
+
+    /// MATRIX-330: is ⌘K useful? One `search.run` for each time the
+    /// switcher opens, at the first pick or at the close: the query's
+    /// length (never its text), the results, and the time since the open.
+    /// Then the place of each pick.
+    private func noteSearch(picking result: QuickSwitcherResult?) {
+        guard actions.mode == .navigate else { return }
+        let results = results
+        if !searchIsNoted {
+            searchIsNoted = true
+            AnalyticsRecorder.shared.record(.searchRun(
+                surface: .quickSwitcher,
+                queryLength: trimmedQuery.count,
+                results: results.count,
+                ms: (ContinuousClock.now - openedAt).milliseconds
+            ))
+        }
+        if let result, let index = results.firstIndex(where: { $0.id == result.id }) {
+            AnalyticsRecorder.shared.record(.searchOpenResult(index: index))
         }
     }
 

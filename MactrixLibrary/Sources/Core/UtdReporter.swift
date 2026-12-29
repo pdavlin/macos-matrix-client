@@ -22,6 +22,9 @@ import OSLog
 /// ```
 public final class UtdReporter: UnableToDecryptDelegate {
     public func onUtd(info: UnableToDecryptInfo) {
+        // MATRIX-330: the cause only, which the crypto layer assigns. At most
+        // one event for each cause in a minute.
+        AnalyticsRecorder.noteError(area: .decryption, code: AnalyticsErrorCode(Models.UnableToDecryptCause(info.cause)))
         // Every field logged here is a diagnostic identifier, not a secret: an
         // event ID, a cause discriminant, two durations, a trust flag, and
         // server names. They are marked public so the records stay readable in

@@ -15,6 +15,7 @@ struct RoomContextMenu: View {
         // MATRIX-116: a single-room window, or the room's open one brought
         // forward.
         Button {
+            AnalyticsRecorder.noteContextCommand(.openInNewWindow)
             openWindow(value: RoomWindowID(roomId: room.id))
         } label: {
             Label("Open in New Window", systemImage: "macwindow.badge.plus")
@@ -28,13 +29,15 @@ struct RoomContextMenu: View {
             // flag cleared, as every Mark as Read of the app.
             let readChoice = RoomReadMenuChoice(roomInfo: roomInfo)
             Button {
+                AnalyticsRecorder.noteContextCommand(readChoice == .markAsRead ? .markRead : .markUnread)
                 switch readChoice {
                 case .markAsRead:
                     // MATRIX-222: Mark as Read on the open chat opens the
                     // next chat.
                     SidebarInbox.openNextChat(ifOpenChatIn: [room.id], client: appState.matrixClient, windowState: windowState)
-                    Task { await appState.matrixClient?.markAsRead(roomIds: [room.id]) }
+                    Task { await appState.matrixClient?.markAsRead(roomIds: [room.id], source: .menu) }
                 case .markAsUnread:
+                    AnalyticsRecorder.note(.readMark(roomID: AnalyticsID(room.id), action: .unread, source: .menu))
                     Task {
                         do {
                             Logger.viewCycle.info("marking room unread")
@@ -52,6 +55,7 @@ struct RoomContextMenu: View {
             }
 
             Button {
+                AnalyticsRecorder.noteContextCommand(roomInfo.isFavourite ? .unfavourite : .favourite)
                 Task {
                     do {
                         Logger.viewCycle.info("mark room favourite: \(!roomInfo.isFavourite)")
@@ -74,6 +78,7 @@ struct RoomContextMenu: View {
             // a Low Priority chat is always muted, so Unmute is off.
             let isUnmuteBlocked = roomInfo.isMuted && roomInfo.isLowPriority
             Button {
+                AnalyticsRecorder.noteContextCommand(roomInfo.isMuted ? .unmute : .mute)
                 SidebarMute.setMuted(
                     !roomInfo.isMuted,
                     roomIds: [room.id],
@@ -94,6 +99,7 @@ struct RoomContextMenu: View {
             // MATRIX-273: the tag and the server mute change together, see
             // `LowPriorityMuteController`.
             Button {
+                AnalyticsRecorder.noteContextCommand(roomInfo.isLowPriority ? .moveToInbox : .lowPriority)
                 SidebarMute.setLowPriority(
                     !roomInfo.isLowPriority,
                     roomId: room.id,
@@ -119,6 +125,7 @@ struct RoomContextMenu: View {
             mergeButton(isDirect: roomInfo.isDirect)
 
             Button {
+                AnalyticsRecorder.noteContextCommand(.copyLink)
                 Task {
                     do {
                         let permalink = try await room.room.matrixToPermalink()
@@ -136,6 +143,7 @@ struct RoomContextMenu: View {
         }
 
         Button {
+            AnalyticsRecorder.noteContextCommand(.leave)
             Task {
                 do {
                     Logger.viewCycle.info("leaving room: \(room.room.id())")
@@ -166,6 +174,7 @@ struct RoomContextMenu: View {
         let document = mergedChats?.document ?? MergedChatDocument()
         if let mergedChats, RoomMergeStatus.of(roomId: room.id, isDirect: isDirect, document: document) == .mergeable {
             Button {
+                AnalyticsRecorder.noteContextCommand(.merge)
                 windowState.mergeEditor = .create(roomId: room.id)
             } label: {
                 Label("Merge with…", systemImage: "rectangle.stack.badge.plus")

@@ -55,12 +55,17 @@ public extension LiveTimeline {
             return
         }
         let reason = MessageRedaction.normalizedReason(reason)
+        if request.isOwn {
+            // MATRIX-330: how often is a send a mistake?
+            AnalyticsRecorder.note(.messageRedactOwn(roomID: analyticsRoomID, secondsSinceSend: secondsSinceSend(of: request.itemId)))
+        }
         Task { [weak self] in
             do {
                 try await timeline.redactEvent(eventOrTransactionId: request.itemId, reason: reason)
                 Logger.liveTimeline.info("redacted \(request.id)")
             } catch {
                 Logger.liveTimeline.error("failed to redact \(request.id): \(error)")
+                AnalyticsRecorder.note(.error(area: .send, code: AnalyticsErrorCode(error: error)))
                 self?.redactionFailure = error.localizedDescription
             }
         }

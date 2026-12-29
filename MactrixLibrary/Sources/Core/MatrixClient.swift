@@ -55,6 +55,9 @@ public class MatrixClient: MatrixRustSDK.ClientDelegate {
     /// MATRIX-304: whether `reset()` was called. It sets `client` to nil only
     /// at its end.
     var resetHasBegun = false
+    /// MATRIX-330: the app did not use this restored client
+    /// (`endUnusedRestore()`). Analytics never connects for it.
+    var restoreIsUnused = false
     /// MATRIX-304: whether this session is over: the homeserver rejected the
     /// token, or a sign-out began. Nothing may start for it.
     public var sessionHasEnded: Bool { resetHasBegun || authenticationFailed || client == nil }
@@ -229,6 +232,11 @@ public class MatrixClient: MatrixRustSDK.ClientDelegate {
     @ObservationIgnored var hasSyncBanners = false
     @ObservationIgnored var syncIndicatorHandle: TaskHandle?
     @ObservationIgnored var syncStateHandle: TaskHandle?
+    /// MATRIX-330: the time of the last sync state, for `sync.state`.
+    @ObservationIgnored var syncStateSince: ContinuousClock.Instant?
+    /// MATRIX-330: the analytics connection of this session
+    /// (`connectAnalytics()`), or nil.
+    @ObservationIgnored var analyticsConnectionID: UUID?
     @ObservationIgnored var verificationStateHandle: TaskHandle?
     @ObservationIgnored var recoveryStateHandle: TaskHandle?
     @ObservationIgnored var ignoredUsersHandle: TaskHandle?

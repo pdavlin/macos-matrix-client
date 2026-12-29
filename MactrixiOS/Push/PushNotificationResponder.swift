@@ -44,6 +44,8 @@ extension PushNotificationResponder: @MainActor UNUserNotificationCenterDelegate
                 return
             }
             Self.logger.info("notification tap: \(target.roomId, privacy: .private)")
+            // MATRIX-330.
+            AnalyticsRecorder.note(.notificationResponse(.open, on: target))
             model.notificationOpen.receive(target)
             return
         }

@@ -12,6 +12,8 @@ struct MactrixiOSApp: App {
         // MATRIX-122: raise the open-file soft limit before any store opens.
         FileDescriptorLimit.raiseSoftLimit()
         SessionStorageLocation.resolve()
+        // MATRIX-330: usage analytics, off in an XCTest host.
+        AnalyticsLifecycle.install()
     }
 
     var body: some Scene {

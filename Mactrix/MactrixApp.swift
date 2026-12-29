@@ -25,6 +25,8 @@ struct MactrixApp: App {
         // opens a Matrix link in the app and an X or Bluesky post in a
         // popover.
         BodyLinkRouter.install()
+        // MATRIX-330: usage analytics, off in an XCTest host.
+        AnalyticsLifecycle.install()
     }
 
     var body: some Scene {

@@ -66,6 +66,24 @@ extension RoomListAction {
 struct RoomListActionRequest: Equatable {
     let action: RoomListAction
     let roomIDs: [String]
+    /// How the user asked, for `command.invoke` and `read.mark`
+    /// (MATRIX-330). Nil: no event.
+    var via: AnalyticsEvent.CommandVia?
+}
+
+extension RoomListAction {
+    /// The command of `command.invoke` (MATRIX-330). Nil for "Custom…".
+    var analyticsCommand: AnalyticsEvent.Command? {
+        switch self {
+        case let .inbox(action): AnalyticsEvent.Command(action)
+        case .markAsRead: .markRead
+        case .markAsUnread: .markUnread
+        case .mute: .mute
+        case .unmute: .unmute
+        case .favourite: .favourite
+        case .unfavourite: .unfavourite
+        }
+    }
 }
 
 /// The actions of one chat, each for the chat's state now.
@@ -267,20 +285,39 @@ struct RoomListRowActions: ViewModifier {
         content
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 if let read = actions?.read {
-                    RoomListActionButton(request: read, perform: perform)
+                    RoomListActionButton(request: read, perform: swiped)
                         .tint(.blue)
                 }
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 if let actions {
-                    RoomListTrailingActions(actions: actions, perform: perform) { showsSnooze = true }
+                    RoomListTrailingActions(actions: actions, perform: swiped) { showsSnooze = true }
                 }
             }
             .contextMenu {
                 if let actions {
-                    RoomListChatMenu(actions: actions, perform: perform)
+                    RoomListChatMenu(actions: actions, perform: chosenInMenu)
                 }
             }
-            .modifier(RoomListSnoozeDialog(chatName: chatName, actions: actions, isPresented: $showsSnooze, perform: perform))
+            // The Snooze button of a swipe opens the dialog.
+            .modifier(RoomListSnoozeDialog(chatName: chatName, actions: actions, isPresented: $showsSnooze, perform: swiped))
+    }
+
+    private func swiped(_ request: RoomListActionRequest) {
+        run(request, via: .swipe)
+    }
+
+    private func chosenInMenu(_ request: RoomListActionRequest) {
+        run(request, via: .contextMenu)
+    }
+
+    /// MATRIX-330: `command.invoke`, and the way for `read.mark`.
+    private func run(_ request: RoomListActionRequest, via: AnalyticsEvent.CommandVia) {
+        if let command = request.action.analyticsCommand {
+            AnalyticsRecorder.shared.record(.commandInvoke(command: command, via: via))
+        }
+        var request = request
+        request.via = via
+        perform(request)
     }
 }

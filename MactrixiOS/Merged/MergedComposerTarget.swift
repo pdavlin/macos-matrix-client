@@ -50,7 +50,12 @@ final class MergedComposerTarget: ComposerTarget {
     func send(body: String) async throws {
         let (target, replyTo) = try destination()
         let msg = messageEventContentFromMarkdown(md: body)
-        guard try await target.send(msg, replyingTo: replyTo, openThreadRoot: LiveComposerTarget.openThreadRoot) else {
+        guard try await target.send(
+            msg,
+            replyingTo: replyTo,
+            openThreadRoot: LiveComposerTarget.openThreadRoot,
+            textLength: body.count
+        ) else {
             throw LiveComposerTarget.TimelineNotReadyError()
         }
         // The member timeline has no container: the merged one scrolls.

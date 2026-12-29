@@ -2,6 +2,7 @@ import Core
 import Models
 import OSLog
 import SwiftUI
+import UI
 
 /// The account facts the settings screen shows, read from Core's session.
 struct SettingsAccount: Equatable {
@@ -20,8 +21,8 @@ struct SettingsAccount: Equatable {
     }
 }
 
-/// The minimal iOS settings: account, notifications (MATRIX-299), the build
-/// (MATRIX-320), and sign out.
+/// The minimal iOS settings: account, notifications (MATRIX-299), usage
+/// data (MATRIX-330), the build (MATRIX-320), and sign out.
 struct SettingsView: View {
     /// The status to show in place of the app's, for the DEBUG fixture.
     var fixtureNotifications: NotificationStatus?
@@ -48,6 +49,8 @@ struct SettingsView: View {
                 NotificationSettingsSection(status: fixtureNotifications ?? push.status) {
                     Task { await push.requestPermission() }
                 }
+                // MATRIX-330.
+                UsageDataSettingsSection()
                 if let installed = updates?.installed.text ?? Bundle.main.buildNumber {
                     UpdateSettingsSection(installed: installed, available: updates?.available) {
                         Task { await TestFlightPage.show() }

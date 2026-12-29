@@ -1,6 +1,7 @@
 import Core
 import Foundation
 import MatrixRustSDK
+import Models
 import OSLog
 import SwiftUI
 import UI
@@ -15,6 +16,13 @@ extension MatrixClient: @retroactive UI.ImageLoader {
     }
 
     public func loadImage(matrixUrl: String, size: CGSize?) async throws -> Image? {
+        // MATRIX-330: a media load failure is an `app.error`.
+        try await AnalyticsRecorder.reportingMediaFailure {
+            try await fetchImage(matrixUrl: matrixUrl, size: size)
+        }
+    }
+
+    private func fetchImage(matrixUrl: String, size: CGSize?) async throws -> Image? {
         let cacheKey = if let size {
             NSString(string: "\(matrixUrl)_\(Int(size.width))x\(Int(size.height))")
         } else {

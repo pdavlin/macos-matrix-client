@@ -49,9 +49,20 @@ struct TimelineScreen: View {
         }
         .onAppear {
             if timeline?.room.id != room.id {
+                // MATRIX-330: a room that goes away ends its visit.
+                timeline?.endVisit()
                 timeline = LiveTimeline(room: room)
             }
+            // MATRIX-330: a list tap when nothing else asked. A return from
+            // a pushed thread screen keeps the visit.
+            timeline?.startVisit(source: RoomOpenSourceHints.take(for: room.id) ?? .sidebar)
             showLinkedEvent()
+        }
+        .onDisappear {
+            // The screen also disappears under a pushed thread screen.
+            if openThread == nil {
+                timeline?.endVisit()
+            }
         }
         .onChange(of: linkNavigator?.pendingFocus) {
             showLinkedEvent()
@@ -178,6 +189,8 @@ struct LiveTimelineContainer: View {
             do {
                 try await Task.sleep(for: .seconds(1))
                 try await timeline.timeline?.markAsRead(receiptType: .read)
+                // MATRIX-330: once a visit.
+                timeline.noteReadOnOpen()
             } catch is CancellationError {
                 /* sleep cancelled */
             } catch {

@@ -50,13 +50,18 @@ public extension LiveTimeline {
                 mentions: mentions,
                 inReplyTo: request.inReplyTo
             )
-            let handle = try Self.startSingleSend(timeline: timeline, params: params, info: MediaSendInfo(attachment: attachment))
+            let handle = try reportingMediaStartFailure {
+                try Self.startSingleSend(timeline: timeline, params: params, info: MediaSendInfo(attachment: attachment))
+            }
             let ticket = mediaSends.begin(filenames: filenames, isGallery: false) { handle.cancel() }
+            let report = mediaSendReport()
             Task { [mediaSends] in
                 do {
                     try await handle.join()
+                    report(nil)
                 } catch {
                     Logger.liveTimeline.error("media send ended with an error: \(error)")
+                    report(error)
                 }
                 mediaSends.finish(ticket.id)
             }
@@ -70,13 +75,18 @@ public extension LiveTimeline {
                 inReplyTo: request.inReplyTo
             )
             let itemInfos = attachments.map(Self.galleryItemInfo)
-            let handle = try timeline.sendGallery(params: params, itemInfos: itemInfos)
+            let handle = try reportingMediaStartFailure {
+                try timeline.sendGallery(params: params, itemInfos: itemInfos)
+            }
             let ticket = mediaSends.begin(filenames: filenames, isGallery: true) { handle.cancel() }
+            let report = mediaSendReport()
             Task { [mediaSends] in
                 do {
                     try await handle.join()
+                    report(nil)
                 } catch {
                     Logger.liveTimeline.error("gallery send ended with an error: \(error)")
+                    report(error)
                 }
                 mediaSends.finish(ticket.id)
             }

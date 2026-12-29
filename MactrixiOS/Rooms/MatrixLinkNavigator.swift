@@ -74,6 +74,7 @@ final class MatrixLinkNavigator {
         switch route {
         case let .open(roomId, focus):
             pendingFocus = focus
+            RoomOpenSourceHints.set(.deepLink, for: roomId)
             roomRequest = RoomOpenRequest(roomID: roomId)
         case .outside:
             guard let outsideURL = link.outsideURL(tapped: url) else {
@@ -94,6 +95,8 @@ final class MatrixLinkNavigator {
     ///   - focus: the thread message to show, or nil for the chat only.
     func open(_ chat: ChatSelection, focus: MatrixLinkEventFocus?) {
         pendingFocus = focus
+        // MATRIX-330: the room screen takes it.
+        RoomOpenSourceHints.set(.notification, for: chat.itemId)
         roomRequest = RoomOpenRequest(roomID: chat.itemId)
     }
 

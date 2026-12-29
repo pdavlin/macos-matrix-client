@@ -74,6 +74,10 @@ public extension MatrixClient {
                 }
             }
         }
+        // MATRIX-330: the end of the launch.
+        if !rooms.isEmpty {
+            AnalyticsSetup.chatListDidShowRows()
+        }
     }
 }
 
@@ -95,6 +99,16 @@ extension MatrixClient {
         case .offline: "offline"
         }
         Logger.matrixClient.info("sync state: \(name, privacy: .public)")
+        // MATRIX-330: how often is sync down or slow?
+        let now = ContinuousClock.now
+        if state != syncState || syncStateSince == nil {
+            AnalyticsRecorder.note(.syncState(
+                state: AnalyticsEvent.SyncState(state),
+                previous: syncStateSince == nil ? nil : AnalyticsEvent.SyncState(syncState),
+                msInPrevious: syncStateSince.map { (now - $0).milliseconds }
+            ))
+            syncStateSince = now
+        }
         syncState = state
         if state == .running {
             syncHasRun = true

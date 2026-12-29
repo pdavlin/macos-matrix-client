@@ -143,6 +143,8 @@ extension MatrixNotifications: @MainActor UNUserNotificationCenterDelegate {
     /// Runs the action of a notification response (MATRIX-255: a test
     /// cannot make a response).
     func perform(_ action: NotificationAction, on target: NotificationTarget) async {
+        // MATRIX-330: which notifications and actions get used?
+        AnalyticsRecorder.note(.notificationResponse(action, on: target))
         if action == .open {
             selectedRoomId = target.roomId
             return

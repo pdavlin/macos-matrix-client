@@ -165,6 +165,22 @@ final class NotificationActionLaunchTests: XCTestCase {
         XCTAssertEqual(posted, [NotificationActionRunner.Reply(text: "on my way", roomId: rooms[0])])
     }
 
+    /// MATRIX-330: an action with no scene in the foreground marks a
+    /// launch in the background; one with a scene in the foreground does
+    /// not.
+    func testAnActionWithNoForegroundSceneMarksABackgroundLaunch() async {
+        let lifecycle = SessionLifecycle(appState: AppState(), restore: { nil }, startSync: { _ in }, registerForPush: { _ in })
+        var marks = 0
+        var runner = NotificationActionRunner(session: lifecycle)
+        runner.markBackgroundLaunch = { marks += 1 }
+        runner.isSceneInForeground = { true }
+        await runner.run(NotificationAction.markAsReadIdentifier) { _ in }
+        XCTAssertEqual(marks, 0)
+        runner.isSceneInForeground = { false }
+        await runner.run(NotificationAction.markAsReadIdentifier) { _ in }
+        XCTAssertEqual(marks, 1)
+    }
+
     func testOnlyAReplyWithTextIsAReply() {
         let userInfo = NotificationTarget(roomId: rooms[0], eventId: "$e").userInfo
         XCTAssertNil(NotificationActionRunner.Reply(identifier: NotificationAction.replyIdentifier, userText: " ", userInfo: userInfo))

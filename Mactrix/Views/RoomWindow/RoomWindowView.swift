@@ -240,7 +240,10 @@ struct RoomWindowView: View {
             return
         }
 
-        windowState.selectedScreen = .joinedRoom(timeline: LiveTimeline(room: LiveRoom(matrixRoom: matrixRoom)))
+        let timeline = LiveTimeline(room: LiveRoom(matrixRoom: matrixRoom))
+        // MATRIX-330: a single-room window.
+        timeline.startVisit(source: .window)
+        windowState.selectedScreen = .joinedRoom(timeline: timeline)
         timelineClientId = clientId
     }
 

@@ -102,6 +102,8 @@ struct ChatJoinedRoom: View {
                 try await Task.sleep(for: .seconds(1))
                 Logger.viewCycle.debug("Mark room as read")
                 try await timeline.timeline?.markAsRead(receiptType: .read)
+                // MATRIX-330: once a visit.
+                timeline.noteReadOnOpen()
             } catch is CancellationError {
                 /* sleep cancelled */
             } catch {
@@ -109,6 +111,9 @@ struct ChatJoinedRoom: View {
             }
         }
         .onDisappear {
+            // MATRIX-330: the room went away, also with its window. A thread
+            // timeline has no visit.
+            timeline.endVisit()
             guard Models.TimelineReadReceiptRule.sendsFullyReadMarker(isThreadTimeline: isThreadTimeline) else { return }
             Task {
                 guard let timeline = timeline.timeline else { return }

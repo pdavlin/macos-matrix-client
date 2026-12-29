@@ -41,18 +41,21 @@ struct AppCommands: Commands {
     var newItems: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Chat") {
+                AnalyticsRecorder.noteMenuCommand(.newChat)
                 mainWindowState?.selectedScreen = .newChat(mode: .direct)
             }
             .keyboardShortcut("n", modifiers: [.command])
             .disabled(mainWindowState == nil)
 
             Button("New Group") {
+                AnalyticsRecorder.noteMenuCommand(.newGroup)
                 mainWindowState?.selectedScreen = .newChat(mode: .group)
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(mainWindowState == nil)
 
             Button("New Room with Options…") {
+                AnalyticsRecorder.noteMenuCommand(.newRoom)
                 mainWindowState?.selectedScreen = .newRoom
             }
             .disabled(mainWindowState == nil)
@@ -60,6 +63,7 @@ struct AppCommands: Commands {
             Divider()
 
             Button("New Window") {
+                AnalyticsRecorder.noteMenuCommand(.newWindow)
                 openWindow(id: "main")
             }
             .keyboardShortcut("n", modifiers: [.command, .option])
@@ -69,6 +73,7 @@ struct AppCommands: Commands {
     var newTab: some Commands {
         CommandGroup(after: .newItem) {
             Button(action: {
+                AnalyticsRecorder.noteMenuCommand(.newTab)
                 guard let currentMainWindow = NSApp.orderedWindows.first(where: { window in
                     window.identifier?.rawValue.starts(with: "main-AppWindow") ?? false
                 }) else {
@@ -95,6 +100,7 @@ struct AppCommands: Commands {
             // label or a space that shows a chat. No shortcut: the sheet
             // sends to many chats.
             Button(broadcastCommand.map { "Broadcast to \($0.filterName)…" } ?? "Broadcast…") {
+                AnalyticsRecorder.noteMenuCommand(.broadcast)
                 broadcastCommand?.open()
             }
             .disabled(broadcastCommand == nil)
@@ -105,6 +111,7 @@ struct AppCommands: Commands {
             // matches key equivalents in menu order and the Edit menu's
             // "Use Selection for Find" also takes ⌘E.
             Button(inboxCommand?.isArchived == true ? "Unarchive Chat" : "Archive Chat") {
+                AnalyticsRecorder.noteMenuCommand(inboxCommand?.isArchived == true ? .unarchive : .archive)
                 inboxCommand?.toggle()
             }
             .keyboardShortcut("e", modifiers: [.command])
@@ -113,6 +120,7 @@ struct AppCommands: Commands {
             // MATRIX-272: no shortcut yet. MATRIX-273: a Low Priority chat
             // is always muted, so Unmute Chat is off for it.
             Button(muteCommand?.isMuted == true ? "Unmute Chat" : "Mute Chat") {
+                AnalyticsRecorder.noteMenuCommand(muteCommand?.isMuted == true ? .unmute : .mute)
                 muteCommand?.toggle()
             }
             .disabled(muteCommand == nil || muteCommand?.isUnmuteBlocked == true)
@@ -126,6 +134,7 @@ struct AppCommands: Commands {
     /// lands. The shortcut belongs to the File menu item, not this button.
     static func createRoomButton(windowState: WindowState) -> some View {
         Button {
+            AnalyticsRecorder.note(.commandInvoke(command: .newChat, via: .toolbar))
             windowState.selectedScreen = .newChat(mode: .direct)
         } label: {
             Label("New Chat", systemImage: "square.and.pencil")
@@ -136,6 +145,7 @@ struct AppCommands: Commands {
     var fontSizeCommands: some Commands {
         CommandGroup(after: .toolbar) {
             Button {
+                AnalyticsRecorder.noteMenuCommand(.textBigger)
                 fontSize += 1
             } label: {
                 Text("Make Text Bigger")
@@ -144,6 +154,7 @@ struct AppCommands: Commands {
             .disabled(fontSize >= TypographyToken.maxBaseFontSize)
 
             Button {
+                AnalyticsRecorder.noteMenuCommand(.textNormal)
                 fontSize = TypographyToken.defaultBaseFontSize
             } label: {
                 Text("Make Text Normal Size")
@@ -152,6 +163,7 @@ struct AppCommands: Commands {
             .disabled(fontSize == TypographyToken.defaultBaseFontSize)
 
             Button {
+                AnalyticsRecorder.noteMenuCommand(.textSmaller)
                 fontSize -= 1
 
             } label: {

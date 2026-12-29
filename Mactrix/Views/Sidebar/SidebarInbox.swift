@@ -214,6 +214,10 @@ struct InboxMenuItems: View {
             remindAt: roomIds.first.flatMap { client?.inbox?.remindAt(of: $0) },
             isEnabled: client?.inbox != nil
         ) { action in
+            // MATRIX-330.
+            if let command = AnalyticsEvent.Command(action) {
+                AnalyticsRecorder.noteContextCommand(command)
+            }
             SidebarInbox.perform(action, roomIds: roomIds, name: name, client: client, windowState: windowState)
         }
     }

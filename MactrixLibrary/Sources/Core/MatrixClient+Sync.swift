@@ -40,6 +40,8 @@ public extension MatrixClient {
             } else {
                 try await start.buildAndRun()
             }
+            // MATRIX-330: the upload at launch.
+            connectAnalytics()
         } catch {
             // The session ended during the start, so nobody waits for it.
             guard !sessionHasEnded else {
@@ -47,6 +49,8 @@ public extension MatrixClient {
                 return
             }
             syncStartFailed = true
+            // MATRIX-330.
+            AnalyticsRecorder.note(.error(area: .sync, code: AnalyticsErrorCode(error: error)))
             throw error
         }
     }
@@ -94,6 +98,13 @@ public extension MatrixClient {
         listenerTasks.removeAll()
     }
 
+    /// The first step of a sign-out: the keychain saves (MATRIX-309) and the
+    /// analytics upload (MATRIX-330) stop.
+    private func endSessionWrites() {
+        keychainGate.endSaves()
+        disconnectAnalytics()
+    }
+
     func clearCache() async throws {
         try await liveClient().clearCaches(syncService: syncService)
     }
@@ -103,7 +114,10 @@ public extension MatrixClient {
     /// holds the session of the sign-in, and it logs out its own device on
     /// the server. It keeps its store: the next launch removes it.
     internal func endUnusedRestore() async {
+        restoreIsUnused = true
         keychainGate.end()
+        // MATRIX-330: no upload uses this session's connection.
+        disconnectAnalytics()
         do {
             try await client?.logout()
         } catch {
@@ -120,7 +134,8 @@ public extension MatrixClient {
         // MATRIX-309: no token refresh writes this session to the keychain
         // again, after the sign-out removed it or a sign-in replaced it. The
         // loads stop after the logout, which can need them on iOS.
-        keychainGate.endSaves()
+        // MATRIX-330: no upload uses the token of this session again.
+        endSessionWrites()
         Logger.matrixClient.debug("matrix client sign out")
 
         // Tear down the sync machinery BEFORE logout. Every handle below keeps

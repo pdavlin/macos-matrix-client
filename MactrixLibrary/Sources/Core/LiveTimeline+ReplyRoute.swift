@@ -51,19 +51,37 @@ public extension LiveTimeline {
     ///   - target: the reply target, or nil for a message that is no reply.
     ///   - openThreadRoot: the root of the thread that the window's thread
     ///     panel shows in this room, or nil.
+    ///   - textLength: the character count of the text, for
+    ///     `message.send` (MATRIX-330).
     /// - Returns: false if this timeline is not loaded yet, so nothing was
     ///   sent. True if the send queue has the message.
     func send(
         _ msg: RoomMessageEventContentWithoutRelation,
         replyingTo target: MatrixRustSDK.EventTimelineItem?,
-        openThreadRoot: String?
+        openThreadRoot: String?,
+        textLength: Int? = nil
     ) async throws -> Bool {
         let route = target.map { replyRoute(to: $0, openThreadRoot: openThreadRoot) }
-        guard let sendTimeline = try await sdkTimeline(for: route) else { return false }
-        if let inReplyTo = route?.inReplyTo {
-            _ = try await sendTimeline.sendReply(msg: msg, eventId: inReplyTo)
+        let kind = sendKind(on: route)
+        let sendTimeline: Timeline
+        do {
+            guard let found = try await sdkTimeline(for: route) else { return false }
+            sendTimeline = found
+            if let inReplyTo = route?.inReplyTo {
+                _ = try await sendTimeline.sendReply(msg: msg, eventId: inReplyTo)
+            } else {
+                _ = try await sendTimeline.send(msg: msg)
+            }
+        } catch {
+            noteSendFailed(kind: kind, error: error)
+            throw error
+        }
+        // MATRIX-330: the echo of a send on this timeline gives the
+        // acknowledgement. A thread timeline of `threadReplies` is not seen.
+        if sendTimeline === timeline {
+            noteQueuedSend(kind: kind, length: textLength)
         } else {
-            _ = try await sendTimeline.send(msg: msg)
+            noteSend(kind: kind, length: textLength, msToAck: nil)
         }
         ownMessageQueued(on: route)
         return true

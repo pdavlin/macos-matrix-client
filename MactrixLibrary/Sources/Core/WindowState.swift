@@ -39,8 +39,12 @@ public enum SelectedScreen {
 @MainActor @Observable
 public final class WindowState {
     public var selectedScreen: SelectedScreen = .none {
+        willSet { endAnalyticsVisit(entering: newValue) }
         didSet { applyPendingEventFocus() }
     }
+
+    /// MATRIX-330: how the user asked for the selection, for `room.open`.
+    @ObservationIgnored var analyticsOpen: (selection: ChatSelection?, source: AnalyticsEvent.RoomOpenSource)?
 
     /// The event a Matrix link asked this window to show (MATRIX-203), or
     /// nil. It waits until the window shows the event's room: the room's
@@ -197,6 +201,7 @@ public final class WindowState {
     /// (MATRIX-188, `ComposerFocusRule`). A source that does not ask drops
     /// an older request.
     public func open(_ selection: ChatSelection?, from source: ChatOpenSource) {
+        analyticsOpen = (selection, AnalyticsEvent.RoomOpenSource(source))
         if source != .link {
             pendingEventFocus = nil
         }
@@ -409,6 +414,7 @@ extension WindowState: @MainActor RawRepresentable {
     /// Puts a saved state in the window. The IDs are not checked here: see
     /// `WindowStateSnapshot`.
     public func restore(_ snapshot: WindowStateSnapshot) {
+        analyticsOpen = (snapshot.chatSelection, .restore)
         chatSelection = snapshot.chatSelection
         inspectorVisible = snapshot.inspectorVisible
         sidebarSections = snapshot.sidebarSections

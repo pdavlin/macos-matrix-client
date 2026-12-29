@@ -1,6 +1,7 @@
 import Core
 import Models
 import OSLog
+import UIKit
 import UserNotifications
 
 /// MATRIX-255: runs a notification action (Reply, Mark as Read, Unfollow
@@ -54,6 +55,17 @@ struct NotificationActionRunner {
     /// Posts "Reply not sent". A test replaces it.
     var postReplyNotSent: @MainActor (Reply) async -> Void = { await MatrixNotifications.postReplyNotSent($0.text, roomId: $0.roomId) }
 
+    /// MATRIX-330: whether a scene is in the foreground. A test replaces it.
+    var isSceneInForeground: @MainActor () -> Bool = {
+        UIApplication.shared.connectedScenes.contains { scene in
+            scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive
+        }
+    }
+
+    /// MATRIX-330: marks a launch in the background, so that `app.launch`
+    /// times from the first activation. A test replaces it.
+    var markBackgroundLaunch: @MainActor () -> Void = { AnalyticsSetup.launchStartsAtActivation() }
+
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "io.davlin.matrixclient.ios", category: "push")
 
     /// Runs `action` with the session's notifications, or logs that there
@@ -64,6 +76,12 @@ struct NotificationActionRunner {
     ///   - reply: the typed reply of a Reply action, or nil.
     ///   - action: the action.
     func run(_ name: String, reply: Reply? = nil, _ action: @escaping @MainActor (MatrixNotifications) async -> Void) async {
+        // MATRIX-330: an action with no scene in the foreground is a launch
+        // (or a wake) in the background. Before any activation, the launch
+        // time then starts at the first activation.
+        if !isSceneInForeground() {
+            markBackgroundLaunch()
+        }
         let session = session
         let postReplyNotSent = postReplyNotSent
         let work = Task {
@@ -76,6 +94,9 @@ struct NotificationActionRunner {
             work.cancel()
         }
         await work.value
+        // MATRIX-330: the action's events go to the store before iOS can
+        // suspend the app. A launch in the background has no other write.
+        AnalyticsRecorder.shared.flushAndWait()
         backgroundTask.end()
     }
 

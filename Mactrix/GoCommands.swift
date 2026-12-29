@@ -51,6 +51,7 @@ struct GoCommands: Commands {
         CommandMenu("Go") {
             Button("Quick Open…") {
                 // ⌘K again closes the switcher.
+                AnalyticsRecorder.noteMenuCommand(.quickOpen)
                 quickSwitcherPresented?.toggle()
             }
             .keyboardShortcut("k", modifiers: [.command])
@@ -59,6 +60,7 @@ struct GoCommands: Commands {
             // MATRIX-208: ⇧⌘B, Beeper's and Safari's key for bookmarks.
             // Again closes the list.
             Button("Bookmarks") {
+                AnalyticsRecorder.noteMenuCommand(.bookmarks)
                 bookmarksPresented?.toggle()
             }
             .keyboardShortcut("b", modifiers: [.command, .shift])
@@ -67,12 +69,14 @@ struct GoCommands: Commands {
             Divider()
 
             Button("Next Chat") {
+                AnalyticsRecorder.noteMenuCommand(.nextChat)
                 open(navigation?.nextChat)
             }
             .keyboardShortcut("]", modifiers: [.command])
             .disabled(navigation?.nextChat == nil)
 
             Button("Previous Chat") {
+                AnalyticsRecorder.noteMenuCommand(.previousChat)
                 open(navigation?.previousChat)
             }
             .keyboardShortcut("[", modifiers: [.command])
@@ -80,6 +84,7 @@ struct GoCommands: Commands {
 
             // MATRIX-223: ⌘U, Beeper's key.
             Button("Next Unread Chat") {
+                AnalyticsRecorder.noteMenuCommand(.nextUnreadChat)
                 open(navigation?.nextUnreadChat)
             }
             .keyboardShortcut("u", modifiers: [.command])
@@ -93,12 +98,14 @@ struct GoCommands: Commands {
             // as "}". SwiftUI passes `"]"` + Shift through unchanged, and an
             // item bound that way never fires on a US layout.
             Button("Next Space or Label") {
+                AnalyticsRecorder.noteMenuCommand(.nextRailItem)
                 select(navigation?.nextRailItem)
             }
             .keyboardShortcut("}", modifiers: [.command])
             .disabled(navigation?.nextRailItem == nil)
 
             Button("Previous Space or Label") {
+                AnalyticsRecorder.noteMenuCommand(.previousRailItem)
                 select(navigation?.previousRailItem)
             }
             .keyboardShortcut("{", modifiers: [.command])
@@ -111,6 +118,8 @@ struct GoCommands: Commands {
 
             ForEach(Array(railShortcuts.enumerated()), id: \.offset) { index, item in
                 Button(item.name) {
+                    // MATRIX-330: never the item's name.
+                    AnalyticsRecorder.noteMenuCommand(.railItem)
                     select(item.filter)
                 }
                 .keyboardShortcut(Self.digitKey(forShortcutAt: index), modifiers: [.command])

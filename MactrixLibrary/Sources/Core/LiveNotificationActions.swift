@@ -62,7 +62,7 @@ final class LiveNotificationActions: NotificationActionPerformer {
     }
 
     func markAsRead(roomIds: [String]) async {
-        await client?.markAsRead(roomIds: roomIds)
+        await client?.markAsRead(roomIds: roomIds, source: .notification)
     }
 
     /// MATRIX-255, MATRIX-326: the receipt on the notified event, after

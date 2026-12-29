@@ -196,11 +196,19 @@ public final class ScheduledMessagesModel {
             throw .other(String(describing: error))
         }
 
-        let delayId = try await transport.scheduleMessage(
-            roomId: roomId,
-            contentJSON: contentJSON,
-            delayMs: UInt64((delay * 1000).rounded())
-        )
+        let started = ContinuousClock.now
+        let delayId: String
+        do {
+            delayId = try await transport.scheduleMessage(
+                roomId: roomId,
+                contentJSON: contentJSON,
+                delayMs: UInt64((delay * 1000).rounded())
+            )
+        } catch {
+            let reason = AnalyticsErrorCode(error: error)
+            AnalyticsRecorder.note(.messageSendFailed(roomID: AnalyticsID(roomId), kind: .sendLater, reason: reason))
+            throw error
+        }
         let message = ScheduledMessage(delayId: delayId, roomId: roomId, sendAt: sendAt)
         guard await mutate({ $0.add(message) }).value else {
             Logger.scheduled.error("registry write failed; cancelling delayed event \(delayId, privacy: .public)")
@@ -214,6 +222,13 @@ public final class ScheduledMessagesModel {
         previewStore.set(text, for: delayId, sendAt: sendAt)
         syncPreviews()
         Logger.scheduled.info("scheduled message \(delayId, privacy: .public) in \(roomId, privacy: .public)")
+        // MATRIX-330: the server has the delayed event.
+        AnalyticsRecorder.note(.messageSend(
+            roomID: AnalyticsID(roomId),
+            kind: .sendLater,
+            length: text.count,
+            msToAck: (ContinuousClock.now - started).milliseconds
+        ))
         return message
     }
 

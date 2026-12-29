@@ -43,7 +43,10 @@ struct MessageCommands: Commands {
             Divider()
             UI.MessageActionMenu(
                 items: target?.editMenuItems ?? MessageActionModel.items(for: nil, on: .editMenu),
-                perform: { action in target?.perform(action) }
+                perform: { action in
+                    AnalyticsRecorder.noteMenuCommand(AnalyticsEvent.Command(action))
+                    target?.perform(action)
+                }
             )
         }
     }

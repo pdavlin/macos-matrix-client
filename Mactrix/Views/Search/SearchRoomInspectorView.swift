@@ -1,5 +1,6 @@
 import Core
 import MatrixRustSDK
+import Models
 import OSLog
 import SwiftUI
 import UI
@@ -42,6 +43,11 @@ struct SearchRoomInspectorView: View {
         }
         .onChange(of: roomListSelection) { _, selectedRoom in
             guard let selectedRoom else { return }
+            // MATRIX-330.
+            if let index = roomSearch?.rooms.firstIndex(where: { $0.roomId == selectedRoom }) {
+                AnalyticsRecorder.note(.searchOpenResult(index: index))
+            }
+            windowState.noteOpenSource(.search, for: .room(selectedRoom))
             windowState.selectedRoomId = selectedRoom
         }
         .task(id: windowState.searchQuery) {
@@ -66,7 +72,15 @@ struct SearchRoomInspectorView: View {
 
                 try await Task.sleep(for: .milliseconds(500))
 
+                let started = ContinuousClock.now
                 try await roomSearch.search(query: windowState.searchQuery)
+                // MATRIX-330: the query's length only, never its text.
+                AnalyticsRecorder.note(.searchRun(
+                    surface: .roomSearch,
+                    queryLength: windowState.searchQuery.count,
+                    results: roomSearch.rooms.count,
+                    ms: (ContinuousClock.now - started).milliseconds
+                ))
             } catch is CancellationError {
                 /* search cancelled */
             } catch {

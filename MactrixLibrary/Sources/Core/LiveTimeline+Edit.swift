@@ -120,7 +120,16 @@ public extension LiveTimeline {
                 : MatrixRustSDK.Mentions(userIds: mentionedUserIds, room: false)
             newContent = .mediaCaption(caption: text, formattedCaption: nil, mentions: mentions)
         }
-        try await timeline.edit(eventOrTransactionId: target.itemId, newContent: newContent)
+        let started = ContinuousClock.now
+        do {
+            try await timeline.edit(eventOrTransactionId: target.itemId, newContent: newContent)
+        } catch {
+            noteSendFailed(kind: .edit, error: error)
+            throw error
+        }
         Logger.liveTimeline.info("edited \(target.id)")
+        // MATRIX-330: the call returns when the send queue has the edit.
+        noteSend(kind: .edit, msToAck: (ContinuousClock.now - started).milliseconds, countsInVisit: false)
+        AnalyticsRecorder.note(.messageEditOwn(roomID: analyticsRoomID, secondsSinceSend: secondsSinceSend(of: target.itemId)))
     }
 }

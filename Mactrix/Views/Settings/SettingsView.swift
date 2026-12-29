@@ -34,6 +34,12 @@ struct SettingsView: View {
             Tab("Sessions", systemImage: "desktopcomputer.and.macbook") {
                 SessionsSettingsView()
             }
+            // MATRIX-330.
+            Tab("Usage Data", systemImage: "chart.bar.xaxis") {
+                Form {
+                    UsageDataSettingsSection()
+                }
+            }
         }
         .scenePadding()
         .frame(maxWidth: 450, minHeight: 200)

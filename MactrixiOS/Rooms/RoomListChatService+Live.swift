@@ -39,7 +39,7 @@ extension RoomListChatService {
     @MainActor
     static func run(_ request: RoomListActionRequest, on client: MatrixClient) async -> [String] {
         let tasks = request.roomIDs.map { roomID in
-            Task { await run(request.action, roomID: roomID, on: client) }
+            Task { await run(request.action, roomID: roomID, readSource: readSource(of: request), on: client) }
         }
         var failed: [String] = []
         for task in tasks {
@@ -48,12 +48,26 @@ extension RoomListChatService {
         return failed
     }
 
+    /// MATRIX-330: the source of `read.mark`.
+    private static func readSource(of request: RoomListActionRequest) -> AnalyticsEvent.ReadSource? {
+        switch request.via {
+        case .swipe: .swipe
+        case nil: nil
+        default: .menu
+        }
+    }
+
     @MainActor
-    private static func run(_ action: RoomListAction, roomID: String, on client: MatrixClient) async -> [String] {
+    private static func run(
+        _ action: RoomListAction,
+        roomID: String,
+        readSource: AnalyticsEvent.ReadSource?,
+        on client: MatrixClient
+    ) async -> [String] {
         switch action {
         case .inbox: [roomID]
-        case .markAsRead: await client.markAsRead(roomIds: [roomID])
-        case .markAsUnread: await client.markAsUnread(roomIds: [roomID])
+        case .markAsRead: await client.markAsRead(roomIds: [roomID], source: readSource)
+        case .markAsUnread: await client.markAsUnread(roomIds: [roomID], source: readSource)
         case .mute: await client.setMuted(true, roomIds: [roomID])
         case .unmute: await client.setMuted(false, roomIds: [roomID])
         case .favourite: await setFavourite(roomID: roomID, on: client)

@@ -69,7 +69,12 @@ final class LiveComposerTarget: ComposerTarget {
 
     func send(body: String) async throws {
         let msg = messageEventContentFromMarkdown(md: body)
-        guard try await timeline.send(msg, replyingTo: timeline.sendReplyTo, openThreadRoot: Self.openThreadRoot) else {
+        guard try await timeline.send(
+            msg,
+            replyingTo: timeline.sendReplyTo,
+            openThreadRoot: Self.openThreadRoot,
+            textLength: body.count
+        ) else {
             throw TimelineNotReadyError()
         }
         // Enqueued: the send queue owns it from here.

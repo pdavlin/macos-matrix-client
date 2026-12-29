@@ -43,6 +43,7 @@ struct MergedChatContextMenu: View {
         let memberRoomIds = merged.merge.rooms
 
         Button {
+            AnalyticsRecorder.noteContextCommand(.editMergedChat)
             windowState.mergeEditor = .edit(mergedChatId: merged.id)
         } label: {
             Label("Edit Merged Chat…", systemImage: "pencil")
@@ -51,6 +52,7 @@ struct MergedChatContextMenu: View {
 
         // No confirmation: merging again undoes it.
         Button {
+            AnalyticsRecorder.noteContextCommand(.unmerge)
             Task {
                 let outcome = await mergedChats?.unmerge(merged.id)
                 if outcome != .saved {
@@ -65,9 +67,10 @@ struct MergedChatContextMenu: View {
         Divider()
 
         Button {
+            AnalyticsRecorder.noteContextCommand(.markRead)
             // MATRIX-222: on the open chat, the next chat opens.
             SidebarInbox.openNextChat(ifOpenChatIn: memberRoomIds, client: appState.matrixClient, windowState: windowState)
-            Task { await appState.matrixClient?.markAsRead(roomIds: memberRoomIds) }
+            Task { await appState.matrixClient?.markAsRead(roomIds: memberRoomIds, source: .menu) }
         } label: {
             Text("Mark as Read")
         }
@@ -77,6 +80,7 @@ struct MergedChatContextMenu: View {
         // changes every member.
         let favourite = MergedChatFavouriteToggle(merged: merged)
         Button {
+            AnalyticsRecorder.noteContextCommand(favourite.isFavourite ? .favourite : .unfavourite)
             Task { await appState.matrixClient?.setFavourite(favourite.isFavourite, roomIds: favourite.roomIds) }
         } label: {
             Label(favourite.title, systemImage: favourite.systemImage)
@@ -87,6 +91,7 @@ struct MergedChatContextMenu: View {
         // skips the Low Priority members (`MatrixClient.setMuted`).
         let isUnmuteBlocked = isMuted && appState.matrixClient?.isLowPriority(roomIds: memberRoomIds) == true
         Button {
+            AnalyticsRecorder.noteContextCommand(isMuted ? .unmute : .mute)
             SidebarMute.setMuted(
                 !isMuted,
                 roomIds: memberRoomIds,

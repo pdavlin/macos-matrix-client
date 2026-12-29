@@ -141,12 +141,12 @@ public extension MatrixClient {
         await withTaskGroup(of: [String].self) { tasks in
             for _ in 0 ..< Self.mostRoomsReadAtOneTime {
                 guard let roomId = waiting.next() else { break }
-                tasks.addTask { await self.markAsRead(roomIds: [roomId]) }
+                tasks.addTask { await self.markAsRead(roomIds: [roomId], source: .rail) }
             }
             for await rooms in tasks {
                 failed.formUnion(rooms)
                 if let roomId = waiting.next() {
-                    tasks.addTask { await self.markAsRead(roomIds: [roomId]) }
+                    tasks.addTask { await self.markAsRead(roomIds: [roomId], source: .rail) }
                 }
             }
         }

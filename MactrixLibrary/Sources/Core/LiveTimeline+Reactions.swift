@@ -56,12 +56,18 @@ public extension LiveTimeline {
             Logger.liveTimeline.error("toggle reaction: the timeline has not loaded")
             return
         }
+        let started = ContinuousClock.now
         do {
             let reactionWasAdded = try await timeline.toggleReaction(itemId: itemId, key: key)
             Logger.liveTimeline.debug("reaction \(reactionWasAdded ? "added" : "removed"): \(key)")
             client?.recordReactionToggle(key, inRoom: room.id, wasAdded: reactionWasAdded)
+            // MATRIX-330: a removed reaction is no send.
+            if reactionWasAdded {
+                noteSend(kind: .reaction, msToAck: (ContinuousClock.now - started).milliseconds, countsInVisit: false)
+            }
         } catch {
             Logger.liveTimeline.error("failed to toggle reaction: \(String(describing: error), privacy: .public)")
+            noteSendFailed(kind: .reaction, error: error)
         }
     }
 }

@@ -13,6 +13,9 @@ public final class LiveTimeline {
     public var timeline: Timeline?
 
     @ObservationIgnored private var timelineHandle: TaskHandle?
+    // MATRIX-330: the visit of this timeline on screen, and the own sends that wait for an answer.
+    @ObservationIgnored var analyticsVisit: AnalyticsRoomVisit?
+    @ObservationIgnored var sendAcks = AnalyticsSendAckTracker()
     @ObservationIgnored private var paginateHandle: TaskHandle?
 
     public var scrollPosition = ScrollPosition(idType: TimelineGroup.ID.self, edge: .bottom)
@@ -152,8 +155,7 @@ public final class LiveTimeline {
             do {
                 try await configureTimeline()
             } catch {
-                Logger.liveTimeline.error("failed to configure timeline: \(String(describing: error), privacy: .public)")
-                self.errorMessage = error.localizedDescription
+                self.configureFailed(error)
             }
         }
     }
@@ -169,8 +171,7 @@ public final class LiveTimeline {
             do {
                 try await configureTimeline(threadId: threadId)
             } catch {
-                Logger.liveTimeline.error("failed to configure timeline: \(String(describing: error), privacy: .public)")
-                self.errorMessage = error.localizedDescription
+                self.configureFailed(error)
             }
         }
     }
@@ -275,17 +276,20 @@ public final class LiveTimeline {
         if ownsStatus {
             paginating = .paginating
         }
+        let started = ContinuousClock.now
         do {
             let hitStart = try await timeline?.paginateBackwards(numEvents: 100)
             if ownsStatus {
                 paginating = .idle(hitTimelineStart: hitStart ?? false)
             }
+            noteBackPagination(since: started, result: hitStart == true ? .end : .ok)
         } catch {
             if ownsStatus {
                 paginating = .idle(hitTimelineStart: false)
             }
             Logger.liveTimeline.error("failed to fetch older messages: \(String(describing: error), privacy: .public)")
             paginationFailure = error.localizedDescription
+            noteBackPagination(since: started, result: .error)
         }
     }
 
@@ -381,6 +385,7 @@ extension LiveTimeline {
         noteOwnReactionMark()
         // MATRIX-261: the own-root rule.
         noteOwnRootReplies()
+        noteTimelineChangesForAnalytics()
     }
 
     /// Applies one SDK diff to the SDK-ordered array and mirrors it onto the

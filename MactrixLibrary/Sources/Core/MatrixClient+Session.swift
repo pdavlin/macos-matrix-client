@@ -341,7 +341,8 @@ public extension MatrixClient {
         keeping storeID: String,
         in parents: [URL] = [SessionStorageLocation.roots.data, SessionStorageLocation.roots.caches]
     ) {
-        let kept = storesOfSignIns.union([storeID])
+        // MATRIX-330: the analytics store is in the same folder on the Mac.
+        let kept = storesOfSignIns.union([storeID, AnalyticsSetup.folderName])
         for parent in parents {
             for orphan in SessionStores.orphanedDirectories(in: parent, keeping: kept) {
                 do {

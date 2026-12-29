@@ -252,11 +252,15 @@ public extension MatrixClient {
     /// cannot clear that count. The SDK fix clears it. Round does not work
     /// around it.
     ///
-    /// - Parameter roomIds: the rooms.
+    /// - Parameters:
+    ///   - roomIds: the rooms.
+    ///   - source: where the user asked, for `read.mark` (MATRIX-330). Nil
+    ///     records no event.
     /// - Returns: The rooms that did not change because of a failure
     ///   (MATRIX-305). A skipped room is not one.
     @discardableResult
-    func markAsRead(roomIds: [String]) async -> [String] {
+    func markAsRead(roomIds: [String], source: AnalyticsEvent.ReadSource? = nil) async -> [String] {
+        noteReadMark(.read, roomIds: roomIds, source: source)
         // One client for all the waits: a sign-out sets `client` to nil.
         guard let client else { return roomIds }
         var failed: [String] = []
@@ -272,6 +276,7 @@ public extension MatrixClient {
                 Logger.mergedChats.error(
                     "failed to mark \(roomId, privacy: .public) as read: \(String(describing: error), privacy: .public)"
                 )
+                AnalyticsRecorder.note(.error(area: .room, code: AnalyticsErrorCode(error: error)))
                 failed.append(roomId)
             }
         }
@@ -373,12 +378,16 @@ public extension MatrixClient {
     /// does. Rooms the client does not know are skipped. A failure is logged
     /// and the other rooms still change.
     ///
-    /// - Parameter roomIds: the rooms. For a merged chat, its newest member
-    ///   only: one flag makes the merged row unread.
+    /// - Parameters:
+    ///   - roomIds: the rooms. For a merged chat, its newest member only:
+    ///     one flag makes the merged row unread.
+    ///   - source: where the user asked, for `read.mark` (MATRIX-330). Nil
+    ///     records no event.
     /// - Returns: The rooms that did not change because of a failure
     ///   (MATRIX-305). A skipped room is not one.
     @discardableResult
-    func markAsUnread(roomIds: [String]) async -> [String] {
+    func markAsUnread(roomIds: [String], source: AnalyticsEvent.ReadSource? = nil) async -> [String] {
+        noteReadMark(.unread, roomIds: roomIds, source: source)
         // One client for all the waits: a sign-out sets `client` to nil.
         guard let client else { return roomIds }
         var failed: [String] = []
@@ -391,6 +400,7 @@ public extension MatrixClient {
                 Logger.mergedChats.error(
                     "failed to mark \(roomId, privacy: .public) as unread: \(String(describing: error), privacy: .public)"
                 )
+                AnalyticsRecorder.note(.error(area: .room, code: AnalyticsErrorCode(error: error)))
                 failed.append(roomId)
             }
         }
