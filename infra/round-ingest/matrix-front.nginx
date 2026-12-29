@@ -1,0 +1,32 @@
+# Front for https://davlin-matrix.exe.xyz (MATRIX-90): the exe.dev proxy
+# targets this port. The push path goes to Sygnal, everything else to Synapse.
+server {
+    listen 8080;
+    listen [::]:8080;
+    server_name _;
+
+    client_max_body_size 50M;
+    proxy_http_version 1.1;
+    proxy_read_timeout 180s;
+    proxy_send_timeout 180s;
+    proxy_buffering off;
+    proxy_request_buffering off;
+
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
+
+    location /_matrix/push/ {
+        proxy_pass http://127.0.0.1:5000;
+    }
+
+    # MATRIX-329: Round's usage events and feedback (round-ingest).
+    location /round/ {
+        proxy_pass http://127.0.0.1:8090;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8008;
+    }
+}

@@ -1,0 +1,32 @@
+name: round-ingest - Go tests
+
+# MATRIX-329: the server-side service in infra/round-ingest. Unit tests only
+# (an in-memory store); the Postgres test skips without a database.
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "infra/round-ingest/**"
+      - ".github/workflows/round-ingest.yml"
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - "infra/round-ingest/**"
+      - ".github/workflows/round-ingest.yml"
+
+jobs:
+  test:
+    name: go vet and go test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: infra/round-ingest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: infra/round-ingest/go.mod
+          cache-dependency-path: infra/round-ingest/go.sum
+      - run: go vet ./...
+      - run: go test -race ./...

@@ -1,0 +1,39 @@
+# /etc/systemd/system/round-ingest.service on davlin-matrix (MATRIX-329).
+# Install steps: README.md in this folder.
+[Unit]
+Description=round-ingest: Round usage events and in-app feedback
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=round-ingest
+Group=round-ingest
+# root:round-ingest 0640. LISTEN_ADDR in it is 127.0.0.1:8090; nginx
+# (matrix-front) sends /round/ here.
+EnvironmentFile=/etc/round-ingest/env
+ExecStart=/usr/local/bin/round-ingest
+Restart=on-failure
+RestartSec=5
+
+# /var/lib/round-ingest (screenshots/ under it), owned by round-ingest.
+StateDirectory=round-ingest
+StateDirectoryMode=0750
+UMask=0027
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

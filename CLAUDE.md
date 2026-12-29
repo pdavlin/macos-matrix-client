@@ -66,6 +66,7 @@ The references are in `MactrixiOSTests/__Snapshots__/`. They hold for one iOS ve
 Stories live in Plane. Coordinates (base URL, workspace/project UUIDs, state map) are in `.plane.local.md` at the repo root — gitignored, read it first. The API key is the `PLANE_API_KEY` env var (set via `.claude/settings.local.json`); pass it as the `X-API-Key` header. Never print or commit the key.
 
 Workflow (orchestrator-only: in multi-agent sessions, ONLY the main session calls the Plane API; subagents never touch Plane or read its key — they report back and the orchestrator updates the board):
+- The round-ingest service on davlin-matrix (MATRIX-329, `infra/round-ingest/`) creates Plane issues for in-app feedback, server-side, with its own copy of the key in `/etc/round-ingest/env`. This does not change the rule: agents still never call Plane.
 - Stories in Plane are self-contained: the description carries the full story text (all steps, outputs, sequencing, known findings, and the definition of done), not a summary plus a pointer. Update the description when the story's scope or known facts change.
 - On starting a story: PATCH the issue to the "In Progress" state AND post a start-of-work comment: who picked it up (which session/agent), the planned approach, and any known blocker.
 - On tests green: move to "Review". Move an issue to "Done" once it is merged and verified (delegated by Patrick, 2026-11-11). An issue that waits on Patrick's smoke test or his usability or feature input stays in "Review", assigned to him.
