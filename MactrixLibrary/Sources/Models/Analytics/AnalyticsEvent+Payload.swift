@@ -21,6 +21,7 @@ public extension AnalyticsEvent {
         case notificationOpen = "notification.open"
         case notificationAction = "notification.action"
         case error = "app.error"
+        case feedbackSent = "feedback.sent"
     }
 
     var name: Name {
@@ -43,6 +44,7 @@ public extension AnalyticsEvent {
         case .notificationOpen: .notificationOpen
         case .notificationAction: .notificationAction
         case .error: .error
+        case .feedbackSent: .feedbackSent
         }
     }
 
@@ -111,6 +113,8 @@ public extension AnalyticsEvent {
             ["action": .raw(action)]
         case let .error(area, code):
             ["area": .raw(area), "code": .string(code.rawValue)]
+        case let .feedbackSent(hasScreenshot, length):
+            ["has_screenshot": .bool(hasScreenshot), "length": .int(length)]
         default:
             [:]
         }

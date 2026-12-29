@@ -32,6 +32,7 @@ struct AnalyticsEventTests {
         case .notificationOpen: .notificationOpen(roomID: room, kind: .threadReply)
         case .notificationAction: .notificationAction(action: .markRead)
         case .error: .error(area: .decryption, code: AnalyticsErrorCode(UnableToDecryptCause.unknownDevice))
+        case .feedbackSent: .feedbackSent(hasScreenshot: true, length: 120)
         }
     }
 

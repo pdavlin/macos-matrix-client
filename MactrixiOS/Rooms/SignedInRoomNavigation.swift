@@ -93,6 +93,8 @@ struct SignedInRoomNavigation: View {
     @State private var directory: QuickSwitcherRoomDirectory?
     /// How the actions of the list and of the drawer ended.
     @State private var actionRunner = RoomListActionRunner()
+    /// The scene's window, for the feedback form (MATRIX-331).
+    @State private var window = WeakWindow()
 
     var body: some View {
         let imageLoader = RoomListImageLoader(matrixClient: matrixClient)
@@ -137,6 +139,9 @@ struct SignedInRoomNavigation: View {
         .environment(\.inAppMessageScene, inAppMessages)
         .environment(\.matrixLinkNavigator, linkNavigator)
         .environment(\.openURL, linkNavigator.openURLAction)
+        // MATRIX-331: the Settings row and a shake in this scene's window
+        // open the feedback form.
+        .modifier(FeedbackOpening(window: window) { sendFeedback() })
         .onChange(of: sentURL, initial: true) {
             guard let sentURL else { return }
             self.sentURL = nil
@@ -443,5 +448,46 @@ private extension ScenePhase {
         case .background: .background
         @unknown default: .inactive
         }
+    }
+}
+
+/// MATRIX-331: the feedback form of the scene.
+extension SignedInRoomNavigation {
+    /// Opens the feedback form over the screen in front (MATRIX-331).
+    private func sendFeedback() {
+        guard let window = window.window, let account = matrixClient.feedbackAccount else { return }
+        FeedbackPresenter.present(in: window, context: feedbackContext(in: window), account: account)
+    }
+
+    /// What the scene shows: the screen of the in-app banner's rule, the
+    /// list filter and rail, the size class, and the sync state.
+    private func feedbackContext(in window: UIWindow) -> FeedbackContext {
+        let screen: FeedbackContext.Screen
+        var roomID: String?
+        var threadRootID: String?
+        switch inAppMessages.screen {
+        case .chatList:
+            screen = .chatList
+        case let .chat(.room(id)):
+            screen = .room
+            roomID = id
+        case .chat(.merged):
+            screen = .mergedChat
+        case let .thread(roomId, rootEventId):
+            screen = .thread
+            roomID = roomId
+            threadRootID = rootEventId
+        case .settings:
+            screen = .settings
+        }
+        return FeedbackContext(
+            screen: screen,
+            roomID: roomID.map(AnalyticsID.init),
+            threadRootID: threadRootID.map(AnalyticsID.init),
+            filter: ChatListFilter.iosChoice(restoring: storedFilter),
+            rail: railSelection,
+            sizeClass: window.traitCollection.horizontalSizeClass == .compact ? .compact : .regular,
+            syncState: matrixClient.feedbackSyncState
+        )
     }
 }

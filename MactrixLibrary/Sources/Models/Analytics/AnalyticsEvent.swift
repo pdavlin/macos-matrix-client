@@ -67,6 +67,10 @@ public enum AnalyticsEvent: Equatable, Sendable {
     /// What fails? The story names this `error`; the ingest API needs a dot
     /// in each name, so it is `app.error`.
     case error(area: ErrorArea, code: AnalyticsErrorCode)
+    /// How often does the user send feedback, and with what (MATRIX-331)?
+    /// `length` is the text's count of Unicode code points, never the
+    /// text. The server took the feedback (201 or 202).
+    case feedbackSent(hasScreenshot: Bool, length: Int)
 }
 
 // MARK: - Enumerated props

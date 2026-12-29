@@ -20,6 +20,8 @@ public extension AnalyticsEvent {
         case textBigger = "text_bigger"
         case textNormal = "text_normal"
         case textSmaller = "text_smaller"
+        // Help menu (MATRIX-331).
+        case sendFeedback = "send_feedback"
         // Go menu.
         case quickOpen = "quick_open"
         case bookmarks

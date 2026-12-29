@@ -10,6 +10,12 @@ import SQLite3
 /// attach the last 200 (MATRIX-331). An event that is not uploaded stays 30
 /// days. An event that the server refused (400) is deleted.
 ///
+/// The `feedback_outbox` table (MATRIX-331) keeps each feedback report from
+/// before its first post until the server takes it, so that no feedback is
+/// lost. `prune` never touches it. The switch-off deletes the events only,
+/// and the file only when the outbox is empty
+/// (`AnalyticsStoreQueue.deleteStore`).
+///
 /// Each event keeps the user of the session that recorded it (an MXID,
 /// which the content rule allows), so that only that user's token uploads
 /// it. An event recorded with no session gets the next user that connects.
@@ -58,12 +64,22 @@ public final class AnalyticsStore {
             );
             CREATE INDEX IF NOT EXISTS events_by_state ON events (uploaded_at, user_id, ts);
             CREATE INDEX IF NOT EXISTS events_by_time ON events (ts);
+            CREATE TABLE IF NOT EXISTS feedback_outbox (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                body BLOB NOT NULL,
+                refused_status INTEGER
+            );
             PRAGMA user_version = \(Self.schemaVersion);
             """,
             step: "schema"
         )
     }
 
+    /// MATRIX-331 adds the `feedback_outbox` table with `IF NOT EXISTS`
+    /// and keeps the version: a higher version would drop the events of a
+    /// store of MATRIX-330.
     static let schemaVersion: Int32 = 1
 
     private func userVersion() throws -> Int32 {
@@ -309,5 +325,97 @@ public final class AnalyticsStore {
     private func text(_ statement: OpaquePointer?, _ column: Int32) -> String {
         guard let pointer = sqlite3_column_text(statement, column) else { return "" }
         return String(cString: pointer)
+    }
+}
+
+extension AnalyticsStore {
+    /// Removes every event and compacts the file, so that no deleted row
+    /// stays in the file's free pages. The outbox stays.
+    func deleteEvents() throws {
+        try execute("DELETE FROM events; VACUUM;", step: "delete events")
+    }
+
+    // MARK: - Feedback outbox (MATRIX-331)
+
+    /// Adds a report, or replaces the row of its ID.
+    func saveFeedback(_ row: FeedbackOutboxRow) throws {
+        let statement = try prepare(
+            "INSERT OR REPLACE INTO feedback_outbox (id, user_id, created_at, body, refused_status) VALUES (?, ?, ?, ?, ?)",
+            step: "save feedback"
+        )
+        defer { sqlite3_finalize(statement) }
+        bind(row.id.uuidString.lowercased(), at: 1, in: statement)
+        bind(row.userID, at: 2, in: statement)
+        sqlite3_bind_int64(statement, 3, row.createdAt)
+        bindBlob(row.body, at: 4, in: statement)
+        if let status = row.refusedStatus {
+            sqlite3_bind_int64(statement, 5, Int64(status))
+        } else {
+            sqlite3_bind_null(statement, 5)
+        }
+        try stepDone(statement, step: "save feedback")
+    }
+
+    /// The reports of `userID`, oldest first: those that wait for a post,
+    /// or those that the server refused.
+    func feedback(userID: String, refused: Bool) throws -> [FeedbackOutboxRow] {
+        let condition = refused ? "refused_status IS NOT NULL" : "refused_status IS NULL"
+        let statement = try prepare(
+            """
+            SELECT id, user_id, created_at, body, refused_status FROM feedback_outbox
+            WHERE user_id = ? AND \(condition) ORDER BY created_at, rowid
+            """,
+            step: "read feedback"
+        )
+        defer { sqlite3_finalize(statement) }
+        bind(userID, at: 1, in: statement)
+        var rows: [FeedbackOutboxRow] = []
+        while true {
+            let code = sqlite3_step(statement)
+            if code == SQLITE_DONE { break }
+            guard code == SQLITE_ROW else { throw Failure(code: code, step: "read feedback") }
+            guard let id = UUID(uuidString: text(statement, 0)) else { continue }
+            let count = Int(sqlite3_column_bytes(statement, 3))
+            let body = sqlite3_column_blob(statement, 3).map { Data(bytes: $0, count: count) } ?? Data()
+            let status = sqlite3_column_type(statement, 4) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(statement, 4))
+            rows.append(FeedbackOutboxRow(
+                id: id,
+                userID: text(statement, 1),
+                createdAt: sqlite3_column_int64(statement, 2),
+                body: body,
+                refusedStatus: status
+            ))
+        }
+        return rows
+    }
+
+    /// Marks a report that the server refused: it stays, so that the form
+    /// can show it, and is not posted again.
+    func markFeedbackRefused(_ id: UUID, status: Int) throws {
+        let statement = try prepare("UPDATE feedback_outbox SET refused_status = ? WHERE id = ?", step: "refuse feedback")
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, Int64(status))
+        bind(id.uuidString.lowercased(), at: 2, in: statement)
+        try stepDone(statement, step: "refuse feedback")
+    }
+
+    func removeFeedback(_ id: UUID) throws {
+        try update([id], sql: "DELETE FROM feedback_outbox WHERE id = ?", step: "remove feedback")
+    }
+
+    /// The number of reports in the outbox, of every user.
+    func feedbackCount() throws -> Int {
+        let statement = try prepare("SELECT COUNT(*) FROM feedback_outbox", step: "count feedback")
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { throw Failure(code: sqlite3_errcode(database), step: "count feedback") }
+        return Int(sqlite3_column_int64(statement, 0))
+    }
+
+    /// SQLite copies the bytes before the call returns.
+    private func bindBlob(_ value: Data, at index: Int32, in statement: OpaquePointer?) {
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        _ = value.withUnsafeBytes { buffer in
+            sqlite3_bind_blob(statement, index, buffer.baseAddress, Int32(buffer.count), transient)
+        }
     }
 }

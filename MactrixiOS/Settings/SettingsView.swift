@@ -22,7 +22,8 @@ struct SettingsAccount: Equatable {
 }
 
 /// The minimal iOS settings: account, notifications (MATRIX-299), usage
-/// data (MATRIX-330), the build (MATRIX-320), and sign out.
+/// data (MATRIX-330), feedback (MATRIX-331), the build (MATRIX-320), and
+/// sign out.
 struct SettingsView: View {
     /// The status to show in place of the app's, for the DEBUG fixture.
     var fixtureNotifications: NotificationStatus?
@@ -31,6 +32,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.testFlightUpdates) private var updates
+    /// MATRIX-331: nil in the DEBUG fixture, which then has no row.
+    @Environment(\.sendFeedback) private var sendFeedback
 
     @State private var confirmsSignOut = false
     @State private var isSigningOut = false
@@ -51,6 +54,17 @@ struct SettingsView: View {
                 }
                 // MATRIX-330.
                 UsageDataSettingsSection()
+                // MATRIX-331.
+                if let sendFeedback {
+                    Section {
+                        Button("Send Feedback", systemImage: "exclamationmark.bubble") {
+                            sendFeedback()
+                        }
+                        .accessibilityIdentifier("sendFeedbackRow")
+                    } footer: {
+                        Text("A shake of the device opens the form too.")
+                    }
+                }
                 if let installed = updates?.installed.text ?? Bundle.main.buildNumber {
                     UpdateSettingsSection(installed: installed, available: updates?.available) {
                         Task { await TestFlightPage.show() }

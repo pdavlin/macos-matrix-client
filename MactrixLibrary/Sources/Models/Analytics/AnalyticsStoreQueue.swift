@@ -2,9 +2,13 @@ import Foundation
 import OSLog
 
 /// The one serial queue that uses the store (MATRIX-330). It opens the file
-/// at its first use. After `deleteStore()` it is off: no work opens or
+/// at its first use. After `deleteStore()` it is off: no event work opens or
 /// makes the file again until `turnOn()`. The recorder enqueues its work in
 /// the order of its lock, so work of the switch-off time never runs.
+///
+/// MATRIX-331: the feedback outbox is no usage data, and the switch does not
+/// stop feedback. Its work (`outbox`) runs while the queue is off too, and
+/// the switch-off keeps the outbox's rows.
 final class AnalyticsStoreQueue: @unchecked Sendable {
     let fileURL: URL
     private let queue = DispatchQueue(label: "io.davlin.matrixclient.analytics", qos: .utility)
@@ -37,11 +41,48 @@ final class AnalyticsStoreQueue: @unchecked Sendable {
         }
     }
 
-    /// Closes the store and removes its file, after the work that waits.
-    /// Then the queue is off.
+    /// Runs outbox work on the queue and awaits its result, also while the
+    /// queue is off (MATRIX-331). While it is off, an empty outbox after the
+    /// work deletes the file again.
+    ///
+    /// - Parameter writes: The work adds a report. Other work finds no
+    ///   report when the file does not exist, and does not make it.
+    func outbox<T: Sendable>(
+        _ step: String,
+        writes: Bool = false,
+        _ work: @escaping @Sendable (AnalyticsStore) throws -> T
+    ) async -> T? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                guard writes || self.store != nil || FileManager.default.fileExists(atPath: self.fileURL.path(percentEncoded: false))
+                else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let result = self.run(step, evenIfOff: true, work)
+                if self.isOff, self.run("count feedback", evenIfOff: true, { try $0.feedbackCount() }) == 0 {
+                    self.store = nil
+                    AnalyticsStore.delete(at: self.fileURL)
+                }
+                continuation.resume(returning: result)
+            }
+        }
+    }
+
+    /// Deletes the usage data, after the work that waits. Then the queue is
+    /// off. With an empty outbox the store closes and its file goes; with
+    /// feedback in the outbox (MATRIX-331) only the events go, and the file
+    /// is compacted.
     func deleteStore() {
         queue.async {
             self.isOff = true
+            let fileExists = FileManager.default.fileExists(atPath: self.fileURL.path(percentEncoded: false))
+            if fileExists, let count = self.run("count feedback", evenIfOff: true, { try $0.feedbackCount() }), count > 0 {
+                // A failed delete keeps the file: the feedback must not go.
+                // The run logs the failure.
+                _ = self.run("delete events", evenIfOff: true) { try $0.deleteEvents() }
+                return
+            }
             self.store = nil
             AnalyticsStore.delete(at: self.fileURL)
         }
@@ -57,8 +98,8 @@ final class AnalyticsStoreQueue: @unchecked Sendable {
         queue.sync {}
     }
 
-    private func run<T>(_ step: String, _ work: (AnalyticsStore) throws -> T) -> T? {
-        guard !isOff else { return nil }
+    private func run<T>(_ step: String, evenIfOff: Bool = false, _ work: (AnalyticsStore) throws -> T) -> T? {
+        guard evenIfOff || !isOff else { return nil }
         do {
             if store == nil {
                 store = try AnalyticsStore(fileURL: fileURL)

@@ -350,6 +350,20 @@ public actor AnalyticsUploader {
         return try await transport.post(url, body: body, bearerToken: currentToken(of: connection))
     }
 
+    /// MATRIX-331: posts with the session of `userID` only, so that one
+    /// user's feedback never goes with another user's token. Throws
+    /// `NotConnected` when no session or another user's session is
+    /// connected.
+    public func post(path: String, body: Data, asUser userID: String) async throws -> AnalyticsHTTPResponse {
+        guard let connection, connection.userID == userID else { throw NotConnected() }
+        return try await post(path: path, body: body, connection: connection)
+    }
+
+    /// The user of the connected session, or nil.
+    public var connectedUserID: String? {
+        connection?.userID
+    }
+
     struct NotConnected: Error {}
     struct BadHomeserver: Error {}
 

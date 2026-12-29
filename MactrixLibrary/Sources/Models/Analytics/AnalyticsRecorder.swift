@@ -15,7 +15,8 @@ import Synchronization
 ///
 /// The switch `UsageDataPreferences` is read at the start and at each
 /// change of the defaults. Off drops the waiting events, stops the uploads
-/// and deletes the store.
+/// and deletes the store; a feedback report that waits in the outbox stays
+/// (MATRIX-331, `AnalyticsStoreQueue.deleteStore`).
 public final class AnalyticsRecorder: Sendable {
     public static let shared = AnalyticsRecorder()
 
@@ -60,6 +61,8 @@ public final class AnalyticsRecorder: Sendable {
         let configuration: Configuration
         let store: AnalyticsStoreQueue
         let uploader: AnalyticsUploader?
+        /// MATRIX-331: the feedback reports, through the uploader.
+        let feedback: FeedbackSender?
     }
 
     private struct State {
@@ -95,9 +98,14 @@ public final class AnalyticsRecorder: Sendable {
         let uploader = configuration.transport.map {
             AnalyticsUploader(source: store, transport: $0, context: configuration.context, now: now)
         }
+        let feedback = uploader.map { uploader in
+            FeedbackSender(store: store, uploader: uploader, now: now, didSend: { [weak self] hasScreenshot, length in
+                self?.record(.feedbackSent(hasScreenshot: hasScreenshot, length: length))
+            })
+        }
         let didStart = state.withLock { state in
             guard state.started == nil else { return false }
-            state.started = Started(configuration: configuration, store: store, uploader: uploader)
+            state.started = Started(configuration: configuration, store: store, uploader: uploader, feedback: feedback)
             state.isEnabled = UsageDataPreferences.isOn(in: configuration.defaults)
             if state.isEnabled {
                 store.async("start") { try $0.prune(now: Date()) }
@@ -177,12 +185,18 @@ public final class AnalyticsRecorder: Sendable {
     /// The newest stored events of the signed-in user, oldest first, after
     /// a flush. For the feedback form (MATRIX-331).
     public func recentEvents(limit: Int = 200) async -> [AnalyticsRecord] {
-        let target = state.withLock { state -> (AnalyticsStoreQueue, String?)? in
+        await recentEvents(limit: limit, userID: state.withLock { $0.connection?.userID })
+    }
+
+    /// The newest stored events of `userID` and of no user, oldest first,
+    /// after a flush. Nothing while the switch is off (MATRIX-331).
+    func recentEvents(limit: Int, userID: String?) async -> [AnalyticsRecord] {
+        let store = state.withLock { state -> AnalyticsStoreQueue? in
             enqueueWaiting(&state)
-            guard state.isEnabled, let store = state.started?.store else { return nil }
-            return (store, state.connection?.userID)
+            guard state.isEnabled else { return nil }
+            return state.started?.store
         }
-        guard let (store, userID) = target else { return [] }
+        guard let store else { return [] }
         return await store.perform("read recent") { try $0.recent(limit: limit, userID: userID) } ?? []
     }
 
@@ -192,7 +206,7 @@ public final class AnalyticsRecorder: Sendable {
     /// its user, and it uploads at once: this is the upload at launch.
     @discardableResult
     public func connect(_ connection: AnalyticsConnection) -> Task<Void, Never> {
-        let change = state.withLock { state -> (AnalyticsUploader, UInt64)? in
+        let change = state.withLock { state -> (Started, UInt64)? in
             guard let started = state.started else { return nil }
             // The waiting events belong to the user before the change.
             enqueueWaiting(&state)
@@ -200,12 +214,15 @@ public final class AnalyticsRecorder: Sendable {
             state.generation += 1
             let userID = connection.userID
             started.store.async("claim") { try $0.claimUnowned(for: userID) }
-            return started.uploader.map { ($0, state.generation) }
+            return (started, state.generation)
         }
-        guard let (uploader, generation) = change else { return Task {} }
+        guard let (started, generation) = change, let uploader = started.uploader else { return Task {} }
+        let feedback = started.feedback
         return Task { [weak self] in
             await uploader.connect(connection, generation: generation)
             await self?.upload()
+            // MATRIX-331: the feedback that waits for this user.
+            await feedback?.connectionChanged()
         }
     }
 
@@ -338,6 +355,8 @@ public extension AnalyticsRecorder {
             record(.appForeground(backgroundMs: Int(gap * 1000)), at: date)
         }
         startUploadLoop()
+        // MATRIX-331: also while the switch is off.
+        Task { await flushFeedback() }
     }
 
     /// The app went to the background (on the Mac: it stopped being the
@@ -359,6 +378,44 @@ public extension AnalyticsRecorder {
     /// The app quits: writes the waiting events before the process ends.
     func appWillTerminate() {
         flushAndWait()
+    }
+}
+
+public extension AnalyticsRecorder {
+    // MARK: - Feedback (MATRIX-331)
+
+    private var feedback: FeedbackSender? {
+        state.withLock { $0.started?.feedback }
+    }
+
+    /// Sends a feedback report of `account`: the outbox keeps it until the
+    /// server takes it. The switch does not stop feedback, which the user
+    /// asks for; while it is off, `recent_events` is empty.
+    func sendFeedback(_ draft: FeedbackDraft, account: FeedbackAccount) async -> FeedbackOutcome {
+        let started = state.withLock { $0.started }
+        guard let feedback = started?.feedback, let context = started?.configuration.context else { return .unavailable }
+        let events = await recentEvents(limit: FeedbackPayload.maxRecentEvents, userID: account.userID)
+        let envelope = FeedbackEnvelope(date: now(), account: account, app: context)
+        guard let body = FeedbackPayload.body(envelope, draft: draft, recentEvents: events) else {
+            return .refused(status: 400)
+        }
+        return await feedback.send(id: envelope.id, body: body, userID: account.userID)
+    }
+
+    /// The reports of `userID` that the server refused after their form
+    /// closed.
+    func refusedFeedback(userID: String) async -> [FeedbackRefusal] {
+        await feedback?.refused(userID: userID) ?? []
+    }
+
+    /// Removes a refused report that the form showed.
+    func discardFeedback(_ id: UUID) async {
+        await feedback?.discard(id)
+    }
+
+    /// Posts the waiting reports. The app calls it when it becomes active.
+    func flushFeedback() async {
+        await feedback?.flush()
     }
 }
 

@@ -42,6 +42,8 @@ struct MactrixApp: App {
             GoCommands()
             MessageCommands()
             CustomEmojiCommands(appState: appState)
+            // MATRIX-331: Help > Send Feedback….
+            FeedbackCommands(appState: appState)
         }
         // Keyed on the window, not only on whether one is key: moving from a
         // room window to a main window hands that window a waiting
