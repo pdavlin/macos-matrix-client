@@ -15,7 +15,7 @@ feedback.
 | System user | `round-ingest` (no login, no home) |
 | Listen | `127.0.0.1:8090` only |
 | Database | `round_analytics` on 127.0.0.1:5432, owned by the role `round-ingest`, peer auth over the Unix socket (no password) |
-| Screenshots | `/var/lib/round-ingest/screenshots/<feedback id>.png` |
+| Screenshots | `/var/lib/round-ingest/screenshots/<feedback id>.png` (at start, the service removes `.upload-*` temp files there that are older than 1 h) |
 | nginx | `location /round/` in `/etc/nginx/sites-available/matrix-front` (copy: `matrix-front.nginx`); the file before the change is `/etc/nginx/matrix-front.bak-2026-12-29-matrix-329` |
 | Logs | `journalctl -u round-ingest` (JSON lines) |
 

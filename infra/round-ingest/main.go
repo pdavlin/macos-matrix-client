@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -17,6 +18,9 @@ import (
 const (
 	eventRetention  = 400 * 24 * time.Hour
 	retentionPeriod = 24 * time.Hour
+	// A feedback post holds its temp file for at most the read timeout plus
+	// the insert, so an older one was left by a crash.
+	staleUploadAge = time.Hour
 )
 
 func main() {
@@ -46,11 +50,14 @@ func run(log *slog.Logger) error {
 	if err := os.MkdirAll(config.ScreenshotDir, 0o750); err != nil {
 		return err
 	}
+	if removed, err := removeStaleUploads(config.ScreenshotDir, time.Now().Add(-staleUploadAge)); err != nil {
+		log.Error("stale upload cleanup failed", "error", err)
+	} else if removed > 0 {
+		log.Info("removed stale upload temp files", "removed", removed)
+	}
 
 	plane := newPlaneClient(config)
-	if !plane.configured() {
-		log.Warn("PLANE_API_KEY is not installed: feedback is stored and waits for the key")
-	}
+	logStartupWarnings(log, config, plane)
 	processor := newFeedbackProcessor(store, plane, config.PlaneUsers, log)
 	server := &Server{
 		auth:                newOpenIDAuthenticator(config.SynapseURL, config.AllowedUsers),
@@ -87,6 +94,36 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	return nil
+}
+
+// logStartupWarnings names the settings that keep feedback out of Plane.
+func logStartupWarnings(log *slog.Logger, config Config, plane *PlaneClient) {
+	if !plane.configured() {
+		log.Warn("PLANE_API_KEY is not installed: feedback is stored and waits for the key")
+	}
+	if len(config.PlaneUsers) == 0 {
+		log.Warn("PLANE_USERS is empty: feedback is stored and no user's feedback goes to Plane")
+	}
+}
+
+// removeStaleUploads deletes the .upload-* temp files in dir that were last
+// changed before the time, and gives how many it deleted.
+func removeStaleUploads(dir string, before time.Time) (int, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, ".upload-*"))
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, path := range paths {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || !info.ModTime().Before(before) {
+			continue
+		}
+		if err := os.Remove(path); err == nil {
+			removed++
+		}
+	}
+	return removed, nil
 }
 
 // runRetention deletes events received more than 400 days ago, and empties
