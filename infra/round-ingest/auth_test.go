@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -85,6 +86,16 @@ func TestAuthBadAndMissingToken(t *testing.T) {
 	_, _ = a.Authenticate(context.Background(), "Bearer nope")
 	if synapse.calls.Load() != before+1 {
 		t.Fatal("a bad token was cached")
+	}
+}
+
+func TestAuthLongTokenNeverReachesSynapse(t *testing.T) {
+	synapse := newFakeSynapse(t)
+	a, _ := newTestAuthenticator(synapse)
+	_, err := a.Authenticate(context.Background(), "Bearer "+strings.Repeat("x", maxTokenLen+1))
+	wantHTTPError(t, err, http.StatusUnauthorized)
+	if synapse.calls.Load() != 0 {
+		t.Fatal("a long token was sent to Synapse")
 	}
 }
 

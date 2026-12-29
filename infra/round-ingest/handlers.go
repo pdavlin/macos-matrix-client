@@ -18,7 +18,9 @@ type Server struct {
 	store         Store
 	feedback      *FeedbackProcessor
 	screenshotDir string
-	log           *slog.Logger
+	// feedbackReadTimeout: see Config.FeedbackReadTimeout.
+	feedbackReadTimeout time.Duration
+	log                 *slog.Logger
 }
 
 func (s *Server) routes() http.Handler {
@@ -96,7 +98,9 @@ func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "the body could not be read")
+		// A timeout or an abort, not a bad shape: 408, so the app sends the
+		// same body again. The app treats 400 as final.
+		writeError(w, http.StatusRequestTimeout, "read_failed", "the body was not received in full")
 		return nil, false
 	}
 	if int64(len(body)) > limit {
@@ -134,6 +138,16 @@ func (s *Server) postFeedback(w http.ResponseWriter, r *http.Request) {
 	if user == "" {
 		return
 	}
+	// A 12 MiB upload on a slow phone link can take longer than the server's
+	// 2-minute timeouts.
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(s.feedbackReadTimeout)
+	if err := rc.SetReadDeadline(deadline); err != nil {
+		s.log.Warn("feedback read deadline not set", "error", err)
+	}
+	if err := rc.SetWriteDeadline(deadline.Add(planeRequestTimeout + time.Minute)); err != nil {
+		s.log.Warn("feedback write deadline not set", "error", err)
+	}
 	body, ok := readBody(w, r, maxFeedbackBody)
 	if !ok {
 		return
@@ -166,14 +180,20 @@ func (s *Server) postFeedback(w http.ResponseWriter, r *http.Request) {
 		RecentEvents:  in.RecentEvents,
 		NextAttemptAt: time.Now(),
 	}
+	// The screenshot goes to a temp file first, and gets its name only once
+	// the row is stored, so a refused or failed insert replaces no file.
+	var tmpScreenshot string
 	if in.Screenshot != nil {
 		// in.ID is a checked UUID, so it is safe as a file name.
 		path := filepath.Join(s.screenshotDir, in.ID+".png")
-		if err := writeFileAtomic(path, in.Screenshot); err != nil {
+		tmp, err := writeTempFile(s.screenshotDir, in.Screenshot)
+		if err != nil {
 			s.log.Error("screenshot write failed", "feedback_id", in.ID, "error", err)
 			writeError(w, http.StatusInternalServerError, "store_failed", "the screenshot was not stored")
 			return
 		}
+		defer os.Remove(tmp) // no effect after the rename
+		tmpScreenshot = tmp
 		row.ScreenshotPath = &path
 	}
 	inserted, err := s.store.InsertFeedback(ctx, row)
@@ -181,6 +201,15 @@ func (s *Server) postFeedback(w http.ResponseWriter, r *http.Request) {
 		s.log.Error("feedback insert failed", "feedback_id", in.ID, "error", err)
 		writeError(w, http.StatusInternalServerError, "store_failed", "the feedback was not stored")
 		return
+	}
+	if inserted && row.ScreenshotPath != nil {
+		if err := os.Rename(tmpScreenshot, *row.ScreenshotPath); err != nil {
+			s.log.Error("screenshot rename failed, the row keeps no screenshot", "feedback_id", in.ID, "error", err)
+			if err := s.store.ClearFeedbackScreenshot(context.WithoutCancel(ctx), in.ID); err != nil {
+				s.log.Error("screenshot path not cleared", "feedback_id", in.ID, "error", err)
+			}
+			row.ScreenshotPath = nil
+		}
 	}
 	if !inserted {
 		// A second post with this id was stored first.
@@ -221,22 +250,26 @@ func (s *Server) replyStoredFeedback(w http.ResponseWriter, user string, row Fee
 	}
 }
 
-func writeFileAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".upload-*")
+// writeTempFile writes data to a new hidden file in dir and gives its path.
+func writeTempFile(dir string, data []byte) (string, error) {
+	tmp, err := os.CreateTemp(dir, ".upload-*")
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
+	fail := func(err error) (string, error) {
 		_ = tmp.Close()
-		return err
+		_ = os.Remove(tmp.Name())
+		return "", err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return fail(err)
 	}
 	if err := tmp.Chmod(0o640); err != nil {
-		_ = tmp.Close()
-		return err
+		return fail(err)
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		_ = os.Remove(tmp.Name())
+		return "", err
 	}
-	return os.Rename(tmp.Name(), path)
+	return tmp.Name(), nil
 }

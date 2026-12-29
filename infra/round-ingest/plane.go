@@ -110,9 +110,14 @@ func (c *PlaneClient) CreateIssue(ctx context.Context, row FeedbackRow) (Created
 	}
 	switch {
 	case status >= 200 && status < 300:
-		// Any 2xx means the issue exists. A reply that does not parse must
-		// still mark the row done, or the retry makes a second ticket.
-		return c.createdIssue(reply), nil
+		// A 2xx with no issue id is a failure that retries. If the issue
+		// does exist, the retry gets the 409 for the external id, which names
+		// it, so no second ticket is made.
+		created, ok := c.createdIssue(reply)
+		if !ok {
+			return CreatedIssue{}, fmt.Errorf("plane replied %d with no issue id: %s", status, truncate(string(reply), 300))
+		}
+		return created, nil
 	case status == http.StatusConflict:
 		return c.existingIssue(ctx, reply)
 	default:
@@ -126,35 +131,31 @@ func (c *PlaneClient) existingIssue(ctx context.Context, reply []byte) (CreatedI
 	var conflict struct {
 		ID string `json:"id"`
 	}
-	if err := json.Unmarshal(reply, &conflict); err != nil || conflict.ID == "" {
+	if err := json.Unmarshal(reply, &conflict); err != nil || !uuidPattern.MatchString(conflict.ID) {
 		return CreatedIssue{}, fmt.Errorf("plane replied 409 with no issue id: %s", truncate(string(reply), 300))
 	}
-	id := conflict.ID
-	status, body, err := c.do(ctx, http.MethodGet, c.issuesURL+conflict.ID+"/", nil)
-	if err != nil || status != http.StatusOK {
-		return CreatedIssue{Issue: id, IssueID: &id}, nil
+	id := strings.ToLower(conflict.ID)
+	status, body, err := c.do(ctx, http.MethodGet, c.issuesURL+id+"/", nil)
+	if err == nil && status == http.StatusOK {
+		if created, ok := c.createdIssue(body); ok {
+			return created, nil
+		}
 	}
-	created := c.createdIssue(body)
-	if created.IssueID == nil {
-		created.IssueID = &id
-	}
-	return created, nil
+	// The issue exists, but its number could not be read: keep its UUID.
+	return CreatedIssue{Issue: id, IssueID: &id}, nil
 }
 
-func (c *PlaneClient) createdIssue(reply []byte) CreatedIssue {
+// createdIssue reads an issue reply. ok is false if it has no issue UUID.
+func (c *PlaneClient) createdIssue(reply []byte) (CreatedIssue, bool) {
 	var parsed planeIssueReply
-	_ = json.Unmarshal(reply, &parsed)
-	var issueID *string
-	if parsed.ID != "" {
-		issueID = &parsed.ID
+	if err := json.Unmarshal(reply, &parsed); err != nil || !uuidPattern.MatchString(parsed.ID) {
+		return CreatedIssue{}, false
 	}
+	id := strings.ToLower(parsed.ID)
 	if sequence, err := strconv.Atoi(strings.Trim(string(parsed.SequenceID), `"`)); err == nil && sequence > 0 {
-		return CreatedIssue{Issue: fmt.Sprintf("%s-%d", c.identifier, sequence), IssueID: issueID}
+		return CreatedIssue{Issue: fmt.Sprintf("%s-%d", c.identifier, sequence), IssueID: &id}, true
 	}
-	if issueID != nil {
-		return CreatedIssue{Issue: *issueID, IssueID: issueID}
-	}
-	return CreatedIssue{Issue: "unknown (the Plane reply did not parse)"}
+	return CreatedIssue{Issue: id, IssueID: &id}, true
 }
 
 func (c *PlaneClient) do(ctx context.Context, method, url string, body []byte) (int, []byte, error) {
@@ -291,10 +292,8 @@ func newFeedbackProcessor(store Store, plane issueCreator, planeUsers map[string
 	return &FeedbackProcessor{store: store, plane: plane, planeUsers: users, now: time.Now, log: log, sem: make(chan struct{}, 1)}
 }
 
+// sendsToPlane is false for every user if PLANE_USERS is empty.
 func (p *FeedbackProcessor) sendsToPlane(user string) bool {
-	if len(p.planeUsers) == 0 {
-		return true
-	}
 	for _, u := range p.planeUsers {
 		if u == user {
 			return true
@@ -353,6 +352,9 @@ func (p *FeedbackProcessor) Process(ctx context.Context, id string) (FeedbackRow
 // RetryPending sends every pending row (all of them if dueBy is zero, else
 // the rows that are due).
 func (p *FeedbackProcessor) RetryPending(ctx context.Context, dueBy time.Time) {
+	if len(p.planeUsers) == 0 {
+		return
+	}
 	ids, err := p.store.PendingFeedback(ctx, dueBy, p.planeUsers)
 	if err != nil {
 		p.log.Error("pending feedback query failed", "error", err)

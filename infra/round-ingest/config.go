@@ -6,6 +6,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Config comes from the environment (on the box: /etc/round-ingest/env,
@@ -23,9 +24,13 @@ type Config struct {
 	PlaneAPIKey            string
 	PlaneStateID           string
 	PlaneLabelID           string
-	// PlaneUsers limits which users' feedback becomes a Plane issue. Empty
-	// means every allowed user. Feedback from other users is stored only.
+	// PlaneUsers lists the users whose feedback becomes a Plane issue.
+	// Feedback from other users is stored only. Empty or missing means no
+	// user (fail closed).
 	PlaneUsers map[string]bool
+	// FeedbackReadTimeout is the time a feedback upload may take (12 MiB
+	// on a slow phone link). Other requests have the server's 2 minutes.
+	FeedbackReadTimeout time.Duration
 }
 
 func loadConfig(getenv func(string) string) (Config, error) {
@@ -47,6 +52,7 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		PlaneLabelID:           get("PLANE_LABEL_ID", ""),
 		PlaneUsers:             userSet(get("PLANE_USERS", "")),
 	}
+	var err error
 	var missing []string
 	for key, value := range map[string]string{
 		"DATABASE_URL":     c.DatabaseURL,
@@ -70,6 +76,9 @@ func loadConfig(getenv func(string) string) (Config, error) {
 	if len(c.AllowedUsers) == 0 {
 		return Config{}, errors.New("ALLOWED_USERS has no user")
 	}
+	if c.FeedbackReadTimeout, err = parseDuration(get("FEEDBACK_READ_TIMEOUT", "10m")); err != nil {
+		return Config{}, fmt.Errorf("FEEDBACK_READ_TIMEOUT: %w", err)
+	}
 	return c, nil
 }
 
@@ -81,6 +90,14 @@ func userSet(list string) map[string]bool {
 		}
 	}
 	return set
+}
+
+func parseDuration(value string) (time.Duration, error) {
+	d, err := time.ParseDuration(value)
+	if err == nil && d <= 0 {
+		err = errors.New("must be more than 0")
+	}
+	return d, err
 }
 
 func loadConfigFromEnv() (Config, error) { return loadConfig(os.Getenv) }

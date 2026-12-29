@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -95,6 +96,10 @@ func (s *postgresStore) InsertEvents(ctx context.Context, user string, device De
 	if len(events) == 0 {
 		return 0, 0, nil
 	}
+	// Insert in id order, so two batches that share ids take their row locks
+	// in the same order and cannot deadlock.
+	events = slices.Clone(events)
+	slices.SortFunc(events, func(a, b Event) int { return strings.Compare(a.ID, b.ID) })
 	accepted := 0
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		batch := &pgx.Batch{}
@@ -179,15 +184,14 @@ func (s *postgresStore) GetFeedback(ctx context.Context, id string) (FeedbackRow
 }
 
 func (s *postgresStore) PendingFeedback(ctx context.Context, dueBy time.Time, users []string) ([]string, error) {
-	query := `SELECT id::text FROM feedback WHERE plane_issue IS NULL`
-	args := []any{}
+	if len(users) == 0 {
+		return nil, nil
+	}
+	query := `SELECT id::text FROM feedback WHERE plane_issue IS NULL AND user_id = ANY($1)`
+	args := []any{users}
 	if !dueBy.IsZero() {
 		args = append(args, dueBy)
 		query += fmt.Sprintf(" AND next_attempt_at <= $%d", len(args))
-	}
-	if len(users) > 0 {
-		args = append(args, users)
-		query += fmt.Sprintf(" AND user_id = ANY($%d)", len(args))
 	}
 	query += " ORDER BY received_at LIMIT 100"
 	rows, err := s.pool.Query(ctx, query, args...)
@@ -209,10 +213,21 @@ func (s *postgresStore) MarkFeedbackFailure(ctx context.Context, id, lastError s
 	return err
 }
 
-func (s *postgresStore) DeleteEventsBefore(ctx context.Context, before time.Time) (int64, error) {
-	tag, err := s.pool.Exec(ctx, "DELETE FROM events WHERE ts < $1", before)
+func (s *postgresStore) ClearFeedbackScreenshot(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, "UPDATE feedback SET screenshot_path = NULL WHERE id = $1", id)
+	return err
+}
+
+// ApplyRetention goes by received_at, the server's clock, not the client ts.
+func (s *postgresStore) ApplyRetention(ctx context.Context, before time.Time) (int64, int64, error) {
+	events, err := s.pool.Exec(ctx, "DELETE FROM events WHERE received_at < $1", before)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return tag.RowsAffected(), nil
+	feedback, err := s.pool.Exec(ctx, `UPDATE feedback SET recent_events = '[]'::jsonb
+		WHERE received_at < $1 AND recent_events <> '[]'::jsonb`, before)
+	if err != nil {
+		return events.RowsAffected(), 0, err
+	}
+	return events.RowsAffected(), feedback.RowsAffected(), nil
 }

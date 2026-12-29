@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"sort"
@@ -15,6 +16,7 @@ func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Disca
 // memStore is an in-memory Store with the same id rules as the SQL.
 type memStore struct {
 	mu       sync.Mutex
+	failNext bool // the next InsertFeedback fails
 	events   map[string]Event
 	users    map[string]string
 	feedback map[string]FeedbackRow
@@ -45,6 +47,10 @@ func (m *memStore) InsertEvents(_ context.Context, user string, _ DeviceInfo, ev
 func (m *memStore) InsertFeedback(_ context.Context, row FeedbackRow) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.failNext {
+		m.failNext = false
+		return false, errors.New("insert failed")
+	}
 	if _, ok := m.feedback[row.ID]; ok {
 		return false, nil
 	}
@@ -76,11 +82,9 @@ func (m *memStore) PendingFeedback(_ context.Context, dueBy time.Time, users []s
 		if !dueBy.IsZero() && row.NextAttemptAt.After(dueBy) {
 			continue
 		}
-		if len(users) > 0 {
-			i := sort.SearchStrings(users, row.UserID)
-			if i == len(users) || users[i] != row.UserID {
-				continue
-			}
+		i := sort.SearchStrings(users, row.UserID)
+		if i == len(users) || users[i] != row.UserID {
+			continue
 		}
 		ids = append(ids, id)
 	}
@@ -110,17 +114,17 @@ func (m *memStore) MarkFeedbackFailure(_ context.Context, id, lastError string, 
 	return nil
 }
 
-func (m *memStore) DeleteEventsBefore(_ context.Context, before time.Time) (int64, error) {
+func (m *memStore) ClearFeedbackScreenshot(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var deleted int64
-	for id, event := range m.events {
-		if millisToTime(event.TS).Before(before) {
-			delete(m.events, id)
-			deleted++
-		}
-	}
-	return deleted, nil
+	row := m.feedback[id]
+	row.ScreenshotPath = nil
+	m.feedback[id] = row
+	return nil
+}
+
+func (m *memStore) ApplyRetention(context.Context, time.Time) (int64, int64, error) {
+	return 0, 0, nil
 }
 
 // fakeAuth maps tokens to users and allows the users in allowed.

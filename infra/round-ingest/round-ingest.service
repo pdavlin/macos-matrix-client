@@ -2,7 +2,9 @@
 # Install steps: README.md in this folder.
 [Unit]
 Description=round-ingest: Round usage events and in-app feedback
-After=network-online.target postgresql.service
+# postgresql.service on Ubuntu is a wrapper; the cluster is postgresql@16-main.
+# Restart=on-failure covers a start before the socket is up.
+After=network-online.target postgresql.service postgresql@16-main.service
 Wants=network-online.target
 
 [Service]
@@ -34,6 +36,15 @@ RestrictNamespaces=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+RestrictRealtime=yes
+ProtectProc=invisible
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target

@@ -51,7 +51,12 @@ type cachedUser struct {
 	expires time.Time
 }
 
-const tokenCacheTTL = 10 * time.Minute
+const (
+	tokenCacheTTL = 10 * time.Minute
+	// Synapse's OpenID tokens are short random strings. A longer bearer
+	// is refused before it reaches Synapse.
+	maxTokenLen = 256
+)
 
 func newOpenIDAuthenticator(synapseURL string, allowed map[string]bool) *openIDAuthenticator {
 	return &openIDAuthenticator{
@@ -80,6 +85,9 @@ func (a *openIDAuthenticator) Authenticate(ctx context.Context, authorization st
 	}
 	// The cache key is a hash, so the service keeps no token in memory longer
 	// than one request.
+	if len(token) > maxTokenLen {
+		return "", errBadToken
+	}
 	key := sha256.Sum256([]byte(token))
 	user, found := a.cached(key)
 	if !found {

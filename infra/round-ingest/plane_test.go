@@ -172,25 +172,68 @@ func TestPlaneErrorsAndOddReplies(t *testing.T) {
 	if _, err := client.CreateIssue(context.Background(), sampleRow()); err == nil || !strings.Contains(err.Error(), "301") {
 		t.Fatalf("301: %v", err)
 	}
-	// A 2xx that does not parse still counts as created.
-	plane.reply = func(planeCall) (int, string) { return http.StatusCreated, `not json` }
-	created, err := client.CreateIssue(context.Background(), sampleRow())
-	if err != nil || created.Issue == "" {
-		t.Fatalf("odd 2xx: %+v %v", created, err)
+	// A 2xx with no issue id is a failure that retries (the retry gets the
+	// 409 for the external id if the issue does exist).
+	for _, reply := range []string{`not json`, `{}`, `{"id":"../x","sequence_id":1}`} {
+		plane.reply = func(planeCall) (int, string) { return http.StatusCreated, reply }
+		if created, err := client.CreateIssue(context.Background(), sampleRow()); err == nil {
+			t.Fatalf("2xx %s: %+v", reply, created)
+		}
 	}
-	// A 409 for the external id gives the issue that already exists.
+	// A 2xx with an id and no sequence id keeps the UUID.
+	plane.reply = func(planeCall) (int, string) { return http.StatusCreated, `{"id":"` + uuidN(5) + `"}` }
+	if created, err := client.CreateIssue(context.Background(), sampleRow()); err != nil || created.Issue != uuidN(5) {
+		t.Fatalf("2xx with no sequence id: %+v %v", created, err)
+	}
+
+	// A 409 for the external id (the shape verified on the real Plane)
+	// gives the issue that already exists.
+	existing := uuidN(77)
 	plane.reply = func(call planeCall) (int, string) {
 		if call.method == http.MethodGet {
-			return http.StatusOK, `{"id":"abc","sequence_id":77}`
+			return http.StatusOK, `{"id":"` + existing + `","sequence_id":77}`
 		}
-		return http.StatusConflict, `{"error":"Issue with the same external id and external source already exists","id":"abc"}`
+		return http.StatusConflict, `{"error":"Issue with the same external id and external source already exists","id":"` + existing + `"}`
 	}
-	created, err = client.CreateIssue(context.Background(), sampleRow())
-	if err != nil || created.Issue != "MATRIX-77" {
+	created, err := client.CreateIssue(context.Background(), sampleRow())
+	if err != nil || created.Issue != "MATRIX-77" || *created.IssueID != existing {
 		t.Fatalf("409: %+v %v", created, err)
 	}
-	if last := plane.calls[len(plane.calls)-1]; last.path != "/api/v1/workspaces/ws/projects/p1/issues/abc/" {
+	if last := plane.calls[len(plane.calls)-1]; last.path != "/api/v1/workspaces/ws/projects/p1/issues/"+existing+"/" {
 		t.Fatalf("409 lookup path %s", last.path)
+	}
+	// The lookup fails: the issue exists, so keep its UUID.
+	plane.reply = func(call planeCall) (int, string) {
+		if call.method == http.MethodGet {
+			return http.StatusInternalServerError, ``
+		}
+		return http.StatusConflict, `{"id":"` + existing + `"}`
+	}
+	if created, err := client.CreateIssue(context.Background(), sampleRow()); err != nil || created.Issue != existing {
+		t.Fatalf("409, failed lookup: %+v %v", created, err)
+	}
+	// A 409 id that is not a UUID never goes into a URL.
+	before := plane.callCount()
+	plane.reply = func(planeCall) (int, string) { return http.StatusConflict, `{"id":"../../admin"}` }
+	if _, err := client.CreateIssue(context.Background(), sampleRow()); err == nil {
+		t.Fatal("409 with a bad id was accepted")
+	}
+	if plane.callCount() != before+1 {
+		t.Fatal("a 409 with a bad id made a lookup")
+	}
+}
+
+func TestEmptyPlaneUsersSendsNothing(t *testing.T) {
+	store := newMemStore()
+	creator := &fakeCreator{}
+	p := newFeedbackProcessor(store, creator, nil, discardLogger())
+	_, _ = store.InsertFeedback(context.Background(), sampleRow())
+	p.RetryPending(context.Background(), time.Time{})
+	if _, err := p.Process(context.Background(), sampleRow().ID); err != nil {
+		t.Fatal(err)
+	}
+	if creator.callCount() != 0 {
+		t.Fatal("feedback went to Plane with no PLANE_USERS")
 	}
 }
 
@@ -210,7 +253,7 @@ func TestRetryDelay(t *testing.T) {
 func TestRetryLoopRule(t *testing.T) {
 	store := newMemStore()
 	creator := &fakeCreator{fail: true}
-	p := newFeedbackProcessor(store, creator, nil, discardLogger())
+	p := newFeedbackProcessor(store, creator, map[string]bool{testUser: true}, discardLogger())
 	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	p.now = func() time.Time { return now }
 	row := sampleRow()
@@ -265,7 +308,7 @@ func TestRetryLoopSkipsNonPlaneUsers(t *testing.T) {
 func TestProcessRunsOneRowAtATime(t *testing.T) {
 	store := newMemStore()
 	creator := &fakeCreator{}
-	p := newFeedbackProcessor(store, creator, nil, discardLogger())
+	p := newFeedbackProcessor(store, creator, map[string]bool{testUser: true}, discardLogger())
 	row := sampleRow()
 	_, _ = store.InsertFeedback(context.Background(), row)
 	var wg sync.WaitGroup

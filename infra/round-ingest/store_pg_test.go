@@ -29,7 +29,7 @@ func TestPostgresStore(t *testing.T) {
 	}
 
 	device := DeviceInfo{DeviceID: "D1", Platform: "mac", AppVersion: "1.0", Build: "165", OSVersion: "27.2"}
-	old := time.Now().Add(-401 * 24 * time.Hour).UnixMilli()
+	old := time.Now().Add(-401 * 24 * time.Hour).UnixMilli() // a client ts: retention ignores it
 	events := []Event{
 		{ID: uuidN(1), TS: time.Now().UnixMilli(), SessionID: uuidN(9), Name: "room.open",
 			Props: map[string]json.RawMessage{"room_id": json.RawMessage(`"!x:davlin.io"`), "load_ms": json.RawMessage(`120`)}},
@@ -43,10 +43,6 @@ func TestPostgresStore(t *testing.T) {
 	accepted, duplicates, err = store.InsertEvents(ctx, testDev, device, events[:2])
 	if err != nil || accepted != 0 || duplicates != 2 {
 		t.Fatalf("repeat: %d %d %v", accepted, duplicates, err)
-	}
-	deleted, err := store.DeleteEventsBefore(ctx, time.Now().Add(-eventRetention))
-	if err != nil || deleted != 1 {
-		t.Fatalf("retention: %d %v", deleted, err)
 	}
 
 	row := sampleRow()
@@ -77,10 +73,13 @@ func TestPostgresStore(t *testing.T) {
 	if err := store.MarkFeedbackFailure(ctx, row.ID, "plane down", next); err != nil {
 		t.Fatal(err)
 	}
-	if ids, _ := store.PendingFeedback(ctx, time.Now(), nil); len(ids) != 0 {
+	if ids, _ := store.PendingFeedback(ctx, time.Now(), []string{testDev}); len(ids) != 0 {
 		t.Fatalf("a row that is not due is pending: %v", ids)
 	}
-	if ids, _ := store.PendingFeedback(ctx, time.Time{}, nil); len(ids) != 1 {
+	if ids, _ := store.PendingFeedback(ctx, time.Time{}, nil); len(ids) != 0 {
+		t.Fatalf("no users must give no rows: %v", ids)
+	}
+	if ids, _ := store.PendingFeedback(ctx, time.Time{}, []string{testDev}); len(ids) != 1 {
 		t.Fatalf("the start-up pass does not see the row: %v", ids)
 	}
 	issueID := "plane-uuid"
@@ -91,7 +90,33 @@ func TestPostgresStore(t *testing.T) {
 	if got.PlaneIssue == nil || *got.PlaneIssue != "MATRIX-1" || got.PlaneAttempts != 2 || got.LastError != nil {
 		t.Fatalf("after the issue: %+v", got)
 	}
-	if ids, _ := store.PendingFeedback(ctx, time.Time{}, nil); len(ids) != 0 {
+	if ids, _ := store.PendingFeedback(ctx, time.Time{}, []string{testDev}); len(ids) != 0 {
 		t.Fatalf("a done row is pending: %v", ids)
+	}
+
+	// Retention goes by received_at: back-date one event and the feedback row.
+	if _, err := store.pool.Exec(ctx, "UPDATE events SET received_at = now() - interval '401 days' WHERE id = $1", uuidN(2)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.pool.Exec(ctx, "UPDATE feedback SET received_at = now() - interval '401 days' WHERE id = $1", row.ID); err != nil {
+		t.Fatal(err)
+	}
+	deleted, cleared, err := store.ApplyRetention(ctx, time.Now().Add(-eventRetention))
+	if err != nil || deleted != 1 || cleared != 1 {
+		t.Fatalf("retention: %d %d %v", deleted, cleared, err)
+	}
+	got, _ = store.GetFeedback(ctx, row.ID)
+	if len(got.RecentEvents) != 0 || got.Text != row.Text || got.PlaneIssue == nil {
+		t.Fatalf("after retention: %+v", got)
+	}
+	if err := store.ClearFeedbackScreenshot(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = store.GetFeedback(ctx, row.ID); got.ScreenshotPath != nil {
+		t.Fatal("screenshot path not cleared")
+	}
+	var connect bool
+	if err := store.pool.QueryRow(ctx, "SELECT has_database_privilege('public', current_database(), 'CONNECT')").Scan(&connect); err != nil || connect {
+		t.Fatalf("PUBLIC can connect: %v %v", connect, err)
 	}
 }

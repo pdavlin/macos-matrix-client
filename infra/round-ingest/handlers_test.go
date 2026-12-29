@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type testEnv struct {
@@ -20,6 +22,8 @@ type testEnv struct {
 	handler http.Handler
 	dir     string
 }
+
+var bothPlaneUsers = map[string]bool{testUser: true, testDev: true}
 
 func newTestEnv(t *testing.T, planeUsers map[string]bool) *testEnv {
 	t.Helper()
@@ -31,10 +35,11 @@ func newTestEnv(t *testing.T, planeUsers map[string]bool) *testEnv {
 			tokens:  map[string]string{"patrick": testUser, "dev": testDev, "other": testOther},
 			allowed: map[string]bool{testUser: true, testDev: true},
 		},
-		store:         store,
-		feedback:      newFeedbackProcessor(store, creator, planeUsers, discardLogger()),
-		screenshotDir: dir,
-		log:           discardLogger(),
+		store:               store,
+		feedback:            newFeedbackProcessor(store, creator, planeUsers, discardLogger()),
+		screenshotDir:       dir,
+		feedbackReadTimeout: time.Minute,
+		log:                 discardLogger(),
 	}
 	return &testEnv{server: server, store: store, creator: creator, handler: server.routes(), dir: dir}
 }
@@ -65,7 +70,7 @@ func batchJSON(events ...string) []byte {
 }
 
 func TestHealthNeedsNoAuth(t *testing.T) {
-	env := newTestEnv(t, nil)
+	env := newTestEnv(t, bothPlaneUsers)
 	rec := httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/round/v1/health", nil))
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"ok":true}` {
@@ -74,7 +79,7 @@ func TestHealthNeedsNoAuth(t *testing.T) {
 }
 
 func TestEventsAuth(t *testing.T) {
-	env := newTestEnv(t, nil)
+	env := newTestEnv(t, bothPlaneUsers)
 	body := batchJSON(eventJSON(1, "room.open", `{}`))
 	if code, _ := env.post(t, "/round/v1/events", "", body); code != http.StatusUnauthorized {
 		t.Fatalf("no token: %d", code)
@@ -91,7 +96,7 @@ func TestEventsAuth(t *testing.T) {
 }
 
 func TestEventsIdempotent(t *testing.T) {
-	env := newTestEnv(t, nil)
+	env := newTestEnv(t, bothPlaneUsers)
 	body := batchJSON(
 		eventJSON(1, "room.open", `{"room_id":"!x:davlin.io","source":"sidebar","load_ms":120}`),
 		eventJSON(2, "composer.send", `{"length":12,"has_reply":false,"thread_id":null}`),
@@ -145,7 +150,7 @@ func TestEventsSchema(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			env := newTestEnv(t, nil)
+			env := newTestEnv(t, bothPlaneUsers)
 			code, reply := env.post(t, "/round/v1/events", "patrick", tc.body)
 			if code != tc.want {
 				t.Fatalf("got %d %v, want %d", code, reply, tc.want)
@@ -159,7 +164,7 @@ func TestEventsSchema(t *testing.T) {
 }
 
 func TestEventsBadEventIsNamedAndBatchRefused(t *testing.T) {
-	env := newTestEnv(t, nil)
+	env := newTestEnv(t, bothPlaneUsers)
 	code, reply := env.post(t, "/round/v1/events", "patrick",
 		batchJSON(eventJSON(1, "room.open", `{}`), eventJSON(2, "room.open", `{"a":{}}`)))
 	if code != http.StatusBadRequest || reply["event_index"] != 1.0 || reply["event_id"] != uuidN(2) {
@@ -171,7 +176,7 @@ func TestEventsBadEventIsNamedAndBatchRefused(t *testing.T) {
 }
 
 func TestEventsBatchAndBodySize(t *testing.T) {
-	env := newTestEnv(t, nil)
+	env := newTestEnv(t, bothPlaneUsers)
 	events := make([]string, maxEventsPerBatch+1)
 	for i := range events {
 		events[i] = eventJSON(i, "room.open", `{}`)
@@ -214,7 +219,7 @@ func feedbackJSON(id int, text string, screenshot []byte) []byte {
 }
 
 func TestFeedbackCreatesIssueAndIsIdempotent(t *testing.T) {
-	env := newTestEnv(t, nil)
+	env := newTestEnv(t, bothPlaneUsers)
 	body := feedbackJSON(1, "The send button\nis too small", testPNG)
 	code, reply := env.post(t, "/round/v1/feedback", "patrick", body)
 	if code != http.StatusCreated || reply["issue"] != "MATRIX-1" {
@@ -245,7 +250,7 @@ func TestFeedbackCreatesIssueAndIsIdempotent(t *testing.T) {
 }
 
 func TestFeedbackQueuedWhenPlaneFails(t *testing.T) {
-	env := newTestEnv(t, nil)
+	env := newTestEnv(t, bothPlaneUsers)
 	env.creator.fail = true
 	body := feedbackJSON(2, "it broke", nil)
 	code, reply := env.post(t, "/round/v1/feedback", "patrick", body)
@@ -262,6 +267,63 @@ func TestFeedbackQueuedWhenPlaneFails(t *testing.T) {
 	row := env.store.feedback[uuidN(2)]
 	if row.PlaneAttempts != 1 || row.LastError == nil || row.ScreenshotPath != nil {
 		t.Fatalf("row %+v", row)
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("client went away") }
+
+func TestBodyReadErrorIs408(t *testing.T) {
+	env := newTestEnv(t, bothPlaneUsers)
+	for _, path := range []string{"/round/v1/events", "/round/v1/feedback"} {
+		req := httptest.NewRequest(http.MethodPost, path, failingReader{})
+		req.Header.Set("Authorization", "Bearer patrick")
+		rec := httptest.NewRecorder()
+		env.handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusRequestTimeout {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+	}
+}
+
+func screenshotFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+func TestScreenshotOnlyAfterTheInsert(t *testing.T) {
+	env := newTestEnv(t, bothPlaneUsers)
+	// A failed insert leaves no file, not even a temp file.
+	env.store.failNext = true
+	if code, _ := env.post(t, "/round/v1/feedback", "patrick", feedbackJSON(8, "x", testPNG)); code != http.StatusInternalServerError {
+		t.Fatalf("failed insert: %d", code)
+	}
+	if files := screenshotFiles(t, env.dir); len(files) != 0 {
+		t.Fatalf("files after a failed insert: %v", files)
+	}
+	// A post from another user with a used id (409) replaces nothing.
+	if code, _ := env.post(t, "/round/v1/feedback", "patrick", feedbackJSON(8, "x", testPNG)); code != http.StatusCreated {
+		t.Fatalf("first: %d", code)
+	}
+	other := append([]byte(screenshotPNGHeader), []byte("another picture")...)
+	if code, _ := env.post(t, "/round/v1/feedback", "dev", feedbackJSON(8, "x", other)); code != http.StatusConflict {
+		t.Fatalf("other user: %d", code)
+	}
+	data, err := os.ReadFile(filepath.Join(env.dir, uuidN(8)+".png"))
+	if err != nil || !bytes.Equal(data, testPNG) {
+		t.Fatalf("the screenshot was replaced: %v", err)
+	}
+	if files := screenshotFiles(t, env.dir); len(files) != 1 {
+		t.Fatalf("files: %v", files)
 	}
 }
 
@@ -297,13 +359,13 @@ func TestFeedbackSchema(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			env := newTestEnv(t, nil)
+			env := newTestEnv(t, bothPlaneUsers)
 			if code, reply := env.post(t, "/round/v1/feedback", "patrick", tc.body); code != tc.want {
 				t.Fatalf("got %d %v, want %d", code, reply, tc.want)
 			}
 		})
 	}
-	env := newTestEnv(t, nil)
+	env := newTestEnv(t, bothPlaneUsers)
 	many := make([]json.RawMessage, maxRecentEvents+1)
 	for i := range many {
 		many[i] = json.RawMessage(eventJSON(i, "room.open", `{}`))

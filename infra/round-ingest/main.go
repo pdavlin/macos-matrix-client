@@ -53,11 +53,12 @@ func run(log *slog.Logger) error {
 	}
 	processor := newFeedbackProcessor(store, plane, config.PlaneUsers, log)
 	server := &Server{
-		auth:          newOpenIDAuthenticator(config.SynapseURL, config.AllowedUsers),
-		store:         store,
-		feedback:      processor,
-		screenshotDir: config.ScreenshotDir,
-		log:           log,
+		auth:                newOpenIDAuthenticator(config.SynapseURL, config.AllowedUsers),
+		store:               store,
+		feedback:            processor,
+		screenshotDir:       config.ScreenshotDir,
+		feedbackReadTimeout: config.FeedbackReadTimeout,
+		log:                 log,
 	}
 
 	go processor.RunRetries(ctx)
@@ -88,16 +89,17 @@ func run(log *slog.Logger) error {
 	return nil
 }
 
-// runRetention deletes events older than 400 days, at start and then daily.
+// runRetention deletes events received more than 400 days ago, and empties
+// recent_events of feedback rows of that age, at start and then daily.
 func runRetention(ctx context.Context, store Store, log *slog.Logger) {
 	ticker := time.NewTicker(retentionPeriod)
 	defer ticker.Stop()
 	for {
-		deleted, err := store.DeleteEventsBefore(ctx, time.Now().Add(-eventRetention))
+		events, feedback, err := store.ApplyRetention(ctx, time.Now().Add(-eventRetention))
 		if err != nil {
-			log.Error("retention delete failed", "error", err)
-		} else if deleted > 0 {
-			log.Info("retention deleted old events", "deleted", deleted)
+			log.Error("retention failed", "error", err)
+		} else if events > 0 || feedback > 0 {
+			log.Info("retention applied", "deleted_events", events, "cleared_feedback", feedback)
 		}
 		select {
 		case <-ctx.Done():

@@ -35,12 +35,19 @@ is the `sub` that Synapse gives, never a value from the body.
 
 | Status | Meaning |
 | --- | --- |
-| 401 | no token, or Synapse does not know the token (get a new one) |
+| 401 | no token, a token longer than 256 chars, or Synapse does not know the token (get a new one) |
 | 403 | the user is not in `ALLOWED_USERS` |
 | 503 | Synapse did not answer the token check (try again later; do not get a new token) |
 
+| 408 | the body did not arrive in full (a timeout or an abort): send the same body again |
+
 Error bodies are `{"error": "<code>", "message": "..."}`. A 400 for an event
-also has `event_index` and `event_id`.
+also has `event_index` and `event_id`. A 400 means a bad shape only: the same
+body gets the same 400, so the app can drop it.
+
+Accepted risk: a Matrix OpenID token has no audience. A party that gets one
+of Patrick's OpenID tokens (a widget or an integration manager) can use it
+here until it expires (about 1 h).
 
 ### `GET /round/v1/health`
 
@@ -76,7 +83,8 @@ batch and names the first bad event. 413 if the body is too big.
 
 ### `POST /round/v1/feedback`
 
-Body at most 12 MiB:
+Body at most 12 MiB. The upload may take up to `FEEDBACK_READ_TIMEOUT`
+(default 10 minutes); other requests have 2 minutes.
 
 ```json
 {"id": "<uuid>", "ts": 1767000000000, "device_id": "...", "platform": "ios",
@@ -100,11 +108,14 @@ Replies:
   installed). The service retries: 1 min, doubled each time, at most 1 h, and
   all pending rows at each start.
 - 202 `{"queued": false}`: stored only, because `PLANE_USERS` leaves this
-  user out (the dev account).
+  user out (the dev account). An empty `PLANE_USERS` sends no feedback to
+  Plane.
 - 409: another user already used this `id`.
 
-A repeat `id` gives the reply for the stored row (201 once the issue exists)
-and never makes a second issue.
+A repeat `id` gives the reply for the current state of the stored row (202,
+then 201 once the issue exists) and never makes a second issue. The
+screenshot file gets its name only after the row is stored, so a refused or
+failed post replaces no file.
 
 Content rule (Patrick, 2026-12-29): metadata only. No message bodies, no
 search text, no display names, no tokens or keys. IDs, enumerated values,
@@ -125,8 +136,16 @@ this rule.
   OS, device, user, time, the context as a list, the screenshot path on the
   box, and `recent events: N, in round_analytics.feedback id <id>`. The
   recent events themselves are not in Plane.
-- Any 2xx marks the row done. A 409 for the external id reads the issue that
-  already exists. The service does not upload the screenshot to Plane.
+- A 2xx with an issue `id` marks the row done (`MATRIX-<sequence_id>`, or
+  the issue UUID if there is no `sequence_id`). A 2xx with no `id`, a 3xx (not
+  followed), or any other status is a failure that retries.
+- A repeat create for the same `external_id` and `external_source` gets 409
+  `{"error": "Issue with the same external id and external source already
+  exists", "id": "<uuid>"}`. The service then reads that issue (the `id` must
+  be a UUID) and marks the row done, so a crash between the create and the
+  database update makes no second ticket. The orchestrator verified the 201
+  (with `external_id` echoed) and this 409 on the real Plane on 2026-12-29.
+- The service does not upload the screenshot to Plane.
 
 ## Build and install
 
@@ -144,6 +163,7 @@ First install on the box (as root):
 useradd --system --no-create-home --shell /usr/sbin/nologin round-ingest
 sudo -u postgres psql -c 'CREATE ROLE "round-ingest" LOGIN'
 sudo -u postgres psql -c 'CREATE DATABASE round_analytics OWNER "round-ingest"'
+sudo -u postgres psql -c 'REVOKE CONNECT, TEMPORARY ON DATABASE round_analytics FROM PUBLIC'
 install -d -m 0750 -o root -g round-ingest /etc/round-ingest
 install -m 0640 -o root -g round-ingest env.example /etc/round-ingest/env   # then edit the values
 install -m 0755 /tmp/round-ingest /usr/local/bin/round-ingest
@@ -155,12 +175,20 @@ curl -s http://127.0.0.1:8090/round/v1/health
 The service applies `migrations/*.sql` at start (table `schema_migrations`).
 Add a new numbered file for a schema change; do not edit one that has run.
 
-Update: `scripts/deploy.sh` (in this folder) builds, copies, installs, and
-restarts.
+Update: `scripts/deploy.sh` (in this folder) tests, builds, copies (to a
+private `mktemp -d` directory on the box), installs, and restarts.
 
-The Postgres store test needs an empty database:
-`ROUND_INGEST_TEST_DATABASE_URL=... go test ./...`. Without it the test is
-skipped and the rest use an in-memory store.
+The Postgres store test (`TestPostgresStore`) needs an empty database, and CI
+skips it. Without `ROUND_INGEST_TEST_DATABASE_URL` the test is skipped and the
+rest use an in-memory store. To run it on the box (as root):
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o round-ingest.test .   # on the Mac, then copy it over
+sudo -u postgres psql -c 'CREATE DATABASE round_ingest_test OWNER "round-ingest"'
+sudo -u round-ingest env ROUND_INGEST_TEST_DATABASE_URL='postgres:///round_ingest_test?host=/var/run/postgresql&user=round-ingest' \
+    ./round-ingest.test -test.run TestPostgresStore -test.v
+sudo -u postgres psql -c 'DROP DATABASE round_ingest_test'
+```
 
 ## Useful queries
 
@@ -175,5 +203,7 @@ SELECT count(*) FROM events WHERE user_id = '@patrick:davlin.io';
 
 Run them with `sudo -u round-ingest psql round_analytics`.
 
-Retention: once a day the service deletes events older than 400 days.
-Feedback rows are kept.
+Retention: at start and then once a day, the service deletes events received
+more than 400 days ago (by `received_at`, the server's clock, not the client
+`ts`). For feedback rows of that age it sets `recent_events` to `[]`, and
+keeps the text, the screenshot path, and the issue link.
