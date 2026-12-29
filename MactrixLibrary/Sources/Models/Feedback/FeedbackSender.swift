@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Synchronization
 
 /// Sends feedback reports to round-ingest (MATRIX-331), through the
 /// uploader of MATRIX-330: its HTTP path, its token cache, and its 401 rule.
@@ -17,7 +18,11 @@ import OSLog
 ///   then double, at most 1 hour, as the uploader waits. No new token for a
 ///   503.
 /// - A report goes only with its own user's session.
-/// - A report that waited more than 7 days is marked as refused with
+/// - A post that has no answer in `postTimeout` (60 s) is a later try, so
+///   that a form never waits for ever: the row is saved, and the server
+///   dedupes on the report ID.
+/// - A report that waited more than 7 days gets one last post; if that
+///   post too is a later try, it is marked as refused with
 ///   `expiredStatus`, so that the next form shows it.
 /// - While the usage-data switch is off, a report goes with no events.
 /// - One flush runs at a time; a flush skips the report that a send posts.
@@ -34,6 +39,8 @@ public actor FeedbackSender {
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     /// Whether the usage-data switch is on now.
     private let sharesUsageData: @Sendable () -> Bool
+    /// The longest wait for the answer of one post.
+    private let postTimeout: TimeInterval
     /// Records `feedback.sent` for each report that the server took.
     private let didSend: @Sendable (_ hasScreenshot: Bool, _ length: Int) -> Void
 
@@ -51,6 +58,7 @@ public actor FeedbackSender {
         now: @escaping @Sendable () -> Date = { Date() },
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
         sharesUsageData: @escaping @Sendable () -> Bool = { true },
+        postTimeout: TimeInterval = 60,
         didSend: @escaping @Sendable (_ hasScreenshot: Bool, _ length: Int) -> Void = { _, _ in }
     ) {
         self.store = store
@@ -58,6 +66,7 @@ public actor FeedbackSender {
         self.now = now
         self.sleep = sleep
         self.sharesUsageData = sharesUsageData
+        self.postTimeout = postTimeout
         self.didSend = didSend
     }
 
@@ -74,9 +83,11 @@ public actor FeedbackSender {
     public func send(id: UUID, body: Data, userID: String) async -> FeedbackOutcome {
         inFlight.insert(id)
         defer { inFlight.remove(id) }
+        // With the switch off, no events go in the outbox either.
+        let body = sharesUsageData() ? body : FeedbackPayload.removingRecentEvents(from: body) ?? body
         let row = FeedbackOutboxRow(id: id, userID: userID, createdAt: AnalyticsRecord.unixMilliseconds(now()), body: body)
         let isKept = await store.outbox("save feedback", writes: true) { try $0.saveFeedback(row) } != nil
-        switch await post(row) {
+        switch await postWithTimeout(row) {
         case let .sent(outcome):
             await remove(id)
             succeeded()
@@ -113,13 +124,8 @@ public actor FeedbackSender {
         let oldest = AnalyticsRecord.unixMilliseconds(now().addingTimeInterval(-Self.maxAge))
         var hasFailed = false
         for row in rows where !inFlight.contains(row.id) {
-            if row.createdAt < oldest {
-                Logger.analytics.fault("a waiting feedback is older than 7 days: it stays for the form")
-                await markRefused(row.id, status: Self.expiredStatus)
-                continue
-            }
             inFlight.insert(row.id)
-            let result = await post(row)
+            let result = await postWithTimeout(row)
             inFlight.remove(row.id)
             switch result {
             case .sent:
@@ -127,6 +133,10 @@ public actor FeedbackSender {
             case let .refused(status):
                 Logger.analytics.fault("the server refused a waiting feedback (\(status)): it stays for the form")
                 await markRefused(row.id, status: status)
+            case .later where row.createdAt < oldest:
+                // The last post of an old report: the next form shows it.
+                Logger.analytics.fault("a waiting feedback is older than 7 days: it stays for the form")
+                await markRefused(row.id, status: Self.expiredStatus)
             case .later:
                 // The next rows go too: one bad row holds back no other.
                 hasFailed = true
@@ -171,6 +181,30 @@ public actor FeedbackSender {
         case sent(FeedbackOutcome)
         case refused(Int)
         case later
+    }
+
+    /// `post(_:)`, or a later try when no answer comes in `postTimeout`.
+    /// A task group cannot do it: it waits for each child, also for a post
+    /// that ignores the cancel. So the post and the timer are tasks, and
+    /// the first result wins; the post is then cancelled.
+    private func postWithTimeout(_ row: FeedbackOutboxRow) async -> PostResult {
+        let first = FirstResult<PostResult>()
+        let posting = Task { await first.finish(self.post(row)) }
+        let timeout = postTimeout
+        let timer = Task {
+            do {
+                try await Task.sleep(for: .seconds(timeout))
+            } catch {
+                return
+            }
+            if first.finish(.later) {
+                Logger.analytics.error("a feedback post had no answer in \(Int(timeout)) s: a later try follows")
+            }
+        }
+        let result = await first.value
+        posting.cancel()
+        timer.cancel()
+        return result
     }
 
     private func post(_ row: FeedbackOutboxRow) async -> PostResult {
@@ -255,6 +289,47 @@ public actor FeedbackSender {
         retryAt = nil
         retryTask = nil
         await flush()
+    }
+}
+
+/// The first of several results: later ones are dropped.
+private final class FirstResult<Value: Sendable>: Sendable {
+    private enum State {
+        case waiting(CheckedContinuation<Value, Never>?)
+        case done(Value)
+    }
+
+    private let state = Mutex(State.waiting(nil))
+
+    /// Keeps `value` if it is the first. Returns whether it was.
+    @discardableResult
+    func finish(_ value: Value) -> Bool {
+        let waiting: CheckedContinuation<Value, Never>?? = state.withLock { state in
+            guard case let .waiting(continuation) = state else { return nil }
+            state = .done(value)
+            return .some(continuation)
+        }
+        guard let waiting else { return false }
+        waiting?.resume(returning: value)
+        return true
+    }
+
+    /// The first result, when it comes.
+    var value: Value {
+        get async {
+            await withCheckedContinuation { continuation in
+                let done: Value? = state.withLock { state in
+                    switch state {
+                    case let .done(value):
+                        return value
+                    case .waiting:
+                        state = .waiting(continuation)
+                        return nil
+                    }
+                }
+                if let done { continuation.resume(returning: done) }
+            }
+        }
     }
 }
 

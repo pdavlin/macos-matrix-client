@@ -166,6 +166,30 @@ struct FeedbackFormModelTests {
         #expect(model.reportID != id)
     }
 
+    /// The new ID is there before the discard ends: a quick second Send is
+    /// a new report, never the refused one.
+    @Test func aRefusalHasANewIDBeforeTheDiscard() async {
+        let gate = AsyncStream<Void>.makeStream()
+        var discarded: [UUID] = []
+        let model = FeedbackFormModel(screenshot: nil, send: { _ in .refused(status: 400) }, discard: { id in
+            discarded.append(id)
+            for await _ in gate.stream {
+                break
+            }
+        })
+        model.text = "Slow."
+        let id = model.reportID
+        let send = Task { await model.send() }
+        while discarded.isEmpty {
+            await Task.yield()
+        }
+        #expect(model.reportID != id)
+        #expect(model.canSend)
+        gate.continuation.yield()
+        await send.value
+        #expect(discarded == [id])
+    }
+
     /// A form that closes during the send leaves a refusal in the outbox,
     /// for the next form.
     @Test func aCloseDuringTheSendKeepsTheRefusal() async {

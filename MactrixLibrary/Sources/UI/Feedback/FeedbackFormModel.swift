@@ -146,13 +146,22 @@ public final class FeedbackFormModel {
             return
         }
         // The text stays in the form.
+        let showsRefusal = if case .refused = outcome {
+            !isClosed
+        } else {
+            false
+        }
+        if showsRefusal {
+            // A new ID before the form can send again: the next Send is a
+            // new report, never the refused one.
+            reportID = UUID()
+        }
         phase = .editing
         problem = outcome.message
-        if case .refused = outcome, !isClosed {
+        if showsRefusal {
             // The user sees the refusal: the outbox need not keep it. A
             // closed form leaves it for the next form.
             await discardAction(id)
-            reportID = UUID()
         }
         // `notSaved`: no report is kept, and a second send uses the same ID.
     }

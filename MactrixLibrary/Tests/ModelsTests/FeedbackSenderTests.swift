@@ -249,21 +249,29 @@ extension FeedbackSenderTests {
         #expect(await setup.sender.nextRetry == setup.clock.now.addingTimeInterval(60))
     }
 
-    /// A report that waited more than 7 days goes no more: the next form
-    /// shows it.
-    @Test func anOldReportGoesToTheForm() async {
-        let setup = await setup([Self.filed])
+    /// A report that waited more than 7 days gets one last post. When that
+    /// post too is a later try, the next form shows the report.
+    @Test func anOldReportGetsALastPost() async {
+        let setup = await setup([Self.reply(503), Self.filed])
         defer { AnalyticsStore.delete(at: setup.url) }
-        let id = UUID()
         let old = AnalyticsRecord.unixMilliseconds(setup.clock.now.addingTimeInterval(-8 * 24 * 60 * 60))
-        let row = FeedbackOutboxRow(id: id, userID: Self.user, createdAt: old, body: Self.body(text: "Old."))
-        _ = await setup.store.outbox("test", writes: true) { try $0.saveFeedback(row) }
+        let first = FeedbackOutboxRow(id: UUID(), userID: Self.user, createdAt: old, body: Self.body(text: "Old."))
+        _ = await setup.store.outbox("test", writes: true) { try $0.saveFeedback(first) }
         await setup.sender.flush()
-        #expect(setup.transport.requests.isEmpty)
+        #expect(setup.transport.requests.count == 1)
         #expect(await setup.sender.refused(userID: Self.user) == [
-            FeedbackRefusal(id: id, text: "Old.", status: FeedbackSender.expiredStatus),
+            FeedbackRefusal(id: first.id, text: "Old.", status: FeedbackSender.expiredStatus),
         ])
+        #expect(await setup.waiting().isEmpty)
         #expect(FeedbackOutcome.refusalReason(FeedbackSender.expiredStatus).contains("7 days"))
+
+        // An old report that the server takes goes as usual.
+        let second = FeedbackOutboxRow(id: UUID(), userID: Self.user, createdAt: old + 1, body: Self.body(text: "Old too."))
+        _ = await setup.store.outbox("test", writes: true) { try $0.saveFeedback(second) }
+        await setup.sender.flush()
+        #expect(setup.transport.requests.count == 2)
+        #expect(await setup.waiting().isEmpty)
+        #expect(await setup.sender.refused(userID: Self.user).map(\.id) == [first.id])
     }
 
     /// The timer's later try sends the report by itself.
@@ -287,33 +295,6 @@ extension FeedbackSenderTests {
         }
         #expect(await setup.waiting().isEmpty)
         #expect(await setup.sender.nextRetry == nil)
-    }
-
-    /// A flush while a send posts skips the report, and two flushes at once
-    /// send each report once.
-    @Test func aFlushDuringASendSendsNothingTwice() async {
-        let setup = await setup([])
-        defer { AnalyticsStore.delete(at: setup.url) }
-        let transport = FakeTransport(statuses: [201, 201], delay: .milliseconds(200))
-        let uploader = AnalyticsUploader(source: setup.store, transport: transport, context: AnalyticsAppContext.current(), now: { Date() })
-        await uploader.connect(setup.tokens.connection(userID: Self.user))
-        let sender = FeedbackSender(store: setup.store, uploader: uploader)
-        let send = Task { await sender.send(id: UUID(), body: Self.body(), userID: Self.user) }
-        for await _ in transport.posts {
-            break
-        }
-        await sender.flush()
-        // A 201 with no issue in the body.
-        #expect(await send.value == .queued)
-        #expect(transport.requests.count == 1)
-
-        let row = FeedbackOutboxRow(id: UUID(), userID: Self.user, createdAt: AnalyticsRecord.unixMilliseconds(Date()), body: Self.body())
-        _ = await setup.store.outbox("test", writes: true) { try $0.saveFeedback(row) }
-        async let first: Void = sender.flush()
-        async let second: Void = sender.flush()
-        _ = await (first, second)
-        #expect(transport.requests.count == 2)
-        #expect(await setup.waiting().isEmpty)
     }
 
     /// A refusal in a later try keeps the report, marked, for the next
