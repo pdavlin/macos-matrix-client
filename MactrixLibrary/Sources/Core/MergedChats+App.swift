@@ -267,11 +267,7 @@ public extension MatrixClient {
         for roomId in roomIds {
             do {
                 guard let room = try client.getRoom(roomId: roomId) else { continue }
-                let timeline = try await Self.mainReceiptTimeline(of: room)
-                try await timeline.markAsRead(receiptType: .read)
-                if try await room.roomInfo().isMarkedUnread {
-                    try await room.setUnreadFlag(newValue: false)
-                }
+                try await Self.markAsRead(room)
             } catch {
                 Logger.mergedChats.error(
                     "failed to mark \(roomId, privacy: .public) as read: \(String(describing: error), privacy: .public)"
@@ -281,6 +277,20 @@ public extension MatrixClient {
             }
         }
         return failed
+    }
+
+    /// The step of `markAsRead(roomIds:)` for one room: the main receipt
+    /// through `mainReceiptTimeline(of:)`, then the marked-unread flag
+    /// cleared where it is set. The local-server tests use it too
+    /// (MATRIX-336).
+    ///
+    /// - Parameter room: the room.
+    internal static func markAsRead(_ room: MatrixRustSDK.Room) async throws {
+        let timeline = try await mainReceiptTimeline(of: room)
+        try await timeline.markAsRead(receiptType: .read)
+        if try await room.roomInfo().isMarkedUnread {
+            try await room.setUnreadFlag(newValue: false)
+        }
     }
 
     /// MATRIX-326: a timeline of `room` whose read receipts are for the

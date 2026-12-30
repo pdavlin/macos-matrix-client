@@ -375,14 +375,15 @@ extension LocalDevice {
         #expect(isStored)
     }
 
-    /// Marks the chat as read, as the chat list and an open chat do.
+    /// Marks the chat as read with the step of the app's Mark as Read for
+    /// one room (`MatrixClient.markAsRead(_:)`): a main receipt through a
+    /// room timeline, then the marked-unread flag cleared. MATRIX-336: not
+    /// `Room.markAsRead`, whose receipt is unthreaded and can be on a thread
+    /// reply.
     func markAsRead(_ roomId: String) async {
         do {
             let room = try #require(try client.getRoom(roomId: roomId))
-            try await room.markAsRead(receiptType: .read)
-            if try await room.roomInfo().isMarkedUnread {
-                try await room.setUnreadFlag(newValue: false)
-            }
+            try await MatrixClient.markAsRead(room)
         } catch {
             Issue.record(error)
         }

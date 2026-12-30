@@ -32,7 +32,61 @@ import Foundation
 /// - A notification's Mark as Read also reads the notified event when Round
 ///   can lack it or when it is in a thread: see
 ///   `notifiedEventReceipt(threadRoot:isInStore:storedThreadRoot:)`.
+///
+/// MATRIX-336: the timelines that may send `.read` are in
+/// `sendsReadReceipt(through:)`. An unthreaded `m.read` on a thread reply
+/// that the server has for the account does not come from Round. The known
+/// source is a bridge echo: mautrix-slack posts `read_markers` in the room
+/// a moment after Round's main receipt, and the server stores that as an
+/// unthreaded `m.read`. On 2026-12-28 all four such receipts on the server
+/// came from mautrix-slack.
 public enum TimelineReadReceiptRule {
+    /// The focus of a timeline, for its `.read` receipts (MATRIX-336). The
+    /// SDK picks the receipt thread from the focus
+    /// (matrix-sdk-ui `src/timeline/controller/mod.rs`,
+    /// `TimelineFocusKind::receipt_thread`, at the pinned SDK commit
+    /// 5e0a2b8): a thread root gives a threaded receipt, a focus that hides
+    /// the events of threads gives a main receipt, and every other focus
+    /// gives an unthreaded receipt. `Room.markAsRead` builds a timeline with
+    /// the default focus, a live timeline that shows the events of threads
+    /// (matrix-sdk-ui `src/timeline/builder.rs`, `TimelineBuilder::new`).
+    public enum ReceiptFocus: Equatable, Sendable {
+        /// A live room timeline. `hidesThreadEvents` is the SDK's
+        /// `hideThreadedEvents`.
+        case room(hidesThreadEvents: Bool)
+        /// A thread timeline.
+        case thread(root: String)
+        /// A timeline around one event (a permalink).
+        case event
+        /// The pinned events.
+        case pinnedEvents
+    }
+
+    /// Whether Round may send `.read` (or `.readPrivate`) through a timeline
+    /// with this focus: only a room timeline that hides the events of
+    /// threads (a main receipt) and a thread timeline (a threaded receipt).
+    /// Every other focus can give an unthreaded receipt, which can be on a
+    /// thread reply. `.fullyRead` is not a read receipt and is not in this
+    /// rule.
+    ///
+    /// ```swift
+    /// TimelineReadReceiptRule.sendsReadReceipt(through: .room(hidesThreadEvents: false))
+    /// // false
+    /// ```
+    ///
+    /// - Parameter focus: the focus of the timeline.
+    /// - Returns: True if the timeline may send `.read`.
+    public static func sendsReadReceipt(through focus: ReceiptFocus) -> Bool {
+        switch focus {
+        case let .room(hidesThreadEvents):
+            hidesThreadEvents
+        case .thread:
+            true
+        case .event, .pinnedEvents:
+            false
+        }
+    }
+
     /// Whether the view sends `.read` while it shows: always. A thread
     /// timeline gets a threaded receipt.
     public static func sendsReadReceipt(isThreadTimeline _: Bool) -> Bool {

@@ -24,6 +24,7 @@ final class NotificationReceiptTests: XCTestCase {
         XCTAssertEqual(failed, [])
         XCTAssertEqual(log.calls, ["read \(rooms[0])", "flag \(rooms[0]) false"])
         XCTAssertEqual(log.timelineFocuses, [.live(hideThreadedEvents: true)])
+        XCTAssertEqual(log.readReceiptFocuses, [.live(hideThreadedEvents: true)])
     }
 
     /// The store does not have the pushed event, and the push does not say
@@ -33,7 +34,7 @@ final class NotificationReceiptTests: XCTestCase {
     func testAnEventThatIsNotInTheStoreGetsAMainReceipt() async throws {
         let log = FakeSDKLog()
         let room = FakeSDKRoom(rooms[0], log, isMarkedUnread: true)
-        room.timeline.storedEvents = ["$old": nil]
+        room.storedEvents = ["$old": nil]
         let client = try await FakeSDKClient.makeClient([room], log: log)
 
         await client.markAsRead(roomIds: [rooms[0]])
@@ -42,12 +43,32 @@ final class NotificationReceiptTests: XCTestCase {
         XCTAssertEqual(log.calls, ["read \(rooms[0])", "flag \(rooms[0]) false", "receipt \(rooms[0]) main $pushed"])
     }
 
+    /// MATRIX-336: the lookup of a push with no thread root builds a
+    /// timeline that shows the events of threads. The SDK would send an
+    /// unthreaded receipt through it, so no receipt goes through it: the
+    /// only `.read` is the chat's, through the room timeline.
+    func testTheLookupTimelineSendsNoReceipt() async throws {
+        for stored: [String: String?] in [[:], ["$pushed": nil], ["$pushed": "$root"]] {
+            let log = FakeSDKLog()
+            let room = FakeSDKRoom(rooms[0], log)
+            room.storedEvents = stored
+            let client = try await FakeSDKClient.makeClient([room], log: log)
+
+            await client.markAsRead(roomIds: [rooms[0]])
+            await client.markNotifiedEventAsRead("$pushed", inRoom: rooms[0], threadRoot: nil)
+
+            XCTAssertEqual(log.timelineFocuses, [.live(hideThreadedEvents: true), .live(hideThreadedEvents: false)], "\(stored)")
+            XCTAssertEqual(log.readReceiptFocuses, [.live(hideThreadedEvents: true)], "\(stored)")
+            XCTAssertFalse(log.calls.contains { $0.contains("unthreaded") }, "\(stored): \(log.calls)")
+        }
+    }
+
     /// The store has the event and it is in the main timeline: the chat's
     /// receipt is on it or on a newer one, and it does not move back.
     func testAMainEventInTheStoreGetsNoSecondReceipt() async throws {
         let log = FakeSDKLog()
         let room = FakeSDKRoom(rooms[0], log)
-        room.timeline.storedEvents = ["$pushed": nil, "$newer": nil]
+        room.storedEvents = ["$pushed": nil, "$newer": nil]
         let client = try await FakeSDKClient.makeClient([room], log: log)
 
         await client.markAsRead(roomIds: [rooms[0]])
@@ -63,7 +84,7 @@ final class NotificationReceiptTests: XCTestCase {
         for stored in [false, true] {
             let log = FakeSDKLog()
             let room = FakeSDKRoom(rooms[0], log)
-            room.timeline.storedEvents = stored ? ["$reply": "$root"] : [:]
+            room.storedEvents = stored ? ["$reply": "$root"] : [:]
             let client = try await FakeSDKClient.makeClient([room], log: log)
 
             await client.markAsRead(roomIds: [rooms[0]])
@@ -83,7 +104,7 @@ final class NotificationReceiptTests: XCTestCase {
     func testTheStoredEventGivesTheThreadRoot() async throws {
         let log = FakeSDKLog()
         let room = FakeSDKRoom(rooms[0], log)
-        room.timeline.storedEvents = ["$reply": "$root"]
+        room.storedEvents = ["$reply": "$root"]
         let client = try await FakeSDKClient.makeClient([room], log: log)
 
         await client.markNotifiedEventAsRead("$reply", inRoom: rooms[0], threadRoot: nil)
@@ -118,7 +139,7 @@ final class NotificationReceiptTests: XCTestCase {
     func testTheMacReadsANotifiedThreadEvent() async throws {
         let log = FakeSDKLog()
         let room = FakeSDKRoom(rooms[0], log)
-        room.timeline.storedEvents = ["$reply": "$root", "$main": nil]
+        room.storedEvents = ["$reply": "$root", "$main": nil]
         let client = try await FakeSDKClient.makeClient([room], log: log)
         let actions = LiveNotificationActions(client: client)
 

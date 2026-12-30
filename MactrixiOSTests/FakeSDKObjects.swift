@@ -1,6 +1,8 @@
 @testable import Core
 import Foundation
 import MatrixRustSDK
+import Models
+import XCTest
 
 /// Fakes of the SDK objects that the chat list and a chat screen use
 /// (MATRIX-305). A fake has no Rust object behind it, so it must override
@@ -22,6 +24,9 @@ final class FakeSDKLog: @unchecked Sendable {
     /// MATRIX-326: the focus of each timeline that a fake room built, in
     /// order.
     var timelineFocuses: [TimelineFocus] = []
+    /// MATRIX-336: the build focus of the timeline of each `.read` or
+    /// `.readPrivate` receipt that a fake timeline sent, in order.
+    var readReceiptFocuses: [TimelineFocus] = []
     /// MATRIX-253: the saved composer drafts by room ID, then thread root
     /// ("" for the room timeline), and the draft writes, in order.
     var drafts: [String: [String: ComposerDraft]] = [:]
@@ -141,15 +146,20 @@ final class FakeSDKRoom: MatrixRustSDK.Room, @unchecked Sendable {
     // MARK: Changes
 
     /// MATRIX-326: Round does not call it (its receipt is unthreaded). The
-    /// call shows in the log, so a test that expects "read" fails.
+    /// call shows in the log and fails the test (MATRIX-336).
     @MainActor
     override func markAsRead(receiptType _: ReceiptType) async throws {
+        XCTFail("Room.markAsRead sends an unthreaded receipt")
         try await log.call("unthreaded read \(roomID)")
     }
 
-    /// MATRIX-255: the receipt of a notification's Mark as Read.
+    /// MATRIX-255: the receipt of a notification's Mark as Read. An
+    /// unthreaded `.read` fails the test (MATRIX-336).
     @MainActor
-    override func sendSingleReceipt(receiptType _: ReceiptType, thread: ReceiptThread, eventId: String) async throws {
+    override func sendSingleReceipt(receiptType: ReceiptType, thread: ReceiptThread, eventId: String) async throws {
+        if receiptType != .fullyRead, thread == .unthreaded {
+            XCTFail("an unthreaded .read receipt on \(eventId)")
+        }
         try await log.call("receipt \(roomID) \(thread) \(eventId)")
     }
 
@@ -195,7 +205,7 @@ final class FakeSDKRoom: MatrixRustSDK.Room, @unchecked Sendable {
         false
     }
 
-    override func membership() -> Membership {
+    override func membership() -> MatrixRustSDK.Membership {
         .joined
     }
 
@@ -207,7 +217,7 @@ final class FakeSDKRoom: MatrixRustSDK.Room, @unchecked Sendable {
         false
     }
 
-    override func encryptionState() -> EncryptionState {
+    override func encryptionState() -> MatrixRustSDK.EncryptionState {
         .notEncrypted
     }
 
@@ -267,25 +277,23 @@ final class FakeSDKRoom: MatrixRustSDK.Room, @unchecked Sendable {
         nil
     }
 
-    /// MATRIX-255, MATRIX-326: the timeline of the room. Each call of
+    /// MATRIX-255, MATRIX-326: the events in the store of the room, with
+    /// the root of their thread or nil. Each call of
     /// `timelineWithConfiguration` for a send-only timeline (one that
     /// reports no decryption failures: Mark as Read and the notification
-    /// lookup) returns it and logs the focus. A view's timeline
-    /// (`LiveTimeline`, which reports them) gets `NoNetwork`, because the
-    /// fake has no listener and no pagination.
-    var timeline: FakeSDKTimeline {
-        if let builtTimeline { return builtTimeline }
-        let timeline = FakeSDKTimeline(roomID: roomID, log: log)
-        builtTimeline = timeline
-        return timeline
-    }
-
-    private nonisolated(unsafe) var builtTimeline: FakeSDKTimeline?
+    /// lookup) logs the focus and returns a new timeline with that focus and
+    /// these events (MATRIX-336), so a receipt shows the focus of the
+    /// timeline that sent it. A view's timeline (`LiveTimeline`, which
+    /// reports them) gets `NoNetwork`, because the fake has no listener and
+    /// no pagination.
+    nonisolated(unsafe) var storedEvents: [String: String?] = [:]
 
     @MainActor
     override func timelineWithConfiguration(configuration: TimelineConfiguration) async throws -> Timeline {
         guard !configuration.reportUtds else { throw FakeSDKLog.NoNetwork() }
         log.timelineFocuses.append(configuration.focus)
+        let timeline = FakeSDKTimeline(roomID: roomID, log: log, focus: configuration.focus)
+        timeline.storedEvents = storedEvents
         return timeline
     }
 
@@ -308,23 +316,50 @@ final class FakeSDKRoom: MatrixRustSDK.Room, @unchecked Sendable {
 
 /// MATRIX-255, MATRIX-326: a room's timeline. Its Mark as Read logs
 /// "read <room>", and it finds the events that it loaded from the store.
+///
+/// MATRIX-336: it has the focus that it was built with. A `.read` or
+/// `.readPrivate` receipt logs that focus in `readReceiptFocuses`. A focus
+/// that `TimelineReadReceiptRule.sendsReadReceipt(through:)` refuses (the
+/// SDK would send an unthreaded receipt) logs "unthreaded read <room>" and
+/// fails the test.
 final class FakeSDKTimeline: MatrixRustSDK.Timeline, @unchecked Sendable {
     private struct NotInTheStore: Error {}
 
     nonisolated(unsafe) var roomID = ""
     nonisolated(unsafe) var log: FakeSDKLog!
+    nonisolated(unsafe) var focus: TimelineFocus = .live(hideThreadedEvents: true)
     /// The events in the store, with the root of their thread or nil.
     nonisolated(unsafe) var storedEvents: [String: String?] = [:]
 
-    convenience init(roomID: String, log: FakeSDKLog) {
+    convenience init(roomID: String, log: FakeSDKLog, focus: TimelineFocus) {
         self.init(noHandle: .init())
         self.roomID = roomID
         self.log = log
+        self.focus = focus
     }
 
     @MainActor
-    override func markAsRead(receiptType _: ReceiptType) async throws {
-        try await log.call("read \(roomID)")
+    override func markAsRead(receiptType: ReceiptType) async throws {
+        try await log.call(receiptCall(receiptType, "read \(roomID)"))
+    }
+
+    @MainActor
+    override func sendReadReceipt(receiptType: ReceiptType, eventId: String) async throws {
+        try await log.call(receiptCall(receiptType, "read \(roomID) \(eventId)"))
+    }
+
+    /// The log text of a receipt: `text` for `.fullyRead` and for a focus
+    /// that the rule allows, else "unthreaded " before it, with a test
+    /// failure.
+    @MainActor
+    private func receiptCall(_ receiptType: ReceiptType, _ text: String) -> String {
+        guard receiptType != .fullyRead else { return text }
+        log.readReceiptFocuses.append(focus)
+        guard TimelineReadReceiptRule.sendsReadReceipt(through: focus.receiptFocus) else {
+            XCTFail("a .read receipt through a timeline with focus \(focus): the SDK sends it unthreaded")
+            return "unthreaded \(text)"
+        }
+        return text
     }
 
     override func getEventTimelineItemByEventId(eventId: String) async throws -> MatrixRustSDK.EventTimelineItem {

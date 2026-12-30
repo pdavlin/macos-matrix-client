@@ -42,3 +42,18 @@ struct NotifiedEventReceiptRuleTests {
         #expect(TimelineReadReceiptRule.notifiedEventReceipt(threadRoot: nil, isInStore: false, storedThreadRoot: nil) == .main)
     }
 }
+
+/// MATRIX-336: the timelines that may send `.read`. Only those whose SDK
+/// receipt is main or threaded, never unthreaded.
+struct ReadReceiptFocusRuleTests {
+    @Test(arguments: [
+        (TimelineReadReceiptRule.ReceiptFocus.room(hidesThreadEvents: true), true),
+        (.thread(root: "$root"), true),
+        (.room(hidesThreadEvents: false), false),
+        (.event, false),
+        (.pinnedEvents, false),
+    ])
+    func onlyAMainOrAThreadTimelineSendsRead(focus: TimelineReadReceiptRule.ReceiptFocus, sends: Bool) {
+        #expect(TimelineReadReceiptRule.sendsReadReceipt(through: focus) == sends)
+    }
+}
