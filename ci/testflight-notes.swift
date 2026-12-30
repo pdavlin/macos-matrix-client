@@ -3,8 +3,8 @@
 // Makes the "What to Test" text of a TestFlight build and writes it to
 // NOTES_PATH. ci/asc-set-whats-new.swift puts it on the build after the
 // upload. The range starts at the head commit of the newest successful run of
-// this workflow (GitHub REST API) that is not this run, is not at this run's
-// commit, and is an ancestor of it. With no such run: the last 20 commits.
+// this workflow (GitHub REST API) that is not this run and is this run's
+// commit or an ancestor of it. With no such run: the last 20 commits.
 //
 // The text has only the build number, short SHAs, and commit subjects: a
 // header line, then one line per story, "MATRIX-NNN: " and the start of the
@@ -47,10 +47,6 @@ struct Commit: Equatable {
     let parents: [String]
     let subject: String
     let files: [String]
-
-    var isMerge: Bool {
-        parents.count > 1
-    }
 
     /// True when the commit changes files and all of them are in unlisted folders.
     var isUnlisted: Bool {
@@ -154,7 +150,7 @@ typealias StoryLine = (text: String, isUnlisted: Bool)
 func storyLines(_ commits: [Commit]) -> [StoryLine] {
     var order: [String] = []
     var groups: [String: [(Commit, Subject)]] = [:]
-    for commit in commits where !commit.isMerge {
+    for commit in commits where commit.parents.count <= 1 {
         let subject = parseSubject(commit.subject)
         let key = subject.stories ?? "commit " + commit.sha
         if groups[key] == nil { order.append(key) }
@@ -183,6 +179,10 @@ func notesText(buildNumber: String, head: String, previous: PreviousBuild?, comm
         "Build \(buildNumber) (\(shortSHA(head))). The last \(fallbackCount) commits (no earlier TestFlight build found):"
     }
     let all = storyLines(commits)
+    if all.isEmpty, let previous {
+        // For example a new run at the commit of the previous build.
+        return "Build \(buildNumber) (\(shortSHA(head))). No changes since build \(previous.buildNumber) (\(shortSHA(previous.sha)))."
+    }
     let listed = all.filter { !$0.isUnlisted }
     let lines: [String]
     var also: [String] = []
@@ -234,11 +234,11 @@ func decodeRuns(_ data: Data) throws -> [WorkflowRun] {
     return try decoder.decode(WorkflowRuns.self, from: data).workflowRuns
 }
 
-/// The newest run (by run number) that is not this run, is not at this
-/// commit, and whose commit is an ancestor of this commit.
+/// The newest run (by run number) that is not this run and whose commit is
+/// this commit or an ancestor of it.
 func previousRun(_ runs: [WorkflowRun], currentRunID: Int?, head: String, isAncestor: (String) -> Bool) -> WorkflowRun? {
     runs.sorted { $0.runNumber > $1.runNumber }.first { run in
-        run.id != currentRunID && run.headSha != head && isAncestor(run.headSha)
+        run.id != currentRunID && (run.headSha == head || isAncestor(run.headSha))
     }
 }
 
@@ -259,7 +259,10 @@ func successfulRuns(environment env: [String: String]) async throws -> [Workflow
     request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
     request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-    let (data, response) = try await URLSession.shared.data(for: request)
+    // At most 60 s in all, so that a slow API cannot hold the step.
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.timeoutIntervalForResource = 60
+    let (data, response) = try await URLSession(configuration: configuration).data(for: request)
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
     guard status == 200 else { throw NotesError(description: "GET \(url.path) returned HTTP \(status).") }
     return try decodeRuns(data)
@@ -294,19 +297,13 @@ func isAncestor(_ sha: String, of head: String) -> Bool {
 
 /// The commits of the range, newest first. With no start, the last 20 commits.
 func commits(from start: String?, to head: String) throws -> [Commit] {
-    let range = if let start {
-        ["\(start)..\(head)"]
-    } else {
-        ["-n", "\(fallbackCount)", head]
-    }
+    let range = start.map { ["\($0)..\(head)"] } ?? ["-n", "\(fallbackCount)", head]
     let result = try git(["log", gitLogFormat, "--name-only", "--no-renames"] + range + ["--"])
     guard result.status == 0 else {
         throw NotesError(description: "git log \(range.joined(separator: " ")) exited with status \(result.status).")
     }
     return parseGitLog(result.output)
 }
-
-// MARK: - Summary
 
 func writeSummary(_ lines: [String]) {
     guard let path = ProcessInfo.processInfo.environment["GITHUB_STEP_SUMMARY"], !path.isEmpty,
@@ -360,7 +357,6 @@ func run() async throws {
     try Data(text.utf8).write(to: URL(fileURLWithPath: notesPath))
     summary.append("- What to Test (\(text.utf16.count) of \(notesLimit) characters):")
     summary.append(contentsOf: fenced(text))
-    print(text)
     writeSummary(summary)
 }
 
@@ -391,7 +387,7 @@ func subjectChecks() -> [Check] {
         ("word cut near 150", wordCut.hasSuffix("word…") && (summaryLength - 10 ... summaryLength + 1).contains(wordCut.count)),
         ("hard cut without spaces", summarize(String(repeating: "x", count: 400)) == String(repeating: "x", count: summaryLength) + "…"),
         ("git log records and files", parsed.count == 3 && parsed[0].files == ["App/A.swift", "ci/x.swift"]),
-        ("git log merge", parsed.count == 3 && parsed[1].isMerge && !parsed[0].isMerge),
+        ("git log merge", parsed.count == 3 && parsed[1].parents.count == 2 && parsed[0].parents.count == 1),
         ("git log root commit", parsed.last?.parents == [] && parsed.last?.isUnlisted == true),
     ]
 }
@@ -436,8 +432,9 @@ func notesChecks() -> [Check] {
         """),
         ("only CI changes are listed", notes([commits[5]]).hasSuffix("\nMATRIX-302: the CI uses Xcode 27.2")),
         ("fallback header", notes([commits[2]], previous: nil).hasPrefix("Build 171.1 (9000000). The last 20 commits")),
-        ("empty range", notes([]) == "Build 171.1 (9000000). Changes since build 170.5 (62f34bd):\nNo changes."),
-        ("merges only", notes([commits[3]]).hasSuffix("\nNo changes.")),
+        ("empty range", notes([]) == "Build 171.1 (9000000). No changes since build 170.5 (62f34bd)."),
+        ("merges only", notes([commits[3]]) == notes([])),
+        ("empty range, no previous build", notes([], previous: nil).hasSuffix("found):\nNo changes.")),
         ("limit is 4000", notes(many).utf16.count <= notesLimit && notes(many).utf16.count > notesLimit - 200),
         ("… and N more", limited.last.map(String.init) == "… and \(400 - shown) more"),
         ("small limit", notes(many, limit: 40).utf16.count <= 40),
@@ -452,12 +449,14 @@ func runChecks() throws -> [Check] {
         WorkflowRun(id: 4, runNumber: 71, runAttempt: 1, headSha: "current"),
     ]
     let ancestors: Set = ["head", "old", "older"]
-    let picked = previousRun(runs, currentRunID: 4, head: "head") { ancestors.contains($0) }
+    let picked = previousRun(runs, currentRunID: 4, head: "new") { ancestors.contains($0) }
+    let sameCommit = previousRun(runs, currentRunID: 4, head: "head") { _ in false }
     let json = #"{"total_count":1,"workflow_runs":[{"id":52797395612,"run_number":70,"run_attempt":5,"head_sha":"62f34bde"}]}"#
     let decoded = WorkflowRun(id: 52_797_395_612, runNumber: 70, runAttempt: 5, headSha: "62f34bde")
     return try [
-        ("previous run skips this run, this commit, and other branches", picked?.id == 2 && picked?.buildNumber == "168.3"),
-        ("no previous run", previousRun([runs[0]], currentRunID: 4, head: "head") { _ in true } == nil),
+        ("previous run skips this run and other branches", picked?.id == 3 && picked?.buildNumber == "170.5"),
+        ("previous run at this commit", sameCommit?.id == 3),
+        ("no previous run", previousRun(Array(runs[1...]), currentRunID: 4, head: "x") { _ in false } == nil),
         ("decode workflow runs", decodeRuns(Data(json.utf8)) == [decoded]),
         ("workflow file", workflowFile("o/r/.github/workflows/testflight.yml@refs/heads/main") == "testflight.yml"),
         ("fence", fenced("a ``` b").first == "````text"),

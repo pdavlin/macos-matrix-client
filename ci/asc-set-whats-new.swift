@@ -19,7 +19,7 @@
 //
 // Environment: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH (the .p8 file),
 // ASC_APP_ID, BUILD_NUMBER, MARKETING_VERSION, WHATS_NEW_PATH. Optional:
-// POLL_TIMEOUT_SECONDS (default 1500), POLL_INTERVAL_SECONDS (default 30).
+// POLL_TIMEOUT_SECONDS (default 900), POLL_INTERVAL_SECONDS (default 30).
 //
 // The script never prints the key, a token, or a request header.
 //
@@ -251,7 +251,7 @@ struct Config {
             buildNumber: value("BUILD_NUMBER"),
             marketingVersion: value("MARKETING_VERSION"),
             whatsNewPath: value("WHATS_NEW_PATH"),
-            timeout: env["POLL_TIMEOUT_SECONDS"].flatMap(TimeInterval.init) ?? 1500,
+            timeout: env["POLL_TIMEOUT_SECONDS"].flatMap(TimeInterval.init) ?? 900,
             interval: env["POLL_INTERVAL_SECONDS"].flatMap(TimeInterval.init) ?? 30
         )
     }
@@ -328,14 +328,29 @@ func updateBody(localizationID: String, text: String) throws -> Data {
     ])
 }
 
-/// The build's en-US localization, if it exists.
-func localization(_ client: ASCClient, buildID: String) async throws -> Resource<BetaBuildLocalizationAttributes>? {
-    let list = try await client.get(
+typealias Localization = Resource<BetaBuildLocalizationAttributes>
+
+/// All localizations of the build.
+func localizations(_ client: ASCClient, buildID: String) async throws -> [Localization] {
+    try await client.get(
         ResourceList<BetaBuildLocalizationAttributes>.self,
         "/v1/builds/\(buildID)/betaBuildLocalizations",
         query: [("fields[betaBuildLocalizations]", "whatsNew,locale"), ("limit", "50")]
-    )
-    return list.data.first { $0.attributes?.locale == whatsNewLocale }
+    ).data
+}
+
+func english(_ list: [Localization]) -> Localization? {
+    list.first { $0.attributes?.locale == whatsNewLocale }
+}
+
+/// The localization to PATCH after a refused POST: en-US, else the only one.
+func fallbackLocalization(_ list: [Localization]) -> Localization? {
+    english(list) ?? (list.count == 1 ? list.first : nil)
+}
+
+/// The locales on one line, for the step summary.
+func localeList(_ list: [Localization]) -> String {
+    list.isEmpty ? "none" : list.map { $0.attributes?.locale ?? "unknown" }.joined(separator: ", ")
 }
 
 func patch(_ client: ASCClient, localizationID: String, text: String) async throws {
@@ -347,10 +362,11 @@ func patch(_ client: ASCClient, localizationID: String, text: String) async thro
 }
 
 /// PATCH the en-US localization if it exists, else POST a new one. On an
-/// HTTP 409 (Apple documents it as "not valid"; it can mean that the
-/// localization exists), read again and PATCH.
+/// HTTP 409 or 422 (Apple documents 409 as "not valid"; it can mean that a
+/// localization exists), read again, write the locales to the summary, and
+/// PATCH the en-US one, else the only one.
 func setWhatsNew(_ client: ASCClient, buildID: String, text: String) async throws -> String {
-    if let existing = try await localization(client, buildID: buildID) {
+    if let existing = try await english(localizations(client, buildID: buildID)) {
         try await patch(client, localizationID: existing.id, text: text)
         return "updated the \(whatsNewLocale) localization `\(existing.id)`"
     }
@@ -359,9 +375,13 @@ func setWhatsNew(_ client: ASCClient, buildID: String, text: String) async throw
     if status == 201 {
         return "made a new \(whatsNewLocale) localization"
     }
-    if status == 409, let existing = try await localization(client, buildID: buildID) {
-        try await patch(client, localizationID: existing.id, text: text)
-        return "updated the \(whatsNewLocale) localization `\(existing.id)` after HTTP 409"
+    if status == 409 || status == 422 {
+        let list = try await localizations(client, buildID: buildID)
+        report("- Localizations of the build after HTTP \(status) on POST: \(localeList(list))")
+        if let existing = fallbackLocalization(list) {
+            try await patch(client, localizationID: existing.id, text: text)
+            return "updated the \(existing.attributes?.locale ?? "unknown") localization `\(existing.id)` after HTTP \(status)"
+        }
     }
     throw ScriptError.http(method: "POST", path: path, status: status, body: bodyText(data))
 }
@@ -407,6 +427,10 @@ func selfTest() throws {
     let update = try object(updateBody(localizationID: "LOC1", text: text))
     let updateAttributes = update["attributes"] as? [String: Any] ?? [:]
     let long = String(repeating: "😀", count: 3000)
+    func local(_ id: String, _ locale: String) -> Localization {
+        Localization(id: id, attributes: BetaBuildLocalizationAttributes(whatsNew: nil, locale: locale))
+    }
+    let (us, gb, de) = (local("US", "en-US"), local("GB", "en-GB"), local("DE", "de-DE"))
     let checks: [(String, Bool)] = [
         ("token: ES256 header with the key id", header?.alg == "ES256" && header?.kid == "TESTKEY123"),
         ("token: signature verifies", signed),
@@ -416,6 +440,10 @@ func selfTest() throws {
         ("create: build relationship", build["type"] as? String == "builds" && build["id"] as? String == "BUILD1"),
         ("update: id and type", update["id"] as? String == "LOC1" && update["type"] as? String == "betaBuildLocalizations"),
         ("update: whatsNew only", updateAttributes.keys.sorted() == ["whatsNew"] && updateAttributes["whatsNew"] as? String == text),
+        ("fallback: en-US among others", fallbackLocalization([gb, us, de])?.id == "US"),
+        ("fallback: the only localization", fallbackLocalization([gb])?.id == "GB" && english([gb]) == nil),
+        ("fallback: none of two others", fallbackLocalization([gb, de]) == nil && fallbackLocalization([]) == nil),
+        ("locales for the summary", localeList([gb, de]) == "en-GB, de-DE" && localeList([]) == "none"),
         ("cut: short text as is", cutWhatsNew(text) == text),
         ("cut: at most 4000 UTF-16", cutWhatsNew(long).utf16.count <= whatsNewLimit && cutWhatsNew(long).hasSuffix("…")),
     ]
