@@ -1,13 +1,15 @@
 # From-source build path: matrix-rust-components-swift XCFramework
 
-Documentation only. This is the insurance path for R-3 (macOS may lack a
-usable slice at some future pinned version). Do not run these steps unless
-the prebuilt XCFramework from the pinned Swift package stops shipping a
-working `macos-arm64` slice.
+Round builds its own XCFramework since MATRIX-335, because it needs a patch
+that is not in the upstream SDK (MATRIX-328). The build needs a Mac with Xcode.
+CI does not run it: CI downloads the release file that
+`Vendor/matrix-rust-components-swift/Package.swift` names.
 
-Current pin (set in MATRIX-211): `matrix-rust-components-swift` version
+Current base (set in MATRIX-211): `matrix-rust-components-swift` version
 `26.11.11`, which corresponds to `matrix-rust-sdk` commit
 `5e0a2b834cb81195fba12e8dec93ca9acf816ab1` on `main`.
+
+Current patch: `docs/upstream/matrix-rust-sdk-unthreaded-receipt/fix.patch`.
 
 ## What builds what
 
@@ -22,7 +24,7 @@ Reference: `matrix-rust-components-swift` at tag `26.11.11`, file
 runs, inside a checkout of `matrix-rust-sdk`:
 
 ```
-unset SDKROOT && cargo xtask swift build-framework --release
+unset SDKROOT && cargo xtask swift build-framework --release --macos-deployment-target=12.0
 ```
 
 ## Repo and commit to clone
@@ -34,11 +36,12 @@ pinned components-swift tag's bump commit message:
 git clone https://github.com/matrix-org/matrix-rust-sdk
 cd matrix-rust-sdk
 git checkout 5e0a2b834cb81195fba12e8dec93ca9acf816ab1
+git am <round>/docs/upstream/matrix-rust-sdk-unthreaded-receipt/fix.patch
 ```
 
 Do not build from `main` of `matrix-rust-sdk` — that floats. Building from
-the exact commit is what makes this an equivalent, not a substitute, for the
-pinned artifact.
+the exact commit is what makes the patch the only difference from the upstream
+artifact.
 
 ## Prerequisites
 
@@ -49,15 +52,17 @@ From `matrix-rust-sdk/bindings/apple/README.md`:
   `stable` (`dtolnay/rust-toolchain@stable`). Match that: install current
   stable, not nightly, for the macOS-only build (nightly is only required
   for Tier 3 targets such as watchOS, which this project does not need).
-- Apple Rust targets, macOS only:
+- Rust from rustup, not from Homebrew: the build task runs `rustup run stable`,
+  and Homebrew's Rust has no iOS targets. To keep it apart from the system, set
+  `RUSTUP_HOME` and `CARGO_HOME` to a build folder.
+- Apple Rust targets:
   ```
-  rustup target add aarch64-apple-darwin x86_64-apple-darwin
+  rustup target add aarch64-apple-darwin x86_64-apple-darwin \
+    aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
   ```
 - `xcodebuild` command-line tool (ships with Xcode).
 - `lipo` (ships with Xcode command-line tools).
-- `protoc` — the SDK's CI installs `protoc@3.20.3` before running codegen
-  (`.github/workflows/bindings_ci.yml`, step "Install protoc"). Install a
-  matching 3.20.x `protoc` on the build machine.
+- `protoc` is not necessary for this commit (MATRIX-335 built without it).
 - `uniffi-bindgen` is NOT a separate install. `matrix-rust-sdk`'s
   `Cargo.toml` pins `uniffi`/`uniffi_bindgen` to a git revision
   (`mozilla/uniffi-rs` rev `e5f4821410bea19e71984ea5e06a7bc8b11ed9e5`,
@@ -66,19 +71,15 @@ From `matrix-rust-sdk/bindings/apple/README.md`:
   fetches the correct pinned version automatically; nothing to configure by
   hand.
 
-## Build command (macOS only, aarch64-apple-darwin)
+## Build command
 
-From `matrix-rust-sdk/xtask/src/swift.rs`, `BuildFramework` accepts
-`--target` (repeatable) to restrict the build instead of building every
-supported platform (iOS, iOS simulator, watchOS, macOS):
+With no `--target`, the task builds each platform that Round uses: iOS, the iOS
+simulator, and macOS.
 
 ```
 cd matrix-rust-sdk
 unset SDKROOT
-cargo xtask swift build-framework \
-  --release \
-  --target aarch64-apple-darwin \
-  --target x86_64-apple-darwin
+cargo xtask swift build-framework --release --macos-deployment-target=12.0
 ```
 
 `unset SDKROOT` matches the maintainers' own release script — an inherited
@@ -92,28 +93,45 @@ Output lands at `matrix-rust-sdk/bindings/apple/generated/`:
 - `swift/` — generated Swift sources, which the release process rsyncs into
   `matrix-rust-components-swift/Sources/MatrixRustSDK/`.
 
-## Verifying the output
+Do not set `CARGO_TARGET_DIR`: the last step of the task copies a file into
+`target/` and fails if that folder is not there. The XCFramework is already
+complete at that point.
 
-Same checks as the prebuilt artifact:
+The build of the five targets took 25 minutes on this Mac (2026-12-29, Rust
+1.101.0, Xcode 27.3).
 
-```
-ls bindings/apple/generated/MatrixSDKFFI.xcframework
-cat bindings/apple/generated/MatrixSDKFFI.xcframework/Info.plist
-lipo -info bindings/apple/generated/MatrixSDKFFI.xcframework/macos-*/libmatrix_sdk_ffi.a
-```
+## Checks
 
-Confirm a `macos-` `LibraryIdentifier` exists in `Info.plist` and that
-`lipo -info` reports `arm64` in its architecture list.
+- `swift/` must be the same as `Vendor/matrix-rust-components-swift/Sources/MatrixRustSDK/`
+  when the patch does not change the FFI (`diff -r`).
+- `Info.plist` of the XCFramework must have `ios-arm64`,
+  `ios-arm64_x86_64-simulator`, and `macos-arm64_x86_64`.
 
-## Wiring a from-source build into the Xcode project
+## Release file
 
-If this path is ever exercised for real, do not point the Xcode project at
-`matrix-rust-components-swift`'s Package.swift for the FFI target. Instead:
+1. Make the zip and its checksum:
+   ```
+   ditto -c -k --norsrc --noextattr --noacl --keepParent MatrixSDKFFI.xcframework MatrixSDKFFI.xcframework.zip
+   swift package compute-checksum MatrixSDKFFI.xcframework.zip
+   ```
+2. Choose a new tag, `sdk-<version>-round.<n>`. Never upload another file to an
+   old tag: old commits need the old file.
+3. Put the tag and the checksum in `Vendor/matrix-rust-components-swift/Package.swift`.
+4. Upload the zip as a release file of this repository, before the push of the
+   commit. If the file is not there, no build can resolve the package:
+   ```
+   gh release create <tag> MatrixSDKFFI.xcframework.zip --latest=false --target <commit on main> --title <title> --notes <notes>
+   ```
+5. If the generated Swift changed, copy it to `Sources/MatrixRustSDK/` and run
+   `scripts/refresh-ffi-docs.sh`.
+6. Add a dated entry to `docs/PROJECT_CONTRACT.md` §11.
 
-1. Copy `MatrixSDKFFI.xcframework` and the generated `swift/` sources into a
-   local package (mirroring `matrix-rust-components-swift`'s own
-   `Package.swift` structure) or add the xcframework as a local binary
-   target directly in `Mactrix.xcodeproj`.
-2. Record the substitution and the commit built from as a dated entry in
-   `docs/PROJECT_CONTRACT.md` §11 — this changes the pin discipline
-   established in S-02 and needs the same visibility.
+To test a build before the upload, put `MatrixSDKFFI.xcframework` in the package
+folder and change the binary target to `path: "MatrixSDKFFI.xcframework"`. Do
+not commit this.
+
+## Back to the upstream package
+
+When an upstream release has the fix, change `MactrixLibrary/Package.swift` and
+the package reference in `Mactrix.xcodeproj` to the exact upstream version, and
+delete `Vendor/matrix-rust-components-swift`. Keep the release files.

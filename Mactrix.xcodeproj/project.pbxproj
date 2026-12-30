@@ -411,7 +411,7 @@
 			mainGroup = 343858392EB394590010922A;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				342C624C2EB4DDE600E2426A /* XCRemoteSwiftPackageReference "matrix-rust-components-swift" */,
+				342C624C2EB4DDE600E2426A /* XCLocalSwiftPackageReference "Vendor/matrix-rust-components-swift" */,
 				3409F4E82EBFD8D4009537B4 /* XCLocalSwiftPackageReference "MactrixLibrary" */,
 				348E99862F40ABC3009F57A9 /* XCRemoteSwiftPackageReference "swift-async-algorithms" */,
 				09F31869EA4FE3AAE380CE5D /* XCLocalSwiftPackageReference "spike/TimelineSpike" */,
@@ -1220,17 +1220,13 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = spike/TimelineSpike;
 		};
+		342C624C2EB4DDE600E2426A /* XCLocalSwiftPackageReference "Vendor/matrix-rust-components-swift" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "Vendor/matrix-rust-components-swift";
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		342C624C2EB4DDE600E2426A /* XCRemoteSwiftPackageReference "matrix-rust-components-swift" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/matrix-org/matrix-rust-components-swift";
-			requirement = {
-				kind = exactVersion;
-				version = 26.11.11;
-			};
-		};
 		348E99862F40ABC3009F57A9 /* XCRemoteSwiftPackageReference "swift-async-algorithms" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/apple/swift-async-algorithms.git";
@@ -1265,7 +1261,7 @@
 		};
 		34913F6D2EC0F532003034CB /* MatrixRustSDK */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 342C624C2EB4DDE600E2426A /* XCRemoteSwiftPackageReference "matrix-rust-components-swift" */;
+			package = 342C624C2EB4DDE600E2426A /* XCLocalSwiftPackageReference "Vendor/matrix-rust-components-swift" */;
 			productName = MatrixRustSDK;
 		};
 		34913F6F2EC0F59F003034CB /* Models */ = {
@@ -1290,7 +1286,7 @@
 		};
 		9E8341FF3A5B47DB86B6CAB7 /* MatrixRustSDK */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 342C624C2EB4DDE600E2426A /* XCRemoteSwiftPackageReference "matrix-rust-components-swift" */;
+			package = 342C624C2EB4DDE600E2426A /* XCLocalSwiftPackageReference "Vendor/matrix-rust-components-swift" */;
 			productName = MatrixRustSDK;
 		};
 		62381878FCC1FBA465C7839C /* Core */ = {

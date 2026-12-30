@@ -23,8 +23,9 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/ZhgChgLi/ZMarkupParser.git", from: "1.12.0"),
-        // Same exact pin as Mactrix.xcodeproj. Bump both together, in an SDK story only.
-        .package(url: "https://github.com/matrix-org/matrix-rust-components-swift", exact: "26.11.11"),
+        // MATRIX-335: the SDK 26.11.11 with one patch, the same package as in
+        // Mactrix.xcodeproj. Change it in an SDK story only.
+        .package(path: "../Vendor/matrix-rust-components-swift"),
         .package(url: "https://github.com/apple/swift-async-algorithms.git", from: "1.1.2"),
         .package(url: "https://github.com/pointfreeco/swift-snapshot-testing.git", exact: "1.19.4"),
     ],

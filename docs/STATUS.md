@@ -289,7 +289,8 @@ Tooling
   folder (MATRIX-128).
 - CI pins SwiftFormat 0.64.6, the local version, so `scripts/lint.sh` runs
   locally (MATRIX-134).
-- The SDK is at matrix-rust-components-swift 26.11.11 (MATRIX-211). The
+- The SDK is at matrix-rust-components-swift 26.11.11 (MATRIX-211) with the
+  MATRIX-328 patch, from `Vendor/matrix-rust-components-swift` (MATRIX-335). The
   test host has its own identity (MATRIX-213). Snapshot and CI tests do not
   depend on the display or on timing (MATRIX-218).
 - `MatrixClient.swift` is split into topic files: Session, Sync,

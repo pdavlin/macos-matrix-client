@@ -10,7 +10,7 @@
 --swiftversion 6.1
 --indent 4
 
---exclude docs/ffi,**/.build,**/DerivedData,**/.swiftpm
+--exclude docs/ffi,Vendor,**/.build,**/DerivedData,**/.swiftpm
 
 --disable wrapPropertyBodies
 --disable trailingCommas

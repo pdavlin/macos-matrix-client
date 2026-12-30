@@ -36,14 +36,11 @@ in the Mactrix Xcode project, checked on 2026-08-19.
 - SPDX id: Apache-2.0
 - Source: https://github.com/matrix-org/matrix-rust-components-swift
   (LICENSE file at repo root; no NOTICE file is present in the repo)
-- Version pinned by Mactrix: Mactrix's Xcode project references this
-  package by `branch = main`, not a fixed tag, so there is no single
-  pinned version to record yet. The `Package.swift` on `main` as of
-  2026-08-19 resolves to release `26.08.11`, and that release is
-  Apache-2.0, matching every other checked point in the repo's history.
-  No AGPL or dual-licensed period was found for this package; establishing
-  an exact-version pin (per the contract's pin discipline rule) is a
-  separate, non-licensing task.
+- Version: 26.11.11, as the local package
+  `Vendor/matrix-rust-components-swift` (MATRIX-335). Its LICENSE is a copy of
+  the upstream file. Changed files: `Package.swift` (the URL and the checksum
+  of the XCFramework). The XCFramework is a public release file of this
+  repository, built from matrix-rust-sdk with Round's patch (see below).
 - Private use and modification: unrestricted. Apache-2.0 permits use,
   modification, and private distribution with no source-disclosure
   requirement.
@@ -74,6 +71,10 @@ in the Mactrix Xcode project, checked on 2026-08-19.
   `license = "Apache-2.0"` in its own `Cargo.toml` as of 2026-08-19. This
   is the crate consumed indirectly through
   matrix-rust-components-swift's prebuilt XCFramework.
+- Modified: Round's XCFramework is built from commit
+  `5e0a2b834cb81195fba12e8dec93ca9acf816ab1` with
+  `docs/upstream/matrix-rust-sdk-unthreaded-receipt/fix.patch`, which lists
+  each changed file.
 - Note on the 2023-2024 Element relicensing: the Apache-2.0/AGPL-3.0
   dual-licensing change made around that period applies to Element's
   server and client products, not to matrix-rust-sdk. Confirmed
