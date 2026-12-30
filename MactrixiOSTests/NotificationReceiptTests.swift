@@ -187,19 +187,28 @@ final class NotificationReceiptTests: XCTestCase {
         XCTAssertEqual(log.readReceiptFocuses, [.live(hideThreadedEvents: false), .pinnedEvents])
     }
 
-    /// `Room.markAsRead` and an unthreaded `Room.sendSingleReceipt` fail
-    /// the test. An unthreaded `.fullyRead` does not.
-    func testTheFakeFailsAnUnthreadedRoomReceipt() async throws {
-        expectFailures(containing: "unthreaded")
+    /// `Room.markAsRead` fails the test.
+    func testTheFakeFailsRoomMarkAsRead() async throws {
+        expectFailures(containing: "Room.markAsRead sends an unthreaded receipt")
         let log = FakeSDKLog()
         let room = FakeSDKRoom(rooms[0], log)
 
         try await room.markAsRead(receiptType: .read)
+
+        XCTAssertEqual(log.calls, ["unthreaded read \(rooms[0])"])
+    }
+
+    /// An unthreaded `.read` through `Room.sendSingleReceipt` fails the
+    /// test. An unthreaded `.fullyRead` does not.
+    func testTheFakeFailsAnUnthreadedSingleReceipt() async throws {
+        expectFailures(containing: "an unthreaded .read receipt on")
+        let log = FakeSDKLog()
+        let room = FakeSDKRoom(rooms[0], log)
+
         try await room.sendSingleReceipt(receiptType: .read, thread: .unthreaded, eventId: "$e")
         try await room.sendSingleReceipt(receiptType: .fullyRead, thread: .unthreaded, eventId: "$e")
 
         XCTAssertEqual(log.calls, [
-            "unthreaded read \(rooms[0])",
             "receipt \(rooms[0]) \(ReceiptThread.unthreaded) $e",
             "receipt \(rooms[0]) \(ReceiptThread.unthreaded) $e",
         ])
