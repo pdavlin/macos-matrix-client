@@ -1,5 +1,6 @@
 @testable import Core
 @testable import MactrixiOS
+import MatrixRustSDK
 import Models
 import SwiftUI
 import UIKit
@@ -30,6 +31,8 @@ final class RoomListRailMarkingTests: XCTestCase {
         XCTAssertNil(failure)
         XCTAssertEqual(Set(log.calls.filter { $0.hasPrefix("read") }), Set(roomIDs.map { "read \($0)" }))
         XCTAssertEqual(log.mostAtOneTime, MatrixClient.mostRoomsReadAtOneTime)
+        // MATRIX-336: each receipt goes through a room timeline.
+        XCTAssertEqual(log.readReceiptFocuses, Array(repeating: .live(hideThreadedEvents: true), count: roomIDs.count))
     }
 
     /// The others still change, and the note has the number.
@@ -44,6 +47,8 @@ final class RoomListRailMarkingTests: XCTestCase {
             Set(log.calls.filter { $0.hasPrefix("read") }),
             ["read !b", "read !c", "read !d", "read !f"]
         )
+        // MATRIX-336: a failed receipt also went through a room timeline.
+        XCTAssertEqual(log.readReceiptFocuses, Array(repeating: .live(hideThreadedEvents: true), count: 6))
     }
 
     /// The plain path, with no check of new messages: a chat whose unread
@@ -57,6 +62,7 @@ final class RoomListRailMarkingTests: XCTestCase {
 
         XCTAssertNil(failure)
         XCTAssertEqual(Set(log.calls.filter { $0.hasPrefix("read") }), ["read !a", "read !b"])
+        XCTAssertEqual(log.readReceiptFocuses, [.live(hideThreadedEvents: true), .live(hideThreadedEvents: true)])
     }
 
     /// The message and the haptic of the list's other actions.

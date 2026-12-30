@@ -319,15 +319,15 @@ final class FakeSDKRoom: MatrixRustSDK.Room, @unchecked Sendable {
 ///
 /// MATRIX-336: it has the focus that it was built with. A `.read` or
 /// `.readPrivate` receipt logs that focus in `readReceiptFocuses`. A focus
-/// that `TimelineReadReceiptRule.sendsReadReceipt(through:)` refuses (the
-/// SDK would send an unthreaded receipt) logs "unthreaded read <room>" and
-/// fails the test.
+/// that `TimelineReadReceiptRule.sendsReadReceipt(through:)` refuses logs
+/// "refused read <room>" and fails the test. A timeline made with no focus
+/// has a refused one (`.pinnedEvents`), so it cannot pass by default.
 final class FakeSDKTimeline: MatrixRustSDK.Timeline, @unchecked Sendable {
     private struct NotInTheStore: Error {}
 
     nonisolated(unsafe) var roomID = ""
     nonisolated(unsafe) var log: FakeSDKLog!
-    nonisolated(unsafe) var focus: TimelineFocus = .live(hideThreadedEvents: true)
+    nonisolated(unsafe) var focus: TimelineFocus = .pinnedEvents
     /// The events in the store, with the root of their thread or nil.
     nonisolated(unsafe) var storedEvents: [String: String?] = [:]
 
@@ -349,15 +349,15 @@ final class FakeSDKTimeline: MatrixRustSDK.Timeline, @unchecked Sendable {
     }
 
     /// The log text of a receipt: `text` for `.fullyRead` and for a focus
-    /// that the rule allows, else "unthreaded " before it, with a test
+    /// that the rule allows, else "refused " before it, with a test
     /// failure.
     @MainActor
     private func receiptCall(_ receiptType: ReceiptType, _ text: String) -> String {
         guard receiptType != .fullyRead else { return text }
         log.readReceiptFocuses.append(focus)
         guard TimelineReadReceiptRule.sendsReadReceipt(through: focus.receiptFocus) else {
-            XCTFail("a .read receipt through a timeline with focus \(focus): the SDK sends it unthreaded")
-            return "unthreaded \(text)"
+            XCTFail("a .read receipt through a timeline with focus \(focus), which the rule refuses")
+            return "refused \(text)"
         }
         return text
     }

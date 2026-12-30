@@ -348,9 +348,7 @@ public extension MatrixClient {
             var storedThreadRoot: String?
             // A known thread root needs no lookup (the Mac always has one).
             if threadRoot == nil {
-                var configuration = Self.forwardTimelineConfiguration
-                configuration.focus = .live(hideThreadedEvents: false)
-                let lookup: Timeline = try await room.timelineWithConfiguration(configuration: configuration)
+                let lookup: Timeline = try await room.timelineWithConfiguration(configuration: Self.notifiedEventLookupConfiguration)
                 stored = try? await lookup.getEventTimelineItemByEventId(eventId: eventId)
                 if case let .msgLike(content: content) = stored?.content {
                     storedThreadRoot = content.threadRoot
@@ -381,6 +379,17 @@ public extension MatrixClient {
                 "failed to mark the notified event of \(roomId, privacy: .public) as read: \(String(describing: error), privacy: .public)"
             )
         }
+    }
+
+    /// The configuration of the lookup timeline of
+    /// `markNotifiedEventAsRead(_:inRoom:threadRoot:)`: the send-only one,
+    /// with a focus that shows the events of threads, so that the lookup
+    /// finds a thread reply too. It sends no receipt (MATRIX-336: the SDK's
+    /// receipt through it is unthreaded).
+    internal static var notifiedEventLookupConfiguration: TimelineConfiguration {
+        var configuration = forwardTimelineConfiguration
+        configuration.focus = .live(hideThreadedEvents: false)
+        return configuration
     }
 
     /// Marks rooms as unread (MATRIX-305, the iOS chat list's "Mark as

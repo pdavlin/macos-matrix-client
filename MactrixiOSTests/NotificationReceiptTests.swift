@@ -59,7 +59,7 @@ final class NotificationReceiptTests: XCTestCase {
 
             XCTAssertEqual(log.timelineFocuses, [.live(hideThreadedEvents: true), .live(hideThreadedEvents: false)], "\(stored)")
             XCTAssertEqual(log.readReceiptFocuses, [.live(hideThreadedEvents: true)], "\(stored)")
-            XCTAssertFalse(log.calls.contains { $0.contains("unthreaded") }, "\(stored): \(log.calls)")
+            XCTAssertFalse(log.calls.contains { $0.contains("unthreaded") || $0.hasPrefix("refused") }, "\(stored): \(log.calls)")
         }
     }
 
@@ -156,6 +156,52 @@ final class NotificationReceiptTests: XCTestCase {
             "read \(rooms[0])",
             "receipt \(rooms[0]) \(ReceiptThread.thread(threadRootEventId: "$root")) $reply",
             "read \(rooms[0])",
+        ])
+    }
+
+    // MARK: The fake's guard (MATRIX-336)
+
+    /// Expects the test failures whose text has `text`. Other failures in
+    /// the test still count.
+    private func expectFailures(containing text: String) {
+        let options = XCTExpectedFailure.Options()
+        options.issueMatcher = { $0.compactDescription.contains(text) }
+        XCTExpectFailure("the fake's receipt guard", options: options)
+    }
+
+    /// A `.read` through a timeline that shows the events of threads fails
+    /// the test, and so does one through a timeline made with no focus.
+    func testTheFakeFailsAReadThroughARefusedFocus() async throws {
+        expectFailures(containing: "which the rule refuses")
+        let log = FakeSDKLog()
+        let showsThreads = FakeSDKTimeline(roomID: rooms[0], log: log, focus: .live(hideThreadedEvents: false))
+        let noFocus = FakeSDKTimeline(noHandle: .init())
+        noFocus.roomID = rooms[1]
+        noFocus.log = log
+
+        try await showsThreads.markAsRead(receiptType: .read)
+        try await noFocus.sendReadReceipt(receiptType: .read, eventId: "$e")
+        try await showsThreads.markAsRead(receiptType: .fullyRead)
+
+        XCTAssertEqual(log.calls, ["refused read \(rooms[0])", "refused read \(rooms[1]) $e", "read \(rooms[0])"])
+        XCTAssertEqual(log.readReceiptFocuses, [.live(hideThreadedEvents: false), .pinnedEvents])
+    }
+
+    /// `Room.markAsRead` and an unthreaded `Room.sendSingleReceipt` fail
+    /// the test. An unthreaded `.fullyRead` does not.
+    func testTheFakeFailsAnUnthreadedRoomReceipt() async throws {
+        expectFailures(containing: "unthreaded")
+        let log = FakeSDKLog()
+        let room = FakeSDKRoom(rooms[0], log)
+
+        try await room.markAsRead(receiptType: .read)
+        try await room.sendSingleReceipt(receiptType: .read, thread: .unthreaded, eventId: "$e")
+        try await room.sendSingleReceipt(receiptType: .fullyRead, thread: .unthreaded, eventId: "$e")
+
+        XCTAssertEqual(log.calls, [
+            "unthreaded read \(rooms[0])",
+            "receipt \(rooms[0]) \(ReceiptThread.unthreaded) $e",
+            "receipt \(rooms[0]) \(ReceiptThread.unthreaded) $e",
         ])
     }
 }

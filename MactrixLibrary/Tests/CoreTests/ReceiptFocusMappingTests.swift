@@ -26,7 +26,9 @@ struct ReceiptFocusMappingTests {
 
     /// The lookup timeline of a notification's Mark as Read shows the
     /// events of threads, so it must send no `.read`.
-    @Test func aTimelineThatShowsThreadEventsMayNotSendRead() {
-        #expect(!TimelineReadReceiptRule.sendsReadReceipt(through: TimelineFocus.live(hideThreadedEvents: false).receiptFocus))
+    @Test @MainActor func theNotificationLookupTimelineMayNotSendRead() {
+        let focus = MatrixClient.notifiedEventLookupConfiguration.focus
+        #expect(focus == .live(hideThreadedEvents: false))
+        #expect(!TimelineReadReceiptRule.sendsReadReceipt(through: focus.receiptFocus))
     }
 }

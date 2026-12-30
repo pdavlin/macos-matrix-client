@@ -34,22 +34,27 @@ import Foundation
 ///   `notifiedEventReceipt(threadRoot:isInStore:storedThreadRoot:)`.
 ///
 /// MATRIX-336: the timelines that may send `.read` are in
-/// `sendsReadReceipt(through:)`. An unthreaded `m.read` on a thread reply
-/// that the server has for the account does not come from Round. The known
-/// source is a bridge echo: mautrix-slack posts `read_markers` in the room
-/// a moment after Round's main receipt, and the server stores that as an
-/// unthreaded `m.read`. On 2026-12-28 all four such receipts on the server
-/// came from mautrix-slack.
+/// `sendsReadReceipt(through:)`. Current Round sends no unthreaded `m.read`.
+/// The iOS builds up to 164.1 did: their Mark as Read called
+/// `Room.markAsRead`, whose receipt is unthreaded and can be on a thread
+/// reply. The known source of the unthreaded receipts on thread replies
+/// after that is a bridge echo: mautrix-slack posts `read_markers` in the
+/// room a moment after Round's main receipt, and the server stores that as
+/// an unthreaded `m.read`. All four such receipts that the server got after
+/// 2026-12-26 came from mautrix-slack.
 public enum TimelineReadReceiptRule {
     /// The focus of a timeline, for its `.read` receipts (MATRIX-336). The
     /// SDK picks the receipt thread from the focus
     /// (matrix-sdk-ui `src/timeline/controller/mod.rs`,
-    /// `TimelineFocusKind::receipt_thread`, at the pinned SDK commit
-    /// 5e0a2b8): a thread root gives a threaded receipt, a focus that hides
-    /// the events of threads gives a main receipt, and every other focus
-    /// gives an unthreaded receipt. `Room.markAsRead` builds a timeline with
-    /// the default focus, a live timeline that shows the events of threads
-    /// (matrix-sdk-ui `src/timeline/builder.rs`, `TimelineBuilder::new`).
+    /// `TimelineFocusKind::receipt_thread`, at SDK commit 5e0a2b8). A live
+    /// room timeline that hides the events of threads gives a main
+    /// receipt, and a thread timeline gives a threaded receipt. Round
+    /// treats every other focus as refused: a live timeline that shows the
+    /// events of threads gives an unthreaded receipt, and Round does not
+    /// rely on what the SDK gives for the other focuses. `Room.markAsRead`
+    /// builds a timeline with the default focus, a live timeline that shows
+    /// the events of threads (matrix-sdk-ui `src/timeline/builder.rs`,
+    /// `TimelineBuilder::new`).
     public enum ReceiptFocus: Equatable, Sendable {
         /// A live room timeline. `hidesThreadEvents` is the SDK's
         /// `hideThreadedEvents`.
@@ -65,9 +70,8 @@ public enum TimelineReadReceiptRule {
     /// Whether Round may send `.read` (or `.readPrivate`) through a timeline
     /// with this focus: only a room timeline that hides the events of
     /// threads (a main receipt) and a thread timeline (a threaded receipt).
-    /// Every other focus can give an unthreaded receipt, which can be on a
-    /// thread reply. `.fullyRead` is not a read receipt and is not in this
-    /// rule.
+    /// Round treats every other focus as refused. `.fullyRead` is not a
+    /// read receipt and is not in this rule.
     ///
     /// ```swift
     /// TimelineReadReceiptRule.sendsReadReceipt(through: .room(hidesThreadEvents: false))

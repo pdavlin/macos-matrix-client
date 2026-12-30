@@ -34,9 +34,13 @@ final class RoomListChatServiceTests: XCTestCase {
         ]
         for (action, expected) in calls {
             log.calls = []
+            log.readReceiptFocuses = []
             let failed = await perform(action, ["!a"], on: client)
             XCTAssertEqual(failed, [], "\(action)")
             XCTAssertEqual(log.calls, expected, "\(action)")
+            // MATRIX-336: Mark as Read sends its receipt through a room timeline.
+            let receipts: [TimelineFocus] = action == .markAsRead ? [.live(hideThreadedEvents: true)] : []
+            XCTAssertEqual(log.readReceiptFocuses, receipts, "\(action)")
         }
     }
 

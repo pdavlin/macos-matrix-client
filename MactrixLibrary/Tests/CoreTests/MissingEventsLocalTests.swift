@@ -379,7 +379,9 @@ extension LocalDevice {
     /// one room (`MatrixClient.markAsRead(_:)`): a main receipt through a
     /// room timeline, then the marked-unread flag cleared. MATRIX-336: not
     /// `Room.markAsRead`, whose receipt is unthreaded and can be on a thread
-    /// reply.
+    /// reply. Known limit: `OpenRoomTimelines` is one table for the process,
+    /// so two local devices that opened the same room would share an entry.
+    /// These tests open no room view, so no entry exists.
     func markAsRead(_ roomId: String) async {
         do {
             let room = try #require(try client.getRoom(roomId: roomId))
