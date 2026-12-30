@@ -18,7 +18,10 @@ concurrency:
   group: testflight-${{ github.ref }}
   cancel-in-progress: true
 
+# MATRIX-337: actions: read lets ci/testflight-notes.swift find the previous
+# successful run of this workflow with the GITHUB_TOKEN.
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -52,8 +55,12 @@ jobs:
           # release on the image. The image's default, 27.1, has a simulator
           # runtime for the iPhone Duo only.
           xcode-version: "27.2"
+      # MATRIX-337: the full history, so that the notes step can list the
+      # commits since the previous TestFlight build.
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - name: Install xcbeautify
         run: brew install xcbeautify
       # The .p8 key goes to a file in RUNNER_TEMP only. The key is never
@@ -81,6 +88,28 @@ jobs:
           echo "BUILD_NUMBER=$build_number" >> "$GITHUB_ENV"
           echo "TestFlight build number: $build_number" >> "$GITHUB_STEP_SUMMARY"
           xcodebuild -version
+      # MATRIX-337: build the tools that run after the upload, and run their
+      # offline self-tests before the archive, so that a compile error or a
+      # failed self-test stops the run before the upload.
+      - name: Build the TestFlight tools and run their self-tests
+        run: |
+          for name in testflight-notes asc-set-whats-new asc-add-build-to-group; do
+            swiftc -O -o "$RUNNER_TEMP/$name" "ci/$name.swift"
+            "$RUNNER_TEMP/$name" --self-test
+          done
+      # MATRIX-337: the "What to Test" text of this build: one line for each
+      # story since the head commit of the previous successful run of this
+      # workflow (ci/testflight-notes.swift). The text has only commit
+      # subjects. It goes to a file in RUNNER_TEMP and to the step summary.
+      # The tool exits 0 on an error, with a warning in the step summary:
+      # the notes never stop a build. The step "Set What to Test" puts the
+      # text on the build.
+      - name: Make the What to Test notes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NOTES_PATH: ${{ runner.temp }}/testflight-notes.txt
+        run: |
+          "$RUNNER_TEMP/testflight-notes" || echo "::warning title=TestFlight notes::The notes tool exited with status $?."
       # Automatic signing with the API key: Xcode gets the certificates and
       # profiles it needs (-allowProvisioningUpdates). CURRENT_PROJECT_VERSION
       # applies to the app and its notification extension, so both bundles
@@ -128,6 +157,7 @@ jobs:
       # build to App Store Connect. testFlightInternalTestingOnly keeps the
       # build out of external TestFlight and the App Store.
       - name: Export and upload to TestFlight
+        id: upload
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -148,14 +178,40 @@ jobs:
             exit "$status"
           fi
           echo "Uploaded build $BUILD_NUMBER to App Store Connect." >> "$GITHUB_STEP_SUMMARY"
+      # MATRIX-337: wait until the build is VALID, then set its "What to
+      # Test" text (the en-US betaBuildLocalization, attribute whatsNew) from
+      # the file of the step "Make the What to Test notes"
+      # (ci/asc-set-whats-new.swift). It runs before the group add, so that
+      # the testers get the build with its notes; the build is then VALID
+      # when the next step starts. The upload has already happened: the tool
+      # exits 0 on an error, with a warning in the step summary, and
+      # continue-on-error covers a crash or the step timeout. The tool waits
+      # at most 25 minutes, so that with the group step the job stays under
+      # its 90 minutes. When the text is set, the step output `set` is true;
+      # if not, the step "Set What to Test (second try)" tries again after
+      # the group add.
+      - name: Set What to Test
+        id: whats_new
+        timeout-minutes: 28
+        continue-on-error: true
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_APP_ID: "6845120900"
+          WHATS_NEW_PATH: ${{ runner.temp }}/testflight-notes.txt
+          POLL_TIMEOUT_SECONDS: "1500"
+        run: |
+          MARKETING_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$ARCHIVE_PATH/Info.plist" 2>/dev/null || echo 1.0)"
+          export MARKETING_VERSION
+          "$RUNNER_TEMP/asc-set-whats-new"
       # MATRIX-281: the group's "Automatic for Xcode Builds" distribution does
       # not pick up a build that xcodebuild uploads with an API key. This step
       # waits until App Store Connect has processed the build (VALID), then
       # adds it to the internal group through the App Store Connect API
       # (ci/asc-add-build-to-group.swift, which makes its own ES256 token with
-      # CryptoKit). The self-test checks the token format offline first. If
-      # this step fails, the upload has already happened; the step summary
-      # says so and shows the API error.
+      # CryptoKit). The step "Build the TestFlight tools and run their
+      # self-tests" built the tool. If this step fails, the upload has already
+      # happened; the step summary says so and shows the API error.
       - name: Add the build to the internal TestFlight group
         timeout-minutes: 55
         env:
@@ -166,10 +222,24 @@ jobs:
         run: |
           MARKETING_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$ARCHIVE_PATH/Info.plist" 2>/dev/null || echo 1.0)"
           export MARKETING_VERSION
-          tool="$RUNNER_TEMP/asc-add-build-to-group"
-          swiftc -O -o "$tool" ci/asc-add-build-to-group.swift
-          "$tool" --self-test
-          "$tool"
+          "$RUNNER_TEMP/asc-add-build-to-group"
+      # MATRIX-337: the second try, for a build that was not VALID in the 25
+      # minutes of "Set What to Test" (or a failed first try). It runs also
+      # after a failed group step, but only after a good upload.
+      - name: Set What to Test (second try)
+        if: ${{ !cancelled() && steps.upload.outcome == 'success' && steps.whats_new.outputs.set != 'true' }}
+        timeout-minutes: 8
+        continue-on-error: true
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_APP_ID: "6845120900"
+          WHATS_NEW_PATH: ${{ runner.temp }}/testflight-notes.txt
+          POLL_TIMEOUT_SECONDS: "300"
+        run: |
+          MARKETING_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$ARCHIVE_PATH/Info.plist" 2>/dev/null || echo 1.0)"
+          export MARKETING_VERSION
+          "$RUNNER_TEMP/asc-set-whats-new"
       # MATRIX-289: the archive step made an Apple Development certificate
       # whose private key exists only on this runner. Revoke it, or the
       # account reaches its certificate limit after about a dozen runs. The
