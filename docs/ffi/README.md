@@ -36,8 +36,8 @@ and return types before you write any code that calls the SDK.
 - Upstream `matrix-rust-sdk` commit: `5e0a2b834cb81195fba12e8dec93ca9acf816ab1`
   on `main`
 
-Round's XCFramework has one patch on this commit. The patch does not change
-these files. See `Vendor/matrix-rust-components-swift/README.md`.
+Round's XCFramework has one patch on this commit, and another toolchain. The
+patch does not change these files. See `Vendor/matrix-rust-components-swift/README.md`.
 
 ## Read-only status
 
@@ -55,8 +55,11 @@ CLAUDE.md rule 6 — pin bumps are their own story):
 scripts/refresh-ffi-docs.sh
 ```
 
-The script wipes the `.swift` files in this directory, copies the current set
-from `Vendor/matrix-rust-components-swift`, and prints the release tag and the
-checksum from its `Package.swift`.
+The script wipes the `.swift` files in this directory and copies the current
+set from `Vendor/matrix-rust-components-swift`, then prints the release tag and
+the checksum from its `Package.swift`. If that folder is not there, it uses the
+upstream package checkout in DerivedData (it resolves the packages first if the
+checkout is missing), then prints the version and the revision from
+`Package.resolved`.
 
 After running the script, review the diff.

@@ -14,7 +14,7 @@ The app's name is **Round** (MATRIX-236): the Mac product is `Round.app` with th
 2. **Glass on the navigation layer only.** Toolbar, sidebar, sheets, popovers. Never `.glassEffect()` on scrollable content. The timeline is opaque.
 3. **The prod account is never used for automated or agent-driven testing.** Use the dev account only. If credentials are ambiguous, stop and ask.
 4. **Scope comes from the contract.** Deferred means deferred. Do not add calls, threads, spaces, or multi-account work without a §11 amendment.
-5. **Do not guess FFI signatures.** matrix-rust-sdk bindings are undertrained. Read the vendored copies in `docs/ffi/`. If the signature is not there, read the package sources in the SPM checkout under `build/DerivedData/SourcePackages/checkouts/`. Never write an SDK call from memory.
+5. **Do not guess FFI signatures.** matrix-rust-sdk bindings are undertrained. Read the vendored copies in `docs/ffi/`. If the signature is not there, read the package sources in `Vendor/matrix-rust-components-swift/Sources/MatrixRustSDK/` (MATRIX-335). Never write an SDK call from memory.
 6. **Pin discipline.** `matrix-rust-components-swift` is the local package `Vendor/matrix-rust-components-swift`: version 26.11.11 with one patch, and an XCFramework pinned by checksum (MATRIX-335). Do not bump it inside a feature story. SDK bumps are their own story with a changelog review.
 
 ## Build and test

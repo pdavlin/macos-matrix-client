@@ -39,8 +39,12 @@ in the Mactrix Xcode project, checked on 2026-08-19.
 - Version: 26.11.11, as the local package
   `Vendor/matrix-rust-components-swift` (MATRIX-335). Its LICENSE is a copy of
   the upstream file. Changed files: `Package.swift` (the URL and the checksum
-  of the XCFramework). The XCFramework is a public release file of this
-  repository, built from matrix-rust-sdk with Round's patch (see below).
+  of the XCFramework, and the first comment) and `README.md` (replaced with
+  Round's text). `Sources/MatrixRustSDK/` is the same as upstream. Not copied
+  from upstream: `.github/`, `.swiftpm/`, `Examples/`, `Tools/`, `.gitignore`,
+  `CONTRIBUTING.md`, and `SECURITY.md`. The XCFramework is a public release
+  file of this repository, built from matrix-rust-sdk with Round's patch and
+  another toolchain (see below).
 - Private use and modification: unrestricted. Apache-2.0 permits use,
   modification, and private distribution with no source-disclosure
   requirement.
@@ -74,7 +78,7 @@ in the Mactrix Xcode project, checked on 2026-08-19.
 - Modified: Round's XCFramework is built from commit
   `5e0a2b834cb81195fba12e8dec93ca9acf816ab1` with
   `docs/upstream/matrix-rust-sdk-unthreaded-receipt/fix.patch`, which lists
-  each changed file.
+  each changed file, with rustc 1.101.0 and the Xcode 27.3 SDK.
 - Note on the 2023-2024 Element relicensing: the Apache-2.0/AGPL-3.0
   dual-licensing change made around that period applies to Element's
   server and client products, not to matrix-rust-sdk. Confirmed

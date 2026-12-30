@@ -2,10 +2,13 @@
 
 This package takes the place of `matrix-rust-components-swift` 26.11.11
 (MATRIX-335). It is the same SDK, from `matrix-rust-sdk` commit
-`5e0a2b834cb81195fba12e8dec93ca9acf816ab1`, with one change:
-`docs/upstream/matrix-rust-sdk-unthreaded-receipt/fix.patch` (MATRIX-328). The
-patch fixes the unread count of a room that has a read receipt on a thread
-reply. Nothing is posted upstream.
+`5e0a2b834cb81195fba12e8dec93ca9acf816ab1`, with two differences:
+
+- the patch `docs/upstream/matrix-rust-sdk-unthreaded-receipt/fix.patch`
+  (MATRIX-328). It fixes the unread count of a room that has a read receipt on
+  a thread reply. Nothing is posted upstream.
+- the toolchain: rustc 1.101.0 and the Xcode 27.3 SDK. Upstream built 26.11.11
+  with rustc 1.99.1 and the Xcode 27.2 SDK.
 
 - `Package.swift`: the upstream manifest, with the URL and the checksum of
   Round's own XCFramework.
