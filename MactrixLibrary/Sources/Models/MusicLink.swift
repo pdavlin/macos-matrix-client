@@ -161,31 +161,7 @@ public struct MusicLink: Equatable, Sendable {
     /// accepts, in document order, as the sender wrote them. The message
     /// menu reads these for "Open Original Link" and "Copy Original Link".
     public static func originalLinks(inHTML html: String) -> [String] {
-        guard let hrefPattern, html.range(of: "href", options: .caseInsensitive) != nil else { return [] }
-        let text = html as NSString
-        return hrefPattern.matches(in: html, range: NSRange(location: 0, length: text.length)).compactMap { match in
-            let range = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 2)
-            guard range.location != NSNotFound else { return nil }
-            let href = decodingEntities(text.substring(with: range))
-            return classify(href) == nil ? nil : href
-        }
-    }
-
-    /// `href="…"` or `href='…'` inside an `<a>` tag. The pattern is a
-    /// literal, so it always compiles; a test checks it.
-    private static let hrefPattern = try? NSRegularExpression(
-        pattern: #"<a\s[^>]*?href\s*=\s*(?:"([^"]*)"|'([^']*)')"#,
-        options: [.caseInsensitive]
-    )
-
-    /// The entities an attribute value can hold in a URL.
-    private static func decodingEntities(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&amp;", with: "&")
+        HTMLLinks.hrefs(in: html).filter { classify($0) != nil }
     }
 }
 

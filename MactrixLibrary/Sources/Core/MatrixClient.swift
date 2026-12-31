@@ -145,8 +145,8 @@ public class MatrixClient: MatrixRustSDK.ClientDelegate {
     }
 
     /// MATRIX-309: the session that set the objects of the process last:
-    /// the music link titles, thread follow, and the Mac notification
-    /// center's delegate.
+    /// the music link titles, the fetched link previews (MATRIX-341), thread
+    /// follow, and the Mac notification center's delegate.
     weak static var sharedStateOwner: MatrixClient?
 
     /// MATRIX-309: gives the objects of the process to this session. The
@@ -154,6 +154,7 @@ public class MatrixClient: MatrixRustSDK.ClientDelegate {
     /// session was built after this one (`AppState`).
     func claimSharedState() {
         configureMusicLinkTitles()
+        configureFetchedLinkPreviews()
         configureThreadFollow()
         #if os(macOS)
             // The init of `MatrixNotifications` set it too. It is weak.

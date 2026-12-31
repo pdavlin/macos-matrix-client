@@ -21,6 +21,7 @@ struct LinkPreviewParserTests {
         #expect(try cards == [
             LinkPreviewCard(
                 url: #require(URL(string: "https://video.example.com/watch?v=abc")),
+                matchedLink: "https://video.example.com/watch?v=abc",
                 siteName: "Example Video",
                 title: "How the harbor lights are made",
                 summary: "A short film about the glass works by the sea.",
@@ -117,6 +118,8 @@ struct LinkPreviewParserTests {
         let cards = LinkPreviewParser.cards(originalJSON: json, latestEditJSON: nil)
         #expect(cards.map(\.url.absoluteString) == ["https://www.example.com/long/x", "https://short.example.com/y"])
         #expect(cards.map(\.siteLabel) == ["example.com", "short.example.com"])
+        // MATRIX-341: the matched link stays, so a fetched card skips it.
+        #expect(cards.map(\.matchedLink) == ["https://short.example.com/x", "https://short.example.com/y"])
     }
 
     @Test func sizesAreIntegersOrNumericStrings() throws {

@@ -207,7 +207,7 @@ public struct TimelineRowHeightFingerprint: Equatable, Sendable {
     /// update can change. Details that the app loads itself
     /// (`LiveTimeline.loadedReplyDetails`) arrive outside the row updates; the
     /// container puts them in with `TimelineRow.withReplyQuote(_:)`.
-    public let replyQuote: ReplyQuoteGeometry?
+    public private(set) var replyQuote: ReplyQuoteGeometry?
     /// A thread summary draws an extra line under the body.
     public let hasThreadSummary: Bool
     /// The failure banner a failed local echo draws, which wraps its message.
@@ -230,12 +230,18 @@ public struct TimelineRowHeightFingerprint: Equatable, Sendable {
     /// `.standalone` and the container derives it against the row's
     /// neighbour, so a neighbour that changes reaches the height cache through
     /// the same equality test as an edit does.
-    public let grouping: TimelineRowGrouping
+    public private(set) var grouping: TimelineRowGrouping
     /// The link preview cards the row draws under its body (MATRIX-338), in
     /// order. The cards, not only their number: each one's text wraps, and
     /// its image box takes the shape of the image. The row view draws these,
     /// so the measure and the drawn row read the same cards.
     public let linkPreviews: [LinkPreviewCard]
+    /// The links of the body that get a fetched link preview card
+    /// (MATRIX-341, `LinkPreviewLinks`), in order. Decided here from `body`
+    /// and `linkPreviews`, once for each mapped item. The row view asks
+    /// `FetchedLinkPreviewStore` for the cards of these links, and the
+    /// timeline measures the row again when one of them resolves.
+    public let fetchableLinks: [URL]
 
     /// True when the row draws a reaction strip, which also picks the row's
     /// view-recycling pool (S-34).
@@ -259,34 +265,21 @@ public struct TimelineRowHeightFingerprint: Equatable, Sendable {
         self.reactions = reactions
         self.grouping = grouping
         self.linkPreviews = linkPreviews
+        fetchableLinks = LinkPreviewLinks.links(in: body, bundled: linkPreviews)
     }
 
     /// The same fingerprint with another grouping.
     public func with(grouping: TimelineRowGrouping) -> TimelineRowHeightFingerprint {
-        TimelineRowHeightFingerprint(
-            body: body,
-            replyQuote: replyQuote,
-            hasThreadSummary: hasThreadSummary,
-            sendFailureMessage: sendFailureMessage,
-            senderName: senderName,
-            reactions: reactions,
-            grouping: grouping,
-            linkPreviews: linkPreviews
-        )
+        var copy = self
+        copy.grouping = grouping
+        return copy
     }
 
     /// The same fingerprint with another reply quote (MATRIX-230).
     public func with(replyQuote: ReplyQuoteGeometry) -> TimelineRowHeightFingerprint {
-        TimelineRowHeightFingerprint(
-            body: body,
-            replyQuote: replyQuote,
-            hasThreadSummary: hasThreadSummary,
-            sendFailureMessage: sendFailureMessage,
-            senderName: senderName,
-            reactions: reactions,
-            grouping: grouping,
-            linkPreviews: linkPreviews
-        )
+        var copy = self
+        copy.replyQuote = replyQuote
+        return copy
     }
 
     /// Whether replacing `old` with `new` can be done without re-measuring.

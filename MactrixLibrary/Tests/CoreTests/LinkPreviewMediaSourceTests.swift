@@ -57,6 +57,26 @@ struct LinkPreviewMediaSourceTests {
         #expect(LinkPreviewImageLoadFailure.refusedSource.isPermanent)
     }
 
+    /// MATRIX-341: a fetched preview's image is a file on this device. It
+    /// is no media of the homeserver, and its read fails for good when the
+    /// file is gone.
+    @Test func aFetchedImageIsALocalFileAndNoMediaSource() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(component: "LinkPreviewMediaSourceTests-\(UUID().uuidString).jpg")
+        let image = LinkPreviewImage(source: .file(file), width: 300, height: 150)
+        #expect(image.localFile == file)
+        #expect(!image.isEncrypted)
+        #expect(image.key == file.path(percentEncoded: false))
+        #expect(throws: LinkPreviewImageLoadFailure.refusedSource) {
+            try image.mediaSource()
+        }
+        await #expect(throws: LinkPreviewImageLoadFailure.undecodable) {
+            try await LinkPreviewImage.readLocalFile(file)
+        }
+        try Data("bytes".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        #expect(try await LinkPreviewImage.readLocalFile(file) == Data("bytes".utf8))
+    }
+
     // MARK: Load failures
 
     /// No such media, no access, too large: the image box goes for good.

@@ -22,6 +22,7 @@ public extension AnalyticsEvent {
         case notificationAction = "notification.action"
         case error = "app.error"
         case feedbackSent = "feedback.sent"
+        case linkPreviewFetch = "link_preview.fetch"
     }
 
     var name: Name {
@@ -45,6 +46,7 @@ public extension AnalyticsEvent {
         case .notificationAction: .notificationAction
         case .error: .error
         case .feedbackSent: .feedbackSent
+        case .linkPreviewFetch: .linkPreviewFetch
         }
     }
 
@@ -115,6 +117,8 @@ public extension AnalyticsEvent {
             ["area": .raw(area), "code": .string(code.rawValue)]
         case let .feedbackSent(hasScreenshot, length):
             ["has_screenshot": .bool(hasScreenshot), "length": .int(length)]
+        case let .linkPreviewFetch(result):
+            ["result": .raw(result)]
         default:
             [:]
         }

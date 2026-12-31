@@ -173,10 +173,9 @@ public extension MatrixClient {
         spaceService = nil
         // MATRIX-170: no cache write after the cache folder is removed.
         await roomAccounts.stop()
-        // MATRIX-191: the same for the music link titles. MATRIX-309: the
-        // objects of the process are cleared only if this session set them
-        // last. It is read again after each wait.
-        if Self.sharedStateOwner === self { await resetMusicLinkTitles() }
+        // MATRIX-191: the same for the music link titles, and MATRIX-341 for
+        // the fetched link previews.
+        await resetLinkStores()
 
         await syncService?.stop()
         syncService = nil

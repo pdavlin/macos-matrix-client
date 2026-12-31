@@ -71,11 +71,26 @@ public enum AnalyticsEvent: Equatable, Sendable {
     /// `length` is the text's count of Unicode code points, never the
     /// text. The server took the feedback (201 or 202).
     case feedbackSent(hasScreenshot: Bool, length: Int)
+    /// Do fetched link previews work, and how often does the cache save a
+    /// fetch (MATRIX-341)? One event for each fetch that ends, and one for
+    /// each link that a session shows from the disk cache. Never a URL or
+    /// a host.
+    case linkPreviewFetch(result: LinkPreviewResult)
 }
 
 // MARK: - Enumerated props
 
 public extension AnalyticsEvent {
+    /// The end of a link preview fetch (MATRIX-341): a card (`ok`), a page
+    /// with nothing for a card, a failed read, or an answer from the disk
+    /// cache with no fetch.
+    enum LinkPreviewResult: String, CaseIterable, Sendable {
+        case ok
+        case noMetadata = "no_metadata"
+        case error
+        case cacheHit = "cache_hit"
+    }
+
     /// The sync service state (`SyncServiceState`).
     enum SyncState: String, CaseIterable, Sendable {
         case idle, running, terminated, error, offline

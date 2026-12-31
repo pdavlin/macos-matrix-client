@@ -119,7 +119,7 @@ final class TimelineCollectionController: NSObject {
         rebuildSnapshot()
         observeFeed()
         listenForMusicLinkTitles()
-        listenForLinkPreviewImageFailures()
+        listenForLinkPreviewChanges()
         scheduleScrollReport()
     }
 

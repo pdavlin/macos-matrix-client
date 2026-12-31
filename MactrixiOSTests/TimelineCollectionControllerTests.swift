@@ -294,3 +294,43 @@ final class TimelineCollectionControllerTests: XCTestCase {
         wait(for: [posted], timeout: 1)
     }
 }
+
+/// Apart from the class body, which is at its length limit.
+extension TimelineCollectionControllerTests {
+    // MARK: Fetched link previews (MATRIX-341)
+
+    /// The measure reads the store: a cached preview is in the first layout,
+    /// and its image box takes the saved image's shape.
+    func testAFetchedPreviewMakesTheRowTaller() throws {
+        let store = FetchedLinkPreviewStore.shared
+        store.configure(directory: FileManager.default.temporaryDirectory.appending(component: UUID().uuidString), fetcher: nil)
+        defer { store.configure(directory: nil, fetcher: nil) }
+        let url = "https://news.example.com/\(UUID().uuidString)"
+        let row = message(from: "@ada", body: "Read \(url)")
+        let controller = makeController(ScriptedFeed())
+        let plain = controller.measureRowHeight(row, width: 390)
+        try store.remember(
+            FetchedLinkPreview(title: "A title", image: FetchedLinkPreview.Picture(fileName: "a.jpg", width: 1200, height: 600), icon: nil),
+            for: XCTUnwrap(URL(string: url))
+        )
+        let withCard = controller.measureRowHeight(row, width: 390)
+        XCTAssertGreaterThan(withCard, plain + 100)
+    }
+
+    /// A preview that arrives re-measures the rows of its link only.
+    func testAFetchedPreviewRemeasuresItsRows() throws {
+        let feed = ScriptedFeed()
+        let linked = message(from: "@ada", body: "Read https://news.example.com/story")
+        let other = message(from: "@bob", body: "Read https://news.example.com/other")
+        let plain = message(from: "@cy")
+        feed.displayRows = [plain, linked, other]
+        let controller = makeController(feed)
+
+        let key = try XCTUnwrap(LinkPreviewLinks.key(for: XCTUnwrap(URL(string: "https://NEWS.example.com/story#top"))))
+        controller.remeasureRowsForFetchedLinkPreviews([key])
+
+        XCTAssertEqual(controller.rowRevisions[linked.uniqueId], 1)
+        XCTAssertNil(controller.rowRevisions[other.uniqueId])
+        XCTAssertNil(controller.rowRevisions[plain.uniqueId])
+    }
+}

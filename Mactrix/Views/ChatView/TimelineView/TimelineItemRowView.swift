@@ -97,8 +97,13 @@ struct TimelineItemRowView: View {
                     msg: content,
                     grouping: fingerprint.grouping,
                     bodyGeometry: fingerprint.body,
-                    linkPreviews: fingerprint.linkPreviews
+                    // MATRIX-341: the bundled cards, then the fetched ones of
+                    // the store, which the measure reads too.
+                    linkPreviews: FetchedLinkPreviewStore.shared.cards(adding: fingerprint.fetchableLinks, to: fingerprint.linkPreviews)
                 )
+                // Reads the fetched cards while the row shows. A measured row
+                // runs no task (MATRIX-220).
+                .showsFetchedLinkPreviews(fingerprint.fetchableLinks)
             } else {
                 logAndShow("Message", log: "Message row did not resolve to an SDK event with msg-like content")
             }

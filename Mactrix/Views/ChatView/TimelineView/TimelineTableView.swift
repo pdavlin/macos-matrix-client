@@ -258,7 +258,7 @@ class TimelineViewController: NSViewController {
         #if canImport(Core)
             listenForPopoverRequests()
             listenForReplyDetails()
-            listenForLinkPreviewImageFailures()
+            listenForLinkPreviewChanges()
         #endif
     }
 

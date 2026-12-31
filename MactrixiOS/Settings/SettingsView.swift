@@ -35,6 +35,7 @@ struct SettingsView: View {
     /// MATRIX-331: nil in the DEBUG fixture, which then has no row.
     @Environment(\.sendFeedback) private var sendFeedback
 
+    @AppStorage(LinkPreviewPreferences.storageKey) private var loadsLinkPreviews = LinkPreviewPreferences.defaultValue
     @State private var confirmsSignOut = false
     @State private var isSigningOut = false
     @State private var signOutError: String?
@@ -52,6 +53,8 @@ struct SettingsView: View {
                 NotificationSettingsSection(status: fixtureNotifications ?? push.status) {
                     Task { await push.requestPermission() }
                 }
+                // MATRIX-341.
+                linkPreviewSection
                 // MATRIX-330.
                 UsageDataSettingsSection()
                 // MATRIX-331.
@@ -85,6 +88,19 @@ struct SettingsView: View {
                 guard scenePhase == .active else { return }
                 await push.refresh()
             }
+        }
+    }
+
+    /// MATRIX-341: a link with no bundled preview gets a card from the
+    /// page's own metadata, which the device reads.
+    private var linkPreviewSection: some View {
+        Section {
+            Toggle("Load link previews", isOn: $loadsLinkPreviews)
+                .onChange(of: loadsLinkPreviews) {
+                    FetchedLinkPreviewStore.shared.preferenceDidChange()
+                }
+        } footer: {
+            Text("Each linked site sees this device's IP address.")
         }
     }
 

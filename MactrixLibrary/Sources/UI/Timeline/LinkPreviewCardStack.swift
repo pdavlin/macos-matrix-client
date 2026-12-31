@@ -25,9 +25,10 @@
 
     /// The link preview cards under a message body on the Mac (MATRIX-339),
     /// as on iOS (MATRIX-338): the previews that the sender bundled in the
-    /// event, as Slack draws its unfurls. The cards come from the row's
-    /// height fingerprint, so the offscreen measurement draws the same cards
-    /// as the table row.
+    /// event, as Slack draws its unfurls, then the previews that the device
+    /// read for the other links (MATRIX-341, `FetchedLinkPreviewStore`). The
+    /// cards come from the row's height fingerprint and the store, so the
+    /// offscreen measurement draws the same cards as the table row.
     ///
     /// The height of a card is a function of its card value, the width, the
     /// timeline text size and `LinkPreviewFailedImages`, never of the loaded
@@ -103,10 +104,16 @@
                         .padding(.bottom, LinkPreviewToken.spacing)
                 }
                 if let site = card.siteLabel {
-                    Text(site)
-                        .font(.system(size: typography.footnote))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: LinkPreviewToken.iconSpacing) {
+                        if let icon = card.icon {
+                            LinkPreviewIconBox(icon: icon, imageLoader: imageLoader)
+                                .id(icon.key)
+                        }
+                        Text(site)
+                            .font(.system(size: typography.footnote))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 if let title = card.title {
                     Text(title)
@@ -198,6 +205,40 @@
                 Logger.viewCycle.error("failed to load link preview image: \(error)")
                 failures.record(error, for: image.key)
             }
+        }
+    }
+
+    /// The icon of a fetched card's site line (MATRIX-341): a square of
+    /// `LinkPreviewToken.iconSize`, filled by the icon when it arrives. A
+    /// failed load keeps the square, so the height never changes.
+    private struct LinkPreviewIconBox: View {
+        let icon: LinkPreviewImage
+        let imageLoader: (any LinkPreviewImageLoader)?
+
+        @State private var loaded: Image?
+
+        init(icon: LinkPreviewImage, imageLoader: (any LinkPreviewImageLoader)?) {
+            self.icon = icon
+            self.imageLoader = imageLoader
+            _loaded = State(initialValue: imageLoader?.cachedLinkPreviewImage(icon))
+        }
+
+        var body: some View {
+            Rectangle()
+                .fill(Color(nsColor: .quaternaryLabelColor))
+                .overlay {
+                    if let loaded {
+                        loaded
+                            .resizable()
+                            .scaledToFill()
+                    }
+                }
+                .frame(width: LinkPreviewToken.iconSize, height: LinkPreviewToken.iconSize)
+                .clipShape(RoundedRectangle(cornerRadius: LinkPreviewToken.iconCornerRadius))
+                .task(id: icon.key, priority: .utility) {
+                    guard loaded == nil, let imageLoader else { return }
+                    loaded = try? await imageLoader.loadLinkPreviewImage(icon)
+                }
         }
     }
 

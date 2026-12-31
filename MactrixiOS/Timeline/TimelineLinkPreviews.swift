@@ -6,9 +6,12 @@ import Tokens
 import UIKit
 
 /// The link preview cards under a message body (MATRIX-338): the previews
-/// that the sender bundled in the event, as Slack draws its unfurls. The
-/// cards come from the row's height fingerprint, so the offscreen
-/// measurement draws the same cards as the cell.
+/// that the sender bundled in the event, as Slack draws its unfurls, then
+/// the previews that the device read for the other links (MATRIX-341,
+/// `FetchedLinkPreviewStore`). The cards come from the row's height
+/// fingerprint and the store, so the offscreen measurement draws the same
+/// cards as the cell. The row reads the fetched previews while it shows
+/// (`showsFetchedLinkPreviews`).
 ///
 /// The height of a card is a function of its card value and of
 /// `LinkPreviewImageFailures`, never of the loaded pixels: the image box
@@ -16,10 +19,15 @@ import UIKit
 /// load changes the height (the box goes), and the container measures the
 /// rows of that image again (`TimelineCollectionLinkPreviews.swift`).
 struct TimelineLinkPreviews: View {
+    /// The bundled cards.
     let cards: [LinkPreviewCard]
+    /// The links that get a fetched card (MATRIX-341).
+    var fetchableLinks: [URL] = []
     let context: TimelineRowContext
     /// The failed images. Tests pass their own.
     var failures: LinkPreviewImageFailures = .shared
+    /// The fetched previews (MATRIX-341).
+    var store: FetchedLinkPreviewStore = .shared
 
     /// The key of a decoded card image in `MatrixClient.imageCache`.
     static func imageCacheKey(_ key: String) -> NSString {
@@ -28,9 +36,10 @@ struct TimelineLinkPreviews: View {
 
     /// No cards draw nothing, so a row with no cards keeps its spacing.
     var body: some View {
-        if !cards.isEmpty {
+        let shown = store.cards(adding: fetchableLinks, to: cards)
+        if !shown.isEmpty {
             VStack(alignment: .leading, spacing: LinkPreviewToken.cardSpacing) {
-                ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, card in
                     TimelineLinkPreviewCard(card: card, loader: context.media, typography: context.typography, failures: failures)
                 }
             }
@@ -77,10 +86,16 @@ struct TimelineLinkPreviewCard: View {
                     .padding(.bottom, LinkPreviewToken.spacing)
             }
             if let site = card.siteLabel {
-                Text(site)
-                    .font(.system(size: typography.footnote))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: LinkPreviewToken.iconSpacing) {
+                    if let icon = card.icon {
+                        LinkPreviewIconBox(icon: icon, loader: loader)
+                            .id(icon.key)
+                    }
+                    Text(site)
+                        .font(.system(size: typography.footnote))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             if let title = card.title {
                 Text(title)
@@ -165,6 +180,45 @@ private struct LinkPreviewImageBox: View {
             Logger.mediaIOS.error("failed to load link preview image: \(error)")
             failures.record(error, for: image.key)
         }
+    }
+}
+
+/// The icon of a fetched card's site line (MATRIX-341): a square of
+/// `LinkPreviewToken.iconSize`, filled by the icon when it arrives. A failed
+/// load keeps the square, so the height never changes.
+private struct LinkPreviewIconBox: View {
+    let icon: LinkPreviewImage
+    let loader: (any TimelineMediaLoading)?
+
+    @State private var loaded: UIImage?
+
+    init(icon: LinkPreviewImage, loader: (any TimelineMediaLoading)?) {
+        self.icon = icon
+        self.loader = loader
+        _loaded = State(initialValue: MatrixClient.imageCache.object(forKey: TimelineLinkPreviews.imageCacheKey(icon.key)))
+    }
+
+    var body: some View {
+        Rectangle()
+            .fill(Color(.tertiarySystemFill))
+            .overlay {
+                if let loaded {
+                    Image(uiImage: loaded)
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
+            .frame(width: LinkPreviewToken.iconSize, height: LinkPreviewToken.iconSize)
+            .clipShape(RoundedRectangle(cornerRadius: LinkPreviewToken.iconCornerRadius))
+            .task(id: icon.key, priority: .utility) {
+                guard loaded == nil, let loader else { return }
+                let cacheKey = TimelineLinkPreviews.imageCacheKey(icon.key)
+                guard let data = try? await loader.linkPreviewImageData(for: icon),
+                      let decoded = try? await MediaThumbnailDecoder.decode(data)
+                else { return }
+                MatrixClient.setCachedImage(decoded, forKey: cacheKey)
+                loaded = decoded
+            }
     }
 }
 

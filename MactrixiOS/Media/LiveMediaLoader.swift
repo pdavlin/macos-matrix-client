@@ -28,10 +28,14 @@ struct LiveMediaLoader: TimelineMediaLoading {
     /// `linkPreviewThumbnailSize` pixels on a side, and as the file when the
     /// homeserver has no thumbnail for it. An encrypted image comes as the
     /// file, which the SDK decrypts: the homeserver cannot make a thumbnail
-    /// of it.
+    /// of it. The image of a fetched preview (MATRIX-341) is a file in the
+    /// session caches, read with no request.
     ///
     /// - Throws: a cancel as it is, else `LinkPreviewImageLoadFailure`.
     func linkPreviewImageData(for image: LinkPreviewImage) async throws -> Data {
+        if let file = image.localFile {
+            return try await LinkPreviewImage.readLocalFile(file)
+        }
         let source = try image.mediaSource()
         do {
             return try await AnalyticsRecorder.reportingMediaFailure {

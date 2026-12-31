@@ -59,7 +59,8 @@ public extension Models.LinkPreviewImage {
     /// (Ruma's `MediaSource` reads a "file" or a "url" key).
     ///
     /// - Throws: `LinkPreviewImageLoadFailure.refusedSource` when the SDK
-    ///   refuses the URI or the file.
+    ///   refuses the URI or the file, and for a file on this device
+    ///   (MATRIX-341), which is no media of the homeserver.
     func mediaSource() throws -> MatrixRustSDK.MediaSource {
         do {
             switch source {
@@ -67,6 +68,8 @@ public extension Models.LinkPreviewImage {
                 return try MatrixRustSDK.MediaSource.fromUrl(url: mxc)
             case let .encrypted(_, mediaSourceJSON):
                 return try MatrixRustSDK.MediaSource.fromJson(json: mediaSourceJSON)
+            case .file:
+                throw LinkPreviewImageLoadFailure.refusedSource
             }
         } catch {
             throw LinkPreviewImageLoadFailure.refusedSource
@@ -92,5 +95,24 @@ public extension Models.LinkPreviewImage {
     var isEncrypted: Bool {
         if case .encrypted = source { return true }
         return false
+    }
+
+    /// The file of a fetched preview's image (MATRIX-341), or nil for an
+    /// image of the homeserver.
+    var localFile: URL? {
+        if case let .file(url) = source { return url }
+        return nil
+    }
+
+    /// The data of a fetched preview's image file, read off the main actor.
+    ///
+    /// - Throws: `LinkPreviewImageLoadFailure.undecodable` when the file is
+    ///   gone or cannot be read: a new load does not fix it.
+    static func readLocalFile(_ url: URL) async throws -> Data {
+        do {
+            return try Data(contentsOf: url, options: .mappedIfSafe)
+        } catch {
+            throw LinkPreviewImageLoadFailure.undecodable
+        }
     }
 }

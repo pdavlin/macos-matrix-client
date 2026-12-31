@@ -12,7 +12,8 @@ import UI
 /// thumbnail at most `linkPreviewThumbnailSize` pixels on a side, and as the
 /// file when the homeserver has no thumbnail for it. An encrypted image comes
 /// as the file, which the SDK decrypts: the homeserver cannot make a
-/// thumbnail of it.
+/// thumbnail of it. The image of a fetched preview (MATRIX-341) is a file
+/// in the session caches, read with no request.
 extension MatrixClient: @retroactive UI.LinkPreviewImageLoader {
     /// The size the thumbnail asks for. A card is at most
     /// `LinkPreviewToken.maxWidth` (400) points wide, which this covers at
@@ -71,6 +72,9 @@ extension MatrixClient: @retroactive UI.LinkPreviewImageLoader {
     /// a cancel of the SDK is a `CancellationError`, so the card logs and
     /// records nothing for it.
     private func linkPreviewImageData(for image: LinkPreviewImage) async throws -> Data {
+        if let file = image.localFile {
+            return try await LinkPreviewImage.readLocalFile(file)
+        }
         let source = try image.mediaSource()
         let client = try liveClient()
         do {

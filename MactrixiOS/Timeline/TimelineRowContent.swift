@@ -171,7 +171,7 @@ struct TimelineRowContent: View {
                             imageLoader: context.imageLoader
                         )
                     }
-                    TimelineLinkPreviews(cards: fingerprint.linkPreviews, context: context)
+                    TimelineLinkPreviews(cards: fingerprint.linkPreviews, fetchableLinks: fingerprint.fetchableLinks, context: context)
                     if case let .sendingFailed(message, _) = event.sendState {
                         UI.MessageSendFailureView(
                             message: message,
@@ -400,7 +400,7 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
                         replyPreview(replyTo)
                     }
                     TimelineMessageBody(kind: msgLike.kind, bodyGeometry: fingerprint.body, context: context, event: event)
-                    TimelineLinkPreviews(cards: fingerprint.linkPreviews, context: context)
+                    TimelineLinkPreviews(cards: fingerprint.linkPreviews, fetchableLinks: fingerprint.fetchableLinks, context: context)
                     if case let .sendingFailed(message, isRecoverable) = event.sendState {
                         UI.MessageSendFailureView(
                             message: message,
@@ -423,6 +423,8 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
             }
         }
         .environment(\.timelineRowIsThreadRoot, isThreadScreenRoot)
+        // MATRIX-341: the fetched cards of the row's links, while it shows.
+        .showsFetchedLinkPreviews(fingerprint.fetchableLinks)
         // MATRIX-208: the bookmark mark before the time. An overlay, so it
         // changes no row height.
         .environment(\.timelineRowIsBookmarked, context.isBookmarked(event.eventOrTransactionId))

@@ -32,6 +32,16 @@ public enum LinkPreviewToken {
     public static let titleLineLimit = 2
     public static let descriptionLineLimit = 3
 
+    /// The side of the icon on a fetched card's site line (MATRIX-341), for
+    /// a page with no image. Fixed, so the icon's arrival changes no height.
+    public static let iconSize: CGFloat = 16
+
+    /// Corner radius of the icon.
+    public static let iconCornerRadius: CGFloat = 3
+
+    /// Space between the icon and the site name.
+    public static let iconSpacing: CGFloat = 6
+
     /// Opacity of the accent bar's color.
     public static let accentBarOpacity: Double = 0.6
 

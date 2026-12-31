@@ -1,27 +1,51 @@
 import CoreGraphics
 import Foundation
 
-/// One link preview card under a message (MATRIX-338): a preview that the
-/// sender bundled in the event content (MSC4095). mautrix-slack sends the
-/// Slack unfurl of a link this way, often in an edit, because Slack adds the
-/// unfurl after the message.
+/// One link preview card under a message, from one of two sources:
 ///
-/// A pure value of the event JSON. The row's height fingerprint holds the
-/// cards, so the offscreen measurement and the drawn row read the same ones.
+/// - A preview that the sender bundled in the event content (MSC4095,
+///   MATRIX-338). mautrix-slack sends the Slack unfurl of a link this way,
+///   often in an edit, because Slack adds the unfurl after the message. The
+///   row's height fingerprint holds these cards.
+/// - A preview that this device read from the linked page (MATRIX-341,
+///   `FetchedLinkPreviewStore`), for a link with no bundled preview. Its
+///   image and its icon are files on this device, and it has no
+///   description.
+///
+/// A pure value. The offscreen measurement and the drawn row read the same
+/// cards.
 public struct LinkPreviewCard: Equatable, Hashable, Sendable {
-    /// What a tap opens: `og:url`, else the matched URL. Always http or https.
+    /// What a tap opens: `og:url`, else the matched URL, for a bundled
+    /// preview, and the body's link for a fetched one. Always http or https.
     public let url: URL
+    /// The link of the body that the bundled preview is for
+    /// (`matrix:matched_url`), as the sender wrote it, or nil. It can have no
+    /// scheme. A fetched preview skips this link too (MATRIX-341).
+    public let matchedLink: String?
     public let siteName: String?
     public let title: String?
     public let summary: String?
     public let image: LinkPreviewImage?
+    /// A small icon that the site line draws first, for a card with no
+    /// image (MATRIX-341). Only a fetched preview has one.
+    public let icon: LinkPreviewImage?
 
-    public init(url: URL, siteName: String?, title: String?, summary: String?, image: LinkPreviewImage?) {
+    public init(
+        url: URL,
+        matchedLink: String? = nil,
+        siteName: String?,
+        title: String?,
+        summary: String?,
+        image: LinkPreviewImage?,
+        icon: LinkPreviewImage? = nil
+    ) {
         self.url = url
+        self.matchedLink = matchedLink
         self.siteName = siteName
         self.title = title
         self.summary = summary
         self.image = image
+        self.icon = icon
     }
 
     /// The site line: `og:site_name`, else the host without "www.".
@@ -39,8 +63,9 @@ public struct LinkPreviewCard: Equatable, Hashable, Sendable {
     }
 }
 
-/// The image of a link preview card: an MXC URI that the bridge uploaded, or
-/// the encrypted file of an encrypted room. Never a URL of the open web.
+/// The image of a link preview card: an MXC URI that the bridge uploaded,
+/// the encrypted file of an encrypted room, or a file on this device that
+/// the fetched preview saved (MATRIX-341). Never a URL of the open web.
 public struct LinkPreviewImage: Equatable, Hashable, Sendable {
     public enum Source: Equatable, Hashable, Sendable {
         /// An unencrypted upload, for `MediaSource.fromUrl(url:)`.
@@ -48,6 +73,10 @@ public struct LinkPreviewImage: Equatable, Hashable, Sendable {
         /// An encrypted upload. `mediaSourceJSON` is `{"file": <EncryptedFile>}`,
         /// the shape `MediaSource.fromJson(json:)` reads.
         case encrypted(mxc: String, mediaSourceJSON: String)
+        /// A downsampled image in the session caches, which
+        /// `FetchedLinkPreviewStore` wrote. The loaders read it from disk,
+        /// with no request.
+        case file(URL)
     }
 
     public let source: Source
@@ -61,11 +90,14 @@ public struct LinkPreviewImage: Equatable, Hashable, Sendable {
         self.height = height
     }
 
-    /// The identity of the image for the caches: its MXC URI.
+    /// The identity of the image for the caches: its MXC URI, or the path
+    /// of its file.
     public var key: String {
         switch source {
         case let .plain(mxc), let .encrypted(mxc, _):
             mxc
+        case let .file(url):
+            url.path(percentEncoded: false)
         }
     }
 
@@ -150,7 +182,14 @@ public enum LinkPreviewParser {
         let summary = text(entry["og:description"])
         let image = image(entry)
         guard title != nil || summary != nil || image != nil else { return nil }
-        return LinkPreviewCard(url: url, siteName: text(entry["og:site_name"]), title: title, summary: summary, image: image)
+        return LinkPreviewCard(
+            url: url,
+            matchedLink: matched,
+            siteName: text(entry["og:site_name"]),
+            title: title,
+            summary: summary,
+            image: image
+        )
     }
 
     private static func image(_ entry: [String: Any]) -> LinkPreviewImage? {
