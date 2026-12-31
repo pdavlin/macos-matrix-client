@@ -49,24 +49,65 @@ private enum Cards {
 private struct FakeLinkPreviewImageLoader: LinkPreviewImageLoader {
     var cached = true
 
+    /// The image fills its box with no scale, and the crop moves it by whole
+    /// points, so each pixel of the bitmap is one pixel of the 2x snapshot.
+    /// A scaled image blends the pixels at each edge of the picture. On one
+    /// Mac that blend changed by up to 3 of 255 from the references within an
+    /// hour, with no change to the code. `.interpolation(.none)` keeps the
+    /// edges hard if the box size changes.
     func cachedLinkPreviewImage(_: LinkPreviewImage) -> Image? {
-        cached ? Image(nsImage: Self.image) : nil
+        cached ? Image(decorative: Self.image, scale: Self.scale).interpolation(.none) : nil
     }
 
     func loadLinkPreviewImage(_: LinkPreviewImage) async throws -> Image {
         throw LinkPreviewImageLoadFailure.transient
     }
 
-    /// A 320 by 180 picture: a sky, a sea and a sun.
-    @MainActor static let image: NSImage = .init(size: NSSize(width: 320, height: 180), flipped: false) { rect in
-        NSColor(calibratedRed: 0.55, green: 0.75, blue: 0.95, alpha: 1).setFill()
-        rect.fill()
-        NSColor(calibratedRed: 0.10, green: 0.35, blue: 0.60, alpha: 1).setFill()
-        NSRect(x: 0, y: 0, width: rect.width, height: rect.height * 0.4).fill()
-        NSColor(calibratedRed: 0.98, green: 0.80, blue: 0.30, alpha: 1).setFill()
-        NSBezierPath(ovalIn: NSRect(x: rect.width * 0.65, y: rect.height * 0.5, width: 50, height: 50)).fill()
-        return true
-    }
+    /// The scale of the snapshots (`ScaledImageSnapshotting.referenceScale`).
+    static let scale: CGFloat = 2
+
+    /// The width of the image box: the card's maximum width less its padding
+    /// and its accent bar, 380 pt.
+    static let boxWidth = LinkPreviewToken.maxWidth - 2 * LinkPreviewToken.padding - LinkPreviewToken.accentBarWidth
+
+    /// 380 by 214 pt: the two cards of the snapshots have a box of 380 by
+    /// 200 pt (`imageMaxHeight`), so the box shows the image at its own size
+    /// and crops 7 pt at the top and at the bottom.
+    static let size = CGSize(width: boxWidth, height: LinkPreviewToken.imageMaxHeight + 14)
+
+    /// A picture of a sky, a sea and a sun, drawn one time into an sRGB
+    /// bitmap at 2x with no antialiasing. An `NSImage` with a drawing handler
+    /// draws again at each use, at the scale and in the color space of the
+    /// main screen, which puts the screen back in the snapshot.
+    static let image: CGImage = {
+        let width = Int(size.width * scale)
+        let height = Int(size.height * scale)
+        guard
+            let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        else {
+            preconditionFailure("Could not make an sRGB bitmap of \(width) by \(height) pixels")
+        }
+        context.setShouldAntialias(false)
+        context.setFillColor(red: 0.55, green: 0.75, blue: 0.95, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(red: 0.10, green: 0.35, blue: 0.60, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: 172))
+        context.setFillColor(red: 0.98, green: 0.80, blue: 0.30, alpha: 1)
+        context.fillEllipse(in: CGRect(x: 494, y: 214, width: 100, height: 100))
+        guard let image = context.makeImage() else {
+            preconditionFailure("Could not make an image from the sRGB bitmap")
+        }
+        return image
+    }()
 }
 
 /// MATRIX-339: the Mac link preview cards, under a message body as the
