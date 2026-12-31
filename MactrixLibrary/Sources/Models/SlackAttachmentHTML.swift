@@ -71,12 +71,12 @@ enum SlackHTML {
 
     fileprivate static let voidNames: Set<String> = ["br", "img", "hr", "wbr"]
 
-    /// The top-level nodes of `html`, or nil if it is not well-formed.
     /// The deepest nesting that the read accepts. The tree is read and
     /// released by recursion, so a limit keeps the stack small. The
     /// sanitizer removes elements deeper than 100.
     static let maximumDepth = 64
 
+    /// The top-level nodes of `html`, or nil if it is not well-formed.
     static func parse(_ html: String) -> [Node]? {
         var reader = Reader(html: html)
         return reader.read()
