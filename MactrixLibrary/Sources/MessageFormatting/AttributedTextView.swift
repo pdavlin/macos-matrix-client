@@ -166,6 +166,22 @@ extension NSAttributedString {
     /// text could not be read in dark mode. Runs with a color of their own
     /// (links, mentions, block quotes) keep it.
     var withBodyTextColor: NSAttributedString {
+        withTextColor(Self.bodyTextColor)
+    }
+
+    /// The string with `color` on each run that has no `.foregroundColor`.
+    /// Runs with a color of their own keep it.
+    #if canImport(AppKit)
+        func withTextColor(_ color: NSColor) -> NSAttributedString {
+            withForegroundColor(color)
+        }
+    #else
+        func withTextColor(_ color: UIColor) -> NSAttributedString {
+            withForegroundColor(color)
+        }
+    #endif
+
+    private func withForegroundColor(_ color: Any) -> NSAttributedString {
         var missing: [NSRange] = []
         enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: length)) { value, range, _ in
             if value == nil { missing.append(range) }
@@ -173,7 +189,7 @@ extension NSAttributedString {
         guard !missing.isEmpty else { return self }
         let output = NSMutableAttributedString(attributedString: self)
         for range in missing {
-            output.addAttribute(.foregroundColor, value: Self.bodyTextColor, range: range)
+            output.addAttribute(.foregroundColor, value: color, range: range)
         }
         return output
     }

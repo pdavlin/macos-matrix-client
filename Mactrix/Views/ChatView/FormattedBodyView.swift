@@ -18,6 +18,10 @@ struct FormattedBodyView: View {
     /// time, from the two bodies it compares, so a flip always re-measures
     /// the row.
     let jumboEmoji: Models.JumboEmoji.Kind?
+    /// The body and its Slack attachment cards (MATRIX-340), from the row's
+    /// height fingerprint when the caller has one, so the measured row and
+    /// the drawn row draw the same cards.
+    let slackAttachments: Models.SlackAttachmentSplit?
     /// Loads the custom emoticons of an HTML body (MATRIX-153).
     let imageLoader: (any UI.ImageLoader)?
     /// Takes the custom emoticons of an HTML body when it shows
@@ -45,6 +49,7 @@ struct FormattedBodyView: View {
         }
 
         self.jumboEmoji = Models.JumboEmoji.kind(body: rawBody, formattedBody: htmlBody, geometry: bodyGeometry)
+        self.slackAttachments = Models.SlackAttachmentSplit.split(formattedBody: htmlBody, geometry: bodyGeometry)
     }
 
     /// The shared body view, which the iOS row draws too (MATRIX-254).
@@ -53,6 +58,7 @@ struct FormattedBodyView: View {
             rawBody: rawBody,
             htmlBody: htmlBody,
             jumboEmoji: jumboEmoji,
+            slackAttachments: slackAttachments,
             imageLoader: imageLoader,
             onEmoticons: onEmoticons,
             marksMusicLinks: marksMusicLinks

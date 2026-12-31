@@ -123,6 +123,12 @@ public struct MessageBodyGeometry: Equatable, Sendable {
     /// `formattedText`; the row view reads it and does not decide again. Nil
     /// for body size and for every other variant.
     public let jumboEmoji: JumboEmoji.Kind?
+    /// The Slack attachment cards of a `"text"` body, and the body before
+    /// them (MATRIX-340). Decided here, once for each mapped item, from
+    /// `formattedText`, as `jumboEmoji` is; the row view draws this split, so
+    /// the measured row and the drawn row agree. Nil for a body with no card
+    /// and for every other variant.
+    public let slackAttachments: SlackAttachmentSplit?
 
     public init(
         variant: String,
@@ -138,6 +144,7 @@ public struct MessageBodyGeometry: Equatable, Sendable {
         self.text = text
         self.formattedText = formattedText
         jumboEmoji = variant == "text" ? JumboEmoji.kind(body: text, formattedBody: formattedText) : nil
+        slackAttachments = variant == "text" ? SlackAttachmentSplit.split(formattedBody: formattedText) : nil
         self.isEdited = isEdited
         self.mediaWidth = mediaWidth
         self.mediaHeight = mediaHeight

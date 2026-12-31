@@ -35,6 +35,8 @@ struct TimelineFormattedText: View {
             rawBody: text,
             htmlBody: html,
             jumboEmoji: JumboEmoji.kind(body: text, formattedBody: html, geometry: bodyGeometry),
+            // MATRIX-340: the Slack attachment cards of the fingerprint.
+            slackAttachments: SlackAttachmentSplit.split(formattedBody: html, geometry: bodyGeometry),
             imageLoader: imageLoader,
             marksMusicLinks: marksMusicLinks,
             musicLinkTitles: musicLinkTitles
