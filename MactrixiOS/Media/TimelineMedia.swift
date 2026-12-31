@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import MatrixRustSDK
+import Models
 import UI
 
 /// One media message, reduced to what the iOS media rows draw and fetch
@@ -156,4 +157,6 @@ protocol TimelineMediaLoading {
     func previewData(for media: TimelineMedia) async throws -> Data
     /// The media as a local file for the viewer.
     func download(_ media: TimelineMedia) async throws -> MediaViewerItem
+    /// The encoded image of a link preview card (MATRIX-338).
+    func linkPreviewImageData(for image: LinkPreviewImage) async throws -> Data
 }

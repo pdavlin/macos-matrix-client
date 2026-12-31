@@ -1,0 +1,14 @@
+{
+  "type": "m.room.message",
+  "content": {
+    "msgtype": "m.text",
+    "body": "links",
+    "com.beeper.linkpreviews": [
+      {"matched_url": "javascript:alert(1)", "og:title": "Script"},
+      {"matched_url": "https://ok.example.com/", "og:url": "ftp://ok.example.com/file", "og:title": "Bad canonical"},
+      {"matched_url": "example.com/no-scheme", "og:title": "No scheme"},
+      {"matched_url": "https:///no-host", "og:title": "No host"},
+      {"matched_url": "HTTPS://Upper.example.com/", "og:title": "Upper case scheme"}
+    ]
+  }
+}

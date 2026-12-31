@@ -207,4 +207,62 @@ final class TimelineCollectionControllerTests: XCTestCase {
         XCTAssertEqual(controller.rows.map(\.uniqueId), [other.uniqueId, repeated.uniqueId])
         XCTAssertEqual(controller.snapshot.itemIdentifiers, controller.rows.map(\.uniqueId))
     }
+
+    // MARK: Link preview images (MATRIX-338)
+
+    private func linkPreviewRow(imageKey: String) -> TimelineRow {
+        minute += 60
+        var event = TimelineFixtureEvent(
+            sender: "@ada",
+            name: "@ada",
+            date: Date(timeIntervalSince1970: minute),
+            body: "https://video.example.com/watch",
+            reactionPills: []
+        )
+        event.linkPreviews = [
+            LinkPreviewCard(
+                url: URL(string: "https://video.example.com/watch") ?? URL(filePath: "/"),
+                siteName: "Example Video",
+                title: "A title",
+                summary: nil,
+                image: LinkPreviewImage(source: .plain(mxc: imageKey), width: 1280, height: 720)
+            ),
+        ]
+        return event.row
+    }
+
+    /// The measure reads the failed images: the image box goes, so the row
+    /// is shorter.
+    func testAFailedImageMakesTheRowShorter() {
+        let key = "mxc://example.org/\(UUID().uuidString)"
+        let row = linkPreviewRow(imageKey: key)
+        let controller = makeController(ScriptedFeed())
+        let withImage = controller.measureRowHeight(row, width: 390)
+        LinkPreviewImageFailures.shared.markFailed(key)
+        let withoutImage = controller.measureRowHeight(row, width: 390)
+        XCTAssertLessThan(withoutImage, withImage - 100)
+    }
+
+    /// A failure re-measures the rows of that image only.
+    func testAFailedImageRemeasuresItsRows() {
+        let key = "mxc://example.org/\(UUID().uuidString)"
+        let feed = ScriptedFeed()
+        let card = linkPreviewRow(imageKey: key)
+        let other = linkPreviewRow(imageKey: "mxc://example.org/other")
+        let plain = message(from: "@bob")
+        feed.displayRows = [plain, card, other]
+        let controller = makeController(feed)
+
+        controller.handleLinkPreviewImageFailure(Notification(
+            name: LinkPreviewImageFailures.didFail,
+            userInfo: [LinkPreviewImageFailures.keyKey: key]
+        ))
+        XCTAssertEqual(controller.pendingLinkPreviewImageKeys, [key])
+        controller.remeasureRowsForLinkPreviewImages()
+
+        XCTAssertTrue(controller.pendingLinkPreviewImageKeys.isEmpty)
+        XCTAssertEqual(controller.rowRevisions[card.uniqueId], 1)
+        XCTAssertNil(controller.rowRevisions[other.uniqueId])
+        XCTAssertNil(controller.rowRevisions[plain.uniqueId])
+    }
 }

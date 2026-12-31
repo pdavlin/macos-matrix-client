@@ -1,0 +1,14 @@
+{
+  "type": "m.room.encrypted",
+  "event_id": "$edit:example.org",
+  "sender": "@slack_bot:example.org",
+  "origin_server_ts": 1767139205000,
+  "content": {
+    "algorithm": "m.megolm.v1.aes-sha2",
+    "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg",
+    "device_id": "FIXTUREDEV",
+    "sender_key": "fixturesenderkey",
+    "session_id": "fixturesession",
+    "m.relates_to": {"rel_type": "m.replace", "event_id": "$original:example.org"}
+  }
+}

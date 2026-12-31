@@ -61,6 +61,8 @@ extension View {
         var media: TimelineMedia?
         var quotedReply: ComposerReply?
         var sendFailure: String?
+        /// The bundled link previews the row draws under its body (MATRIX-338).
+        var linkPreviews: [LinkPreviewCard] = []
 
         var isRemote: Bool { sendFailure == nil }
         var senderProfileDetails: ProfileDetails {
@@ -83,7 +85,7 @@ extension View {
         /// True for a row that shows a MATRIX-86 surface. The scripted
         /// stream leaves these alone, so a screenshot finds them as built.
         var isShowcase: Bool {
-            formattedBody != nil || media != nil || quotedReply != nil || sendFailure != nil
+            formattedBody != nil || media != nil || quotedReply != nil || sendFailure != nil || !linkPreviews.isEmpty
         }
 
         var row: TimelineRow {
@@ -106,7 +108,8 @@ extension View {
                     reactions: ReactionStripGeometry(
                         reactions: reactionPills.lazy.map { (key: $0.key, senderCount: $0.senders.count) },
                         hasReadReceipts: false
-                    )
+                    ),
+                    linkPreviews: linkPreviews
                 )
             )
         }
@@ -123,6 +126,7 @@ extension View {
             copy.media = media
             copy.quotedReply = quotedReply
             copy.sendFailure = sendFailure
+            copy.linkPreviews = linkPreviews
             return copy
         }
     }
@@ -145,6 +149,12 @@ extension View {
         )
 
         func previewData(for _: TimelineMedia) async throws -> Data {
+            try await Task.sleep(for: .milliseconds(300))
+            return Self.pngData()
+        }
+
+        /// The sunset for every link preview image (MATRIX-338).
+        func linkPreviewImageData(for _: LinkPreviewImage) async throws -> Data {
             try await Task.sleep(for: .milliseconds(300))
             return Self.pngData()
         }
@@ -230,7 +240,7 @@ extension View {
         }
 
         /// The MATRIX-86 surfaces, newest first: a failed send, an HTML body,
-        /// a reply, and an image.
+        /// a reply, and an image. Then the MATRIX-338 link preview cards.
         private func showcaseRows() -> [TimelineRow] {
             let base = Date.now
             var image = TimelineFixtureEvent(
@@ -266,7 +276,7 @@ extension View {
                 reactionPills: []
             )
             failed.sendFailure = "the server is unreachable"
-            return [failed, html, reply, image].map { remember($0) }
+            return ([failed, html, reply, image] + Self.linkPreviewEvents(before: base - 40)).map { remember($0) }
         }
 
         private static func reply(to event: TimelineFixtureEvent) -> ComposerReply {

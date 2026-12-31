@@ -90,6 +90,9 @@ final class TimelineCollectionController: NSObject {
     /// The keys of the music link titles that arrived since the last
     /// re-measure (MATRIX-254, `TimelineCollectionMusicLinkTitles.swift`).
     var pendingMusicLinkTitleKeys: [String] = []
+    /// The link preview images that failed since the last re-measure
+    /// (MATRIX-338, `TimelineCollectionLinkPreviews.swift`).
+    var pendingLinkPreviewImageKeys: Set<String> = []
 
     /// Offscreen measurement. One view type for cells and measurement, so a
     /// measured height is the drawn height. A measured row runs none of its
@@ -116,6 +119,7 @@ final class TimelineCollectionController: NSObject {
         rebuildSnapshot()
         observeFeed()
         listenForMusicLinkTitles()
+        listenForLinkPreviewImageFailures()
         scheduleScrollReport()
     }
 

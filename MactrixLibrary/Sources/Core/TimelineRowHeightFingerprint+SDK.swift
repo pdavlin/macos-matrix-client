@@ -42,7 +42,10 @@ extension MatrixRustSDK.MsgLikeContent {
                 // `readReceipts`, not the mapped `userReadReceipts`: the model
                 // property rebuilds the dictionary, and only emptiness is read.
                 hasReadReceipts: !event.readReceipts.isEmpty
-            )
+            ),
+            // MATRIX-338: the bundled link previews, read once for each
+            // version of a message with a link.
+            linkPreviews: linkPreviewCards(event: event)
         )
     }
 

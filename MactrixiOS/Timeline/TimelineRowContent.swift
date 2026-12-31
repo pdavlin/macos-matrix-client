@@ -103,12 +103,12 @@ struct TimelineRowContent: View {
                 TimelineMessageRow(
                     event: event,
                     msgLike: msgLike,
-                    bodyGeometry: fingerprint.body,
+                    fingerprint: fingerprint,
                     showsSenderHeader: showsSenderHeader,
                     context: context
                 )
             } else {
-                fallbackMessage(event, rowId: uniqueId, bodyGeometry: fingerprint.body)
+                fallbackMessage(event, rowId: uniqueId, fingerprint: fingerprint)
             }
         case let .state(_, event, name):
             if let event = event as? MatrixRustSDK.EventTimelineItem {
@@ -139,7 +139,7 @@ struct TimelineRowContent: View {
     private func fallbackMessage(
         _ event: some Models.EventTimelineItem,
         rowId: String,
-        bodyGeometry: MessageBodyGeometry
+        fingerprint: TimelineRowHeightFingerprint
     ) -> AnyView {
         let textEvent = event as? any TimelineTextEvent
         let actions = context.fallbackActions
@@ -167,10 +167,11 @@ struct TimelineRowContent: View {
                         TimelineFormattedText(
                             text: textEvent?.body ?? "",
                             html: textEvent?.formattedBody,
-                            bodyGeometry: bodyGeometry,
+                            bodyGeometry: fingerprint.body,
                             imageLoader: context.imageLoader
                         )
                     }
+                    TimelineLinkPreviews(cards: fingerprint.linkPreviews, context: context)
                     if case let .sendingFailed(message, _) = event.sendState {
                         UI.MessageSendFailureView(
                             message: message,
@@ -210,26 +211,6 @@ struct TimelineRowContent: View {
     }
 }
 
-/// An event that carries its own body text and reaction pills. Only the DEBUG
-/// fixture conforms; SDK rows render from SDK content.
-protocol TimelineTextEvent: Models.EventTimelineItem {
-    var body: String { get }
-    /// An HTML body, rendered instead of `body` as SDK text is.
-    var formattedBody: String? { get }
-    /// Media drawn instead of the text.
-    var media: TimelineMedia? { get }
-    /// The message this one replies to, as its preview draws it.
-    var quotedReply: ComposerReply? { get }
-    var reactionPills: [TimelineReactionPill] { get }
-    /// The thread summary the row's chip draws, or nil (MATRIX-245).
-    var threadSummary: (any Models.ThreadSummary)? { get }
-}
-
-extension TimelineTextEvent {
-    /// The fixture and the gate rows have no thread.
-    var threadSummary: (any Models.ThreadSummary)? { nil }
-}
-
 /// Message actions for rows that take none from the shared views: the DEBUG
 /// fixture and the timeline gate. Pins are outside the iOS fence (E-APP-05
 /// §8). SDK rows take reactions (MATRIX-249).
@@ -246,9 +227,9 @@ struct TimelineNoActions: UI.MessageEventActions {
 private struct TimelineMessageRow: View, UI.MessageEventActions {
     let event: MatrixRustSDK.EventTimelineItem
     let msgLike: MatrixRustSDK.MsgLikeContent
-    /// The body of the row's height fingerprint: it holds the jumbo emoji
-    /// decision (MATRIX-254).
-    let bodyGeometry: MessageBodyGeometry
+    /// The row's height fingerprint: its body holds the jumbo emoji decision
+    /// (MATRIX-254), and its link previews draw under the body (MATRIX-338).
+    let fingerprint: TimelineRowHeightFingerprint
     let showsSenderHeader: Bool
     let context: TimelineRowContext
 
@@ -418,7 +399,8 @@ private struct TimelineMessageRow: View, UI.MessageEventActions {
                     if let replyTo = msgLike.inReplyTo {
                         replyPreview(replyTo)
                     }
-                    TimelineMessageBody(kind: msgLike.kind, bodyGeometry: bodyGeometry, context: context, event: event)
+                    TimelineMessageBody(kind: msgLike.kind, bodyGeometry: fingerprint.body, context: context, event: event)
+                    TimelineLinkPreviews(cards: fingerprint.linkPreviews, context: context)
                     if case let .sendingFailed(message, isRecoverable) = event.sendState {
                         UI.MessageSendFailureView(
                             message: message,

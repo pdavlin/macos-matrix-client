@@ -1,0 +1,32 @@
+{
+  "type": "m.room.message",
+  "event_id": "$encrypted:example.org",
+  "sender": "@slack_bot:example.org",
+  "origin_server_ts": 1767139200000,
+  "content": {
+    "msgtype": "m.text",
+    "body": "https://www.example.org/guide",
+    "com.beeper.linkpreviews": [
+      {
+        "matched_url": "https://www.example.org/guide",
+        "og:title": "A field guide to tide pools",
+        "og:image": "",
+        "og:image:width": 600,
+        "og:image:height": 400,
+        "beeper:image:encryption": {
+          "url": "mxc://example.org/tidepool",
+          "v": "v2",
+          "key": {
+            "kty": "oct",
+            "key_ops": ["encrypt", "decrypt"],
+            "alg": "A256CTR",
+            "k": "qcHVMSgYg-71CauWBezXI5qkaRb0LuIy-Wx5kIaHMIA",
+            "ext": true
+          },
+          "iv": "X85+XgHN+HEAAAAAAAAAAA",
+          "hashes": {"sha256": "5qG4fFnbbVdlAB1Q72JDKwCagV6Dbkx9uds4rSak37c"}
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "type": "m.room.message",
+  "event_id": "$plain:example.org",
+  "sender": "@slack_bot:example.org",
+  "origin_server_ts": 1767139200000,
+  "content": {
+    "msgtype": "m.text",
+    "body": "Have a look: https://video.example.com/watch?v=abc",
+    "com.beeper.linkpreviews": [
+      {
+        "matched_url": "https://video.example.com/watch?v=abc",
+        "og:url": "https://video.example.com/watch?v=abc",
+        "og:title": "How the harbor lights are made",
+        "og:description": "A short film about the glass works by the sea.",
+        "og:site_name": "Example Video",
+        "og:type": "video.other",
+        "og:image": "mxc://example.org/harbor",
+        "og:image:width": 1280,
+        "og:image:height": 720,
+        "og:image:type": "image/jpeg",
+        "matrix:image:size": 48213,
+        "matrix:image:blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj"
+      }
+    ]
+  },
+  "unsigned": {"age": 1200}
+}

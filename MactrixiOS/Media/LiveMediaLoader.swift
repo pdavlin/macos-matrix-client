@@ -23,6 +23,37 @@ struct LiveMediaLoader: TimelineMediaLoading {
         }
     }
 
+    /// The image of a link preview card (MATRIX-338), from the homeserver
+    /// only. An MXC image comes as a thumbnail at most
+    /// `linkPreviewThumbnailSize` pixels on a side, and as the file when the
+    /// homeserver has no thumbnail for it. An encrypted image comes as the
+    /// file, which the SDK decrypts: the homeserver cannot make a thumbnail
+    /// of it.
+    func linkPreviewImageData(for image: LinkPreviewImage) async throws -> Data {
+        let source = try image.mediaSource()
+        return try await AnalyticsRecorder.reportingMediaFailure {
+            if image.isEncrypted {
+                return try await client.getMediaContent(mediaSource: source)
+            }
+            do {
+                return try await client.getMediaThumbnail(
+                    mediaSource: source,
+                    width: Self.linkPreviewThumbnailSize,
+                    height: Self.linkPreviewThumbnailSize
+                )
+            } catch {
+                if AnalyticsUploader.isCancel(error) { throw error }
+                Logger.mediaIOS.debug("link preview thumbnail failed, loading the file: \(error)")
+                return try await client.getMediaContent(mediaSource: source)
+            }
+        }
+    }
+
+    /// The size the link preview thumbnail asks for. A card is at most
+    /// `LinkPreviewToken.maxWidth` (400) points wide, which this covers at
+    /// 2x, and Synapse's largest default thumbnail is 800 by 600.
+    static let linkPreviewThumbnailSize: UInt64 = 800
+
     /// Downloads through the SDK's media cache into a temp file. The SDK's
     /// `MediaFileHandle` deletes the file when it drops, so the viewer item
     /// keeps the handle for as long as the viewer shows the file.

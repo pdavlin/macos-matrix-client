@@ -1,0 +1,16 @@
+{
+  "type": "m.room.message",
+  "content": {
+    "msgtype": "m.text",
+    "body": "https://a.example.com https://b.example.com https://c.example.com",
+    "com.beeper.linkpreviews": [
+      {"matched_url": "https://a.example.com/"},
+      {"matched_url": "https://b.example.com/", "og:title": "   ", "og:description": ""},
+      {"og:url": "https://c.example.com/", "og:description": "Only a description."},
+      {"matched_url": "https://d.example.com/", "og:image": "mxc://example.org/only-image"},
+      {"og:title": "No link at all"},
+      "not an object",
+      {"matched_url": "https://e.example.com/", "og:title": "Image on the open web", "og:image": "https://e.example.com/i.png"}
+    ]
+  }
+}

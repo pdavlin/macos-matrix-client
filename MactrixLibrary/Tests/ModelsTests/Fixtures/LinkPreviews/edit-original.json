@@ -1,0 +1,10 @@
+{
+  "type": "m.room.message",
+  "event_id": "$original:example.org",
+  "sender": "@slack_bot:example.org",
+  "origin_server_ts": 1767139200000,
+  "content": {
+    "msgtype": "m.text",
+    "body": "New post: https://news.example.com/story"
+  }
+}

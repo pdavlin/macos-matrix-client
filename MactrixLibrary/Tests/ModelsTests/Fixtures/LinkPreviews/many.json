@@ -1,0 +1,16 @@
+{
+  "type": "m.room.message",
+  "content": {
+    "msgtype": "m.text",
+    "body": "five links",
+    "m.url_previews": [
+      {"matrix:matched_url": "https://one.example.com/", "og:title": "One"},
+      {"matrix:matched_url": "https://two.example.com/", "og:title": "Two"},
+      {"matrix:matched_url": "https://three.example.com/", "og:title": "Three"},
+      {"matrix:matched_url": "https://four.example.com/", "og:title": "Four"}
+    ],
+    "com.beeper.linkpreviews": [
+      {"matched_url": "https://unstable.example.com/", "og:title": "Unstable"}
+    ]
+  }
+}

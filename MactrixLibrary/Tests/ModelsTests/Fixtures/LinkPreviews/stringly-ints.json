@@ -1,0 +1,12 @@
+{
+  "type": "m.room.message",
+  "content": {
+    "msgtype": "m.text",
+    "body": "sizes",
+    "com.beeper.linkpreviews": [
+      {"matched_url": "https://a.example.com/", "og:image": "mxc://example.org/a", "og:image:width": "640", "og:image:height": "360"},
+      {"matched_url": "https://b.example.com/", "og:image": "mxc://example.org/b", "og:image:width": "wide", "og:image:height": 200},
+      {"matched_url": "https://c.example.com/", "og:image": "mxc://example.org/c", "og:image:width": 480, "og:image:height": " 270 "}
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "type": "m.room.message",
+  "event_id": "$edit:example.org",
+  "sender": "@slack_bot:example.org",
+  "origin_server_ts": 1767139205000,
+  "content": {
+    "msgtype": "m.text",
+    "body": " * New post: https://news.example.com/story",
+    "m.new_content": {
+      "msgtype": "m.text",
+      "body": "New post: https://news.example.com/story",
+      "com.beeper.linkpreviews": [
+        {
+          "matched_url": "https://news.example.com/story",
+          "og:title": "The city opens its new library on the river",
+          "og:description": "Four floors, a roof garden and a reading room that stays open late.",
+          "og:site_name": "Example News"
+        }
+      ]
+    },
+    "m.relates_to": {"rel_type": "m.replace", "event_id": "$original:example.org"}
+  }
+}

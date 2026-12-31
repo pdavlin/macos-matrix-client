@@ -224,6 +224,11 @@ public struct TimelineRowHeightFingerprint: Equatable, Sendable {
     /// neighbour, so a neighbour that changes reaches the height cache through
     /// the same equality test as an edit does.
     public let grouping: TimelineRowGrouping
+    /// The link preview cards the row draws under its body (MATRIX-338), in
+    /// order. The cards, not only their number: each one's text wraps, and
+    /// its image box takes the shape of the image. The row view draws these,
+    /// so the measure and the drawn row read the same cards.
+    public let linkPreviews: [LinkPreviewCard]
 
     /// True when the row draws a reaction strip, which also picks the row's
     /// view-recycling pool (S-34).
@@ -236,7 +241,8 @@ public struct TimelineRowHeightFingerprint: Equatable, Sendable {
         sendFailureMessage: String? = nil,
         senderName: String,
         reactions: ReactionStripGeometry,
-        grouping: TimelineRowGrouping = .standalone
+        grouping: TimelineRowGrouping = .standalone,
+        linkPreviews: [LinkPreviewCard] = []
     ) {
         self.body = body
         self.replyQuote = replyQuote
@@ -245,6 +251,7 @@ public struct TimelineRowHeightFingerprint: Equatable, Sendable {
         self.senderName = senderName
         self.reactions = reactions
         self.grouping = grouping
+        self.linkPreviews = linkPreviews
     }
 
     /// The same fingerprint with another grouping.
@@ -256,7 +263,8 @@ public struct TimelineRowHeightFingerprint: Equatable, Sendable {
             sendFailureMessage: sendFailureMessage,
             senderName: senderName,
             reactions: reactions,
-            grouping: grouping
+            grouping: grouping,
+            linkPreviews: linkPreviews
         )
     }
 
@@ -269,7 +277,8 @@ public struct TimelineRowHeightFingerprint: Equatable, Sendable {
             sendFailureMessage: sendFailureMessage,
             senderName: senderName,
             reactions: reactions,
-            grouping: grouping
+            grouping: grouping,
+            linkPreviews: linkPreviews
         )
     }
 

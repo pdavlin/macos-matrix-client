@@ -1,0 +1,34 @@
+import CoreGraphics
+
+/// Sizes of the link preview card under a message (MATRIX-338). The card is
+/// timeline content, so it is opaque: no glass.
+public enum LinkPreviewToken {
+    /// The widest a card gets, so a wide row does not stretch its image.
+    public static let maxWidth: CGFloat = 400
+
+    /// The tallest the image box gets. An image with no size in the event
+    /// takes this height, cropped.
+    public static let imageMaxHeight: CGFloat = 200
+
+    /// Width of the accent bar on the leading edge, as on Slack.
+    public static let accentBarWidth: CGFloat = 4
+
+    /// Corner radius of the card and of its image.
+    public static let cornerRadius: CGFloat = 8
+
+    /// Padding inside the card, around the text and the image.
+    public static let padding: CGFloat = 8
+
+    /// Space between the image, the site line, the title and the description.
+    public static let spacing: CGFloat = 4
+
+    /// Space between two cards of one message.
+    public static let cardSpacing: CGFloat = 6
+
+    /// Line limits of the title and the description.
+    public static let titleLineLimit = 2
+    public static let descriptionLineLimit = 3
+
+    /// Opacity of the accent bar's color.
+    public static let accentBarOpacity: Double = 0.6
+}
