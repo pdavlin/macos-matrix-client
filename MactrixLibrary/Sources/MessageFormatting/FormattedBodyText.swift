@@ -50,10 +50,14 @@ public struct FormattedBodyText: View {
     ///     does not read the setting draws links as before.
     ///   - musicLinkTitles: The titles of the Spotify links (MATRIX-191). The
     ///     app's store by default. Nil shows every link's URL.
+    ///   - isSecondary: Draws the text that has no color of its own in the
+    ///     secondary text color (MATRIX-340, a Slack attachment's footer).
+    ///     Links keep their color.
     public init(
         html: String,
         baseFontSize: CGFloat,
         isJumbo: Bool = false,
+        isSecondary: Bool = false,
         imageLoader: (any ImageLoader)?,
         onEmoticons: BodyEmoticonHandler? = nil,
         marksMusicLinks: Bool = false,
@@ -63,6 +67,7 @@ public struct FormattedBodyText: View {
             html: html,
             baseFontSize: baseFontSize,
             isJumbo: isJumbo,
+            isSecondary: isSecondary,
             imageLoader: imageLoader,
             onEmoticons: onEmoticons,
             marksMusicLinks: marksMusicLinks,
@@ -109,6 +114,7 @@ struct FormattedBodyContent: View, Equatable {
     let html: String
     let baseFontSize: CGFloat
     let isJumbo: Bool
+    let isSecondary: Bool
     let imageLoader: (any ImageLoader)?
     let onEmoticons: BodyEmoticonHandler?
     let marksMusicLinks: Bool
@@ -141,6 +147,7 @@ struct FormattedBodyContent: View, Equatable {
         html: String,
         baseFontSize: CGFloat,
         isJumbo: Bool,
+        isSecondary: Bool = false,
         imageLoader: (any ImageLoader)?,
         onEmoticons: BodyEmoticonHandler?,
         marksMusicLinks: Bool,
@@ -149,6 +156,7 @@ struct FormattedBodyContent: View, Equatable {
         self.html = html
         self.baseFontSize = baseFontSize
         self.isJumbo = isJumbo
+        self.isSecondary = isSecondary
         self.imageLoader = imageLoader
         self.onEmoticons = onEmoticons
         self.marksMusicLinks = marksMusicLinks
@@ -164,6 +172,7 @@ struct FormattedBodyContent: View, Equatable {
         lhs.html == rhs.html
             && lhs.baseFontSize == rhs.baseFontSize
             && lhs.isJumbo == rhs.isJumbo
+            && lhs.isSecondary == rhs.isSecondary
             && lhs.marksMusicLinks == rhs.marksMusicLinks
             && lhs.onEmoticons == rhs.onEmoticons
             && lhs.musicLinkTitles === rhs.musicLinkTitles
@@ -178,13 +187,14 @@ struct FormattedBodyContent: View, Equatable {
     /// Takes the arrival count so that `body` depends on it. The cache, not
     /// the count, decides what each emoticon draws.
     private func attributedBody(arrivals _: Int) -> NSAttributedString {
-        parseFormattedBody(
+        let parsed = parseFormattedBody(
             html,
             baseFontSize: fontSize,
             imageLoader: imageLoader,
             marksMusicLinks: marksMusicLinks,
             musicLinkTitles: musicLinkTitles
         )
+        return isSecondary ? parsed.withTextColor(NSAttributedString.secondaryTextColor) : parsed
     }
 
     /// Asks the store for the titles of the body's Spotify links. The store

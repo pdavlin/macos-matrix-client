@@ -63,25 +63,18 @@ struct SlackAttachmentText {
     let musicLinkTitles: MusicLinkTitleStore?
 
     /// Body text: the color of the body, with its links and emoticons.
+    /// `isSecondary` draws it in the secondary color, for the footer; links
+    /// keep their own color.
     @MainActor
-    func body(_ html: String, size: CGFloat) -> some View {
+    func body(_ html: String, size: CGFloat, isSecondary: Bool = false) -> some View {
         FormattedBodyText(
             html: html,
             baseFontSize: size,
+            isSecondary: isSecondary,
             imageLoader: imageLoader,
             onEmoticons: onEmoticons,
             marksMusicLinks: marksMusicLinks,
             musicLinkTitles: musicLinkTitles
-        )
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    /// Secondary text, for the footer. Links keep their own color.
-    @MainActor
-    func secondary(_ html: String, size: CGFloat) -> some View {
-        AttributedTextView(
-            attributedString: parseFormattedBody(html, baseFontSize: size, imageLoader: imageLoader)
-                .withTextColor(Self.secondaryColor)
         )
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -92,20 +85,16 @@ struct SlackAttachmentText {
     func title(_ title: String, size: CGFloat) -> some View {
         AttributedTextView(attributedString: NSAttributedString(string: title, attributes: [
             .font: Self.semiboldFont(size: size),
-            .foregroundColor: Self.secondaryColor,
+            .foregroundColor: NSAttributedString.secondaryTextColor,
         ]))
         .fixedSize(horizontal: false, vertical: true)
     }
 
     #if canImport(AppKit)
-        static var secondaryColor: NSColor { .secondaryLabelColor }
-
         static func semiboldFont(size: CGFloat) -> NSFont {
             .systemFont(ofSize: size, weight: .semibold)
         }
     #else
-        static var secondaryColor: UIColor { .secondaryLabel }
-
         static func semiboldFont(size: CGFloat) -> UIFont {
             .systemFont(ofSize: size, weight: .semibold)
         }
@@ -141,7 +130,7 @@ struct SlackAttachmentCardView: View {
             }
             if !card.fieldRows.isEmpty {
                 VStack(alignment: .leading, spacing: SlackAttachmentToken.fieldRowSpacing) {
-                    ForEach(Array(card.fieldRows.enumerated()), id: \.offset) { _, row in
+                    ForEach(Array(fieldRows.enumerated()), id: \.offset) { _, row in
                         SlackFieldRowLayout {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, field in
                                 SlackAttachmentFieldView(field: field, text: text)
@@ -152,7 +141,7 @@ struct SlackAttachmentCardView: View {
                 .padding(.top, SlackAttachmentToken.fieldsTopSpacing)
             }
             if let footer = card.footerHTML {
-                text.secondary(footer, size: typography.footnote)
+                text.body(footer, size: typography.footnote, isSecondary: true)
             }
         }
         .multilineTextAlignment(.leading)
@@ -170,6 +159,14 @@ struct SlackAttachmentCardView: View {
         // preview card on each platform.
         .background { fill }
         .clipShape(RoundedRectangle(cornerRadius: LinkPreviewToken.cornerRadius))
+    }
+
+    /// The rows of fields to draw: the bridge's rows, or at a large text
+    /// size one field in each row, so a short value does not wrap into a
+    /// narrow column.
+    private var fieldRows: [[SlackAttachmentCard.Field]] {
+        guard typography.base >= SlackAttachmentToken.singleColumnBaseFontSize else { return card.fieldRows }
+        return card.fieldRows.flatMap { row in row.map { [$0] } }
     }
 
     @ViewBuilder
@@ -199,11 +196,15 @@ struct SlackAttachmentFieldView: View {
                 text.body(field.valueHTML, size: typography.base)
             }
         }
+        // VoiceOver reads the title and the value as one element.
+        .accessibilityElement(children: .combine)
     }
 }
 
 /// One row of fields: one field takes the whole width, two fields take a
 /// column each of the same width, so the columns line up from row to row.
+/// At a timeline text size of `SlackAttachmentToken.singleColumnBaseFontSize`
+/// or more, each field takes a row of its own.
 /// The row is as high as its highest field.
 struct SlackFieldRowLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {

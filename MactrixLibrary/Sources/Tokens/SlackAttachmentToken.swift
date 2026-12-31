@@ -22,4 +22,8 @@ public enum SlackAttachmentToken {
 
     /// Space between a field's title and its value.
     public static let fieldTitleSpacing: CGFloat = 2
+
+    /// From this timeline text size up, each field takes a row of its own,
+    /// so the fields are one column. The range is 8 to 24 pt.
+    public static let singleColumnBaseFontSize: CGFloat = 20
 }

@@ -75,12 +75,22 @@ public struct SlackAttachmentCard: Equatable, Hashable, Sendable {
 /// `slackBlocksToMatrix`, the last branch) writes such an attachment as
 /// `[<p>pretext</p>]<blockquote>head (<table>fields</table> | <br>)[<sup>footer</sup>]</blockquote>`,
 /// where the head is `renderAttachmentFallback`: the author (`<b>…</b>`),
-/// the title (`<b>…</b>`) and the text, joined by `<br>`. The split takes
-/// such quotes off the end of the body, one after the other, and stops at
-/// the first node that is not one. A quote is a card only if one of these
-/// holds:
+/// the title (`<b>…</b>`) and the text, joined by `<br>`.
 ///
-/// - it has a fields table whose every cell is
+/// **What the app reads.** The SDK sanitizes each timeline body before the
+/// app gets it (matrix-sdk-ui `timeline/event_item/content/message.rs`,
+/// ruma-html `sanitize_html` in `HtmlSanitizerMode::Compat`: html5ever
+/// parses the HTML and serializes it again). That puts the rows in a
+/// `<tbody>`, closes the last `<tr>` that the bridge leaves open, and writes
+/// the bridge's `&#39;` and `&#34;` as plain `'` and `"`. The split reads
+/// both forms: the sanitized one, and the bridge's own.
+///
+/// The split takes such quotes off the end of the body, one after the
+/// other, and stops at the first node that is not one. A quote is a card
+/// only if one of these holds:
+///
+/// - it has a fields table (its rows in one `<tbody>`, or right in the
+///   `<table>`) whose every cell is
 ///   `<td><strong>title</strong><br>value</td>`, with one or two cells in
 ///   each row and a title with no tags, or
 /// - it ends in a `<sup>` footer that ends in the bridge's time,
@@ -101,7 +111,7 @@ public struct SlackAttachmentCard: Equatable, Hashable, Sendable {
 /// **No loss.** The whole body must be well-formed (`SlackHTML`). On any
 /// fault, or with no card, the split is nil and the body renders as before.
 /// A card holds every part of its quote. The body keeps all else, less the
-/// `<br>` that the bridge puts between the blocks and the attachments.
+/// one `<br>` that the bridge puts between the blocks and the attachments.
 public struct SlackAttachmentSplit: Equatable, Hashable, Sendable {
     /// The body before the cards. Empty when the message is only cards.
     public let mainHTML: String
@@ -143,8 +153,9 @@ public struct SlackAttachmentSplit: Equatable, Hashable, Sendable {
             }
         }
         guard !cards.isEmpty else { return nil }
-        // The bridge's `<br>` between the blocks and the attachments.
-        while end > 0, nodes[end - 1].isVoid(named: "br") {
+        // The one `<br>` that the bridge puts between the blocks and the
+        // attachments. Any other `<br>` is the sender's, and stays.
+        if end > 0, nodes[end - 1].isVoid(named: "br") {
             end -= 1
         }
         let main = end == 0 ? "" : String(html[html.startIndex ..< nodes[end - 1].range.upperBound])
@@ -154,7 +165,7 @@ public struct SlackAttachmentSplit: Equatable, Hashable, Sendable {
 
     // MARK: - One quote
 
-    private static let headExclusions: Set<String> = ["table", "sup", "tr", "td"]
+    private static let headExclusions: Set<String> = ["table", "thead", "tbody", "tfoot", "sup", "tr", "td"]
 
     /// The card of one `<blockquote>`, or nil if it is not the bridge's
     /// attachment shape.
@@ -232,10 +243,16 @@ public struct SlackAttachmentSplit: Equatable, Hashable, Sendable {
     }
 
     /// The rows of the fields table, or nil if any part is not the bridge's
-    /// shape.
+    /// shape. The rows are in one `<tbody>`, as the SDK's sanitizer writes
+    /// them (html5ever adds it), or right in the `<table>`, as the bridge
+    /// writes them. No `<thead>` and no `<tfoot>`.
     private static func fieldRows(_ table: SlackHTML.Element, in html: String) -> [[SlackAttachmentCard.Field]]? {
+        var rowNodes = table.children
+        if rowNodes.count == 1, let body = rowNodes[0].element(named: "tbody") {
+            rowNodes = body.children
+        }
         var rows: [[SlackAttachmentCard.Field]] = []
-        for node in table.children {
+        for node in rowNodes {
             guard let row = node.element(named: "tr"), (1 ... 2).contains(row.children.count) else { return nil }
             var fields: [SlackAttachmentCard.Field] = []
             for cell in row.children {

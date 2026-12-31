@@ -158,6 +158,14 @@ extension NSAttributedString {
         static var bodyTextColor: UIColor { .label }
     #endif
 
+    /// The color of secondary text, such as a Slack attachment's footer and
+    /// field titles (MATRIX-340). It resolves when the text draws.
+    #if canImport(AppKit)
+        static var secondaryTextColor: NSColor { .secondaryLabelColor }
+    #else
+        static var secondaryTextColor: UIColor { .secondaryLabel }
+    #endif
+
     /// The string with `bodyTextColor` on each run that has no
     /// `.foregroundColor` (MATRIX-204).
     ///

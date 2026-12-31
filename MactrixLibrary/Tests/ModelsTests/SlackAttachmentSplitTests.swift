@@ -210,8 +210,8 @@ struct SlackAttachmentSplitTests {
             #expect(split("<blockquote><b>Title</b><table><tr>\(cells)</tr></table></blockquote>") == nil, "\(cells)")
         }
         #expect(split("<blockquote><b>Title</b><table></table></blockquote>") == nil)
-        let tbody = "<table><tbody><tr><td><strong>A</strong><br>1</td></tr></tbody></table>"
-        #expect(split("<blockquote><b>Title</b>\(tbody)</blockquote>") == nil)
+        let thead = "<table><thead><tr><td><strong>A</strong><br>1</td></tr></thead></table>"
+        #expect(split("<blockquote><b>Title</b>\(thead)</blockquote>") == nil)
     }
 
     // MARK: The footer

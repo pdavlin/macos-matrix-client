@@ -9,15 +9,17 @@ import Tokens
 @testable import UI
 
 /// MATRIX-340: made-up bodies in the shape that mautrix-slack writes for a
-/// Slack attachment (`slackBlocksToMatrix`, the last branch).
+/// Slack attachment (`slackBlocksToMatrix`, the last branch), as the app gets
+/// them after the SDK's sanitizer (ruma-html `sanitize_html`, which adds
+/// `<tbody>` and closes the last `<tr>`).
 enum SlackAttachmentBodies {
     /// An app unfurl of an article: a title link, the text, two short
     /// fields, and the footer with the time.
     static let article = "Have a look: <a href=\"https://news.example.com/harbor\">https://news.example.com/harbor</a><br>"
         + "<blockquote><b><a href=\"https://news.example.com/harbor\">How the harbor lights of Example Bay are made</a></b><br>"
         + "A short read about the glass works by the sea, and the people who keep the old furnaces going."
-        + "<table><tr><td><strong>Written by</strong><br>Ada Example</td>"
-        + "<td><strong>Est. reading time</strong><br>11 minutes</td></tr></table>"
+        + "<table><tbody><tr><td><strong>Written by</strong><br>Ada Example</td>"
+        + "<td><strong>Est. reading time</strong><br>11 minutes</td></tr></tbody></table>"
         + "<sup>Example News | Dec 30, 2026 18:04:05 UTC</sup></blockquote>"
 
     /// A bot attachment with an author, long values, a long field, an odd
@@ -26,17 +28,18 @@ enum SlackAttachmentBodies {
         + "<b><a href=\"https://tracker.example.com/t/42\">Ticket 42: the night build stops at the docs step</a></b><br>"
         + "<a href=\"https://matrix.to/#/@slack_u0example:example.com\">Ben</a> asked for a look at "
         + "<a href=\"https://example.com/logs\">the logs</a> before Friday."
-        + "<table><tr><td><strong>Status</strong><br>Waiting for review by the docs team and the release team</td>"
+        + "<table><tbody><tr><td><strong>Status</strong><br>Waiting for review by the docs team and the release team</td>"
         + "<td><strong>Owner</strong><br>Ada Example</td></tr>"
         + "<tr><td><strong>Summary</strong><br>The docs step runs out of memory when the image set is larger than the cache, "
         + "so the build stops before the archive.</td></tr>"
-        + "<tr><td><strong>Area</strong><br>Build &amp; release</td></table>"
+        + "<tr><td><strong>Area</strong><br>Build &amp; release</td></tr></tbody></table>"
         + "<sup>Example Tracker | Dec 30, 2026 18:04:05 UTC</sup></blockquote>"
 
     /// Two attachments under a body, the second with a pretext.
     static let two = "Two updates<br>"
         + "<blockquote><b>Deploy finished</b><br>All three regions are green."
-        + "<table><tr><td><strong>Version</strong><br>2.4.1</td><td><strong>Time</strong><br>4 min</td></tr></table></blockquote>"
+        + "<table><tbody><tr><td><strong>Version</strong><br>2.4.1</td><td><strong>Time</strong><br>4 min</td></tr></tbody></table>"
+        + "</blockquote>"
         + "<p>And the weekly report:</p>"
         + "<blockquote><b><a href=\"https://example.com/report\">Weekly report</a></b><br>Twelve tickets closed, two opened.<br>"
         + "<sup>Example Bot | Dec 30, 2026 18:04:05 UTC</sup></blockquote>"

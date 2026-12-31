@@ -1,15 +1,21 @@
 import Foundation
 
-/// A strict reader of the HTML that mautrix-slack writes (MATRIX-340). It
-/// reads a body into a tree of elements, so the attachment split can match
-/// the bridge's tags exactly.
+/// A strict reader of the HTML body of a mautrix-slack message as the app
+/// gets it (MATRIX-340). It reads a body into a tree of elements, so the
+/// attachment split can match the tags exactly.
+///
+/// The app gets the body after the SDK's sanitizer (matrix-sdk-ui
+/// `timeline/event_item/content/message.rs`, ruma-html `sanitize_html` in
+/// `HtmlSanitizerMode::Compat`), which parses the bridge's HTML with
+/// html5ever and serializes it again. That output is well-formed.
 ///
 /// It is no HTML parser. It reads only well-formed HTML: each element that
 /// is not void has its end tag, and end tags close in order. The one
-/// exception is the bridge's own: a `<tr>` that the bridge leaves open
-/// before `</table>` (an odd short field at the end). A comment, a `<` that
-/// starts no tag, or any other fault makes the read fail, and the body then
-/// renders as before.
+/// exception is the bridge's own, in a body that the sanitizer did not
+/// serialize: a `<tr>` that the bridge leaves open before `</table>` (an odd
+/// short field at the end). A comment, a `<` that starts no tag, nesting
+/// deeper than `maximumDepth`, or any other fault makes the read fail, and
+/// the body then renders as before.
 enum SlackHTML {
     /// One node of the tree. The ranges are in the read string.
     enum Node: Equatable {
@@ -66,6 +72,11 @@ enum SlackHTML {
     fileprivate static let voidNames: Set<String> = ["br", "img", "hr", "wbr"]
 
     /// The top-level nodes of `html`, or nil if it is not well-formed.
+    /// The deepest nesting that the read accepts. The tree is read and
+    /// released by recursion, so a limit keeps the stack small. The
+    /// sanitizer removes elements deeper than 100.
+    static let maximumDepth = 64
+
     static func parse(_ html: String) -> [Node]? {
         var reader = Reader(html: html)
         return reader.read()
@@ -136,6 +147,7 @@ enum SlackHTML {
                 append(.void(name: name, range: start ..< after))
             } else {
                 stack.append(OpenElement(name: name, start: start, innerStart: after))
+                guard stack.count <= SlackHTML.maximumDepth else { return nil }
             }
             return after
         }
