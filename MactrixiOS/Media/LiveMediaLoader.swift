@@ -29,23 +29,30 @@ struct LiveMediaLoader: TimelineMediaLoading {
     /// homeserver has no thumbnail for it. An encrypted image comes as the
     /// file, which the SDK decrypts: the homeserver cannot make a thumbnail
     /// of it.
+    ///
+    /// - Throws: a cancel as it is, else `LinkPreviewImageLoadFailure`.
     func linkPreviewImageData(for image: LinkPreviewImage) async throws -> Data {
         let source = try image.mediaSource()
-        return try await AnalyticsRecorder.reportingMediaFailure {
-            if image.isEncrypted {
-                return try await client.getMediaContent(mediaSource: source)
+        do {
+            return try await AnalyticsRecorder.reportingMediaFailure {
+                if image.isEncrypted {
+                    return try await client.getMediaContent(mediaSource: source)
+                }
+                do {
+                    return try await client.getMediaThumbnail(
+                        mediaSource: source,
+                        width: Self.linkPreviewThumbnailSize,
+                        height: Self.linkPreviewThumbnailSize
+                    )
+                } catch {
+                    if AnalyticsUploader.isCancel(error) { throw error }
+                    Logger.mediaIOS.debug("link preview thumbnail failed, loading the file: \(error)")
+                    return try await client.getMediaContent(mediaSource: source)
+                }
             }
-            do {
-                return try await client.getMediaThumbnail(
-                    mediaSource: source,
-                    width: Self.linkPreviewThumbnailSize,
-                    height: Self.linkPreviewThumbnailSize
-                )
-            } catch {
-                if AnalyticsUploader.isCancel(error) { throw error }
-                Logger.mediaIOS.debug("link preview thumbnail failed, loading the file: \(error)")
-                return try await client.getMediaContent(mediaSource: source)
-            }
+        } catch {
+            if AnalyticsUploader.isCancel(error) { throw error }
+            throw LinkPreviewImage.loadFailure(for: error)
         }
     }
 

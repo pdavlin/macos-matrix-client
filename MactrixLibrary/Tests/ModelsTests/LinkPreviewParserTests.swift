@@ -84,9 +84,27 @@ struct LinkPreviewParserTests {
         #expect(cards[2].image == nil && cards[2].title == "Image on the open web")
     }
 
-    @Test func aURLThatIsNotHTTPDropsTheEntry() throws {
+    /// The tap target is the first web URL of `og:url` and the matched URL.
+    /// An entry with neither is dropped.
+    @Test func anEntryWithNoWebURLIsDropped() throws {
         let cards = try cards("bad-url")
-        #expect(cards.map(\.title) == ["Upper case scheme"])
+        #expect(cards.map(\.title) == ["Bad canonical", "Upper case scheme"])
+        #expect(cards.first?.url.absoluteString == "https://ok.example.com/")
+    }
+
+    /// MSC4095 and Ruma allow a matched URL with no scheme. It is no target,
+    /// and the entry stays if `og:url` is one.
+    @Test func aMatchedURLWithNoSchemeIsAllowed() {
+        let json = """
+        {"content": {"m.url_previews": [
+            {"matrix:matched_url": "example.com/support", "og:url": "https://example.com/support/", "og:title": "Support"},
+            {"matrix:matched_url": "example.com/other", "og:title": "No target"},
+            {"matrix:matched_url": "example.com/bad", "og:url": "javascript:alert(1)", "og:title": "Bad target"}
+        ]}}
+        """
+        let cards = LinkPreviewParser.cards(originalJSON: json, latestEditJSON: nil)
+        #expect(cards.map(\.title) == ["Support"])
+        #expect(cards.first?.url.absoluteString == "https://example.com/support/")
     }
 
     @Test func og_urlIsTheTargetAndTheMatchedURLTheFallback() {
@@ -160,12 +178,18 @@ struct LinkPreviewParserTests {
 
     @Test func theImageBoxTakesTheImagesShapeUpToTheMaximum() {
         let wide = LinkPreviewImage(source: .plain(mxc: "mxc://e/w"), width: 1280, height: 720)
-        #expect(wide.boxHeight(forWidth: 320, maxHeight: 200) == 180)
+        #expect(wide.boxHeight(forWidth: 320, minHeight: 60, maxHeight: 200) == 180)
         let tall = LinkPreviewImage(source: .plain(mxc: "mxc://e/t"), width: 400, height: 800)
-        #expect(tall.boxHeight(forWidth: 320, maxHeight: 200) == 200)
+        #expect(tall.boxHeight(forWidth: 320, minHeight: 60, maxHeight: 200) == 200)
         let unknown = LinkPreviewImage(source: .plain(mxc: "mxc://e/u"), width: nil, height: nil)
-        #expect(unknown.boxHeight(forWidth: 320, maxHeight: 200) == 200)
-        #expect(unknown.boxHeight(forWidth: 0, maxHeight: 200) == 0)
+        #expect(unknown.boxHeight(forWidth: 320, minHeight: 60, maxHeight: 200) == 200)
+        #expect(unknown.boxHeight(forWidth: 0, minHeight: 60, maxHeight: 200) == 0)
+    }
+
+    /// A very wide image (4000 by 1) gets the minimum box, not a 0 pt one.
+    @Test func theImageBoxHasAMinimumHeight() {
+        let strip = LinkPreviewImage(source: .plain(mxc: "mxc://e/s"), width: 4000, height: 1)
+        #expect(strip.boxHeight(forWidth: 320, minHeight: 60, maxHeight: 200) == 60)
     }
 
     // MARK: Cache
@@ -177,15 +201,16 @@ struct LinkPreviewParserTests {
             reads += 1
             return []
         }
-        let first = LinkPreviewCardCache.Key(eventId: "$a", isEdited: false, body: "https://x", formattedBody: nil)
-        let edited = LinkPreviewCardCache.Key(eventId: "$a", isEdited: true, body: "https://x", formattedBody: nil)
+        let first = LinkPreviewCardCache.Key(eventId: "$a", latestJSON: "{\"content\": {}}")
+        let edited = LinkPreviewCardCache.Key(eventId: "$a", latestJSON: "{\"content\": {\"m.new_content\": {}}}")
+        #expect(first == LinkPreviewCardCache.Key(eventId: "$a", latestJSON: "{\"content\": {}}"))
         _ = cache.cards(for: first, read: read)
         _ = cache.cards(for: first, read: read)
         #expect(reads == 1)
         _ = cache.cards(for: edited, read: read)
         #expect(reads == 2)
         for index in 0 ..< 6 {
-            _ = cache.cards(for: .init(eventId: "$\(index)", isEdited: false, body: "", formattedBody: nil), read: read)
+            _ = cache.cards(for: .init(eventId: "$\(index)", latestJSON: nil), read: read)
         }
         #expect(cache.count <= 4)
     }

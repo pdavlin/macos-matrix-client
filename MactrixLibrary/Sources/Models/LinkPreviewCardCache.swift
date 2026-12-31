@@ -5,30 +5,27 @@ import Synchronization
 /// row update does not read and parse the event JSON again.
 ///
 /// The row mapping runs for every SDK diff of an item: a reaction, a read
-/// receipt, a profile. The JSON read is an FFI call that also formats the
-/// whole item as text, so the mapping reads it once for each version of a
-/// message and keeps the answer here.
+/// receipt, a profile. The JSON read that the parser needs is an FFI call
+/// that also formats the whole item as text, so the mapping reads it once for
+/// each version of a message and keeps the answer here.
 ///
-/// The SDK item gives no edit id, so a version is the event id with the
-/// content that an edit changes and the row shows: the edited flag, the body
-/// and the HTML body. The first edit (Slack's unfurl) sets the flag, so it is
-/// a new version. A later edit that keeps the same text and changes only the
-/// previews is not, and keeps the cards of the first read.
+/// A version is the event id with a hash of the event's latest JSON (the
+/// SDK's `latestJson()`: the latest edit, else the original event). That
+/// call gives only the JSON, so it is cheap next to the full read. Each
+/// edit is a new version, also an edit that keeps the text and adds or
+/// removes previews, as when Slack unfurls two links in two edits.
 ///
 /// At most `capacity` entries. When it is full, the oldest half goes.
 /// Safe from any thread: the mapping runs off the main actor.
 public final class LinkPreviewCardCache: Sendable {
     public struct Key: Hashable, Sendable {
         public let eventId: String
-        public let isEdited: Bool
-        public let body: String
-        public let formattedBody: String?
+        /// The hash of the latest JSON, for this process only.
+        public let latestJSONHash: Int
 
-        public init(eventId: String, isEdited: Bool, body: String, formattedBody: String?) {
+        public init(eventId: String, latestJSON: String?) {
             self.eventId = eventId
-            self.isEdited = isEdited
-            self.body = body
-            self.formattedBody = formattedBody
+            latestJSONHash = latestJSON?.hashValue ?? 0
         }
     }
 

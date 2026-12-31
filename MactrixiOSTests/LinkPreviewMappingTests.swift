@@ -6,15 +6,23 @@ import XCTest
 
 /// MATRIX-338: the SDK row mapping reads the bundled link previews of a
 /// message through `LazyTimelineItemProvider.debugInfo()`, once for each
-/// version, and only for a remote message with a link. iOS only: the Mac
-/// mapping reads none until MATRIX-339.
+/// version (each distinct `latestJson()`), and only for a remote message
+/// with a link. iOS only: the Mac mapping reads none until MATRIX-339.
 final class LinkPreviewMappingTests: XCTestCase {
-    /// The provider of a fake item: it returns the JSON it holds and counts
-    /// the reads. No initializer of its own, so it takes the SDK's.
+    /// The provider of a fake item: it returns the JSON it holds, as the SDK
+    /// does (`latestJson()` is the latest edit, else the original), and
+    /// counts the full reads. No initializer of its own, so it takes the
+    /// SDK's.
     private final class CountingProvider: MatrixRustSDK.LazyTimelineItemProvider, @unchecked Sendable {
         var originalJson: String?
         var latestEditJson: String?
         private(set) var reads = 0
+        private(set) var keyReads = 0
+
+        override func latestJson() -> String? {
+            keyReads += 1
+            return latestEditJson ?? originalJson
+        }
 
         override func debugInfo() -> MatrixRustSDK.EventTimelineItemDebugInfo {
             reads += 1
@@ -34,6 +42,22 @@ final class LinkPreviewMappingTests: XCTestCase {
         {"type": "m.room.message", "content": {"msgtype": "m.text", "body": "\(body)",
           "com.beeper.linkpreviews": [{"matched_url": "https://news.example.com/story", "og:title": "\(title)"}]}}
         """
+    }
+
+    /// An edit event whose new content has a card for each title, with the
+    /// same text.
+    private static func edit(titles: [String]) -> String {
+        let previews = titles.enumerated().map { index, title in
+            #"{"matched_url": "https://news\#(index).example.com/story", "og:title": "\#(title)"}"#
+        }
+        return """
+        {"type": "m.room.message", "content": {"body": " * x", "m.new_content": {"msgtype": "m.text", "body": "x",
+          "com.beeper.linkpreviews": [\(previews.joined(separator: ", "))]}}}
+        """
+    }
+
+    private func titles(_ content: MatrixRustSDK.MsgLikeContent, _ event: MatrixRustSDK.EventTimelineItem) -> [String?] {
+        content.heightFingerprint(event: event).linkPreviews.map(\.title)
     }
 
     private func item(
@@ -83,22 +107,44 @@ final class LinkPreviewMappingTests: XCTestCase {
     func testAMessageWithALinkGetsItsCardsOnceForEachVersion() {
         let body = "New post: https://news.example.com/story"
         let eventId = "$\(UUID().uuidString)"
-        let original = provider(originalJson: #"{"content": {"body": "x"}}"#)
-        let (first, firstContent) = item(eventId: eventId, body: body, provider: original)
-        XCTAssertTrue(firstContent.heightFingerprint(event: first).linkPreviews.isEmpty)
-        XCTAssertTrue(firstContent.heightFingerprint(event: first).linkPreviews.isEmpty)
-        XCTAssertEqual(original.reads, 1)
+        let source = provider(originalJson: #"{"content": {"body": "x"}}"#)
+        let (original, originalContent) = item(eventId: eventId, body: body, provider: source)
+        XCTAssertEqual(titles(originalContent, original), [])
+        XCTAssertEqual(titles(originalContent, original), [])
+        XCTAssertEqual(source.reads, 1)
+        XCTAssertEqual(source.keyReads, 2)
 
         // Slack's unfurl arrives as an edit: a new version.
-        let edit = """
-        {"type": "m.room.message", "content": {"body": " * x", "m.new_content": {"msgtype": "m.text", "body": "x",
-          "com.beeper.linkpreviews": [{"matched_url": "https://news.example.com/story", "og:title": "A title"}]}}}
-        """
-        let edited = provider(originalJson: nil, latestEditJson: edit)
-        let (second, secondContent) = item(eventId: eventId, body: body, isEdited: true, provider: edited)
-        XCTAssertEqual(secondContent.heightFingerprint(event: second).linkPreviews.map(\.title), ["A title"])
-        XCTAssertEqual(secondContent.heightFingerprint(event: second).linkPreviews.map(\.title), ["A title"])
-        XCTAssertEqual(edited.reads, 1)
+        source.latestEditJson = Self.edit(titles: ["First"])
+        let (edited, editedContent) = item(eventId: eventId, body: body, isEdited: true, provider: source)
+        XCTAssertEqual(titles(editedContent, edited), ["First"])
+        XCTAssertEqual(titles(editedContent, edited), ["First"])
+        XCTAssertEqual(source.reads, 2)
+    }
+
+    /// Slack unfurls a second link in a second edit with the same text.
+    func testASecondEditWithTheSameTextAndNewPreviewsIsANewVersion() {
+        let body = "Two: https://news0.example.com/story https://news1.example.com/story"
+        let eventId = "$\(UUID().uuidString)"
+        let source = provider(originalJson: nil, latestEditJson: Self.edit(titles: ["First"]))
+        let (event, content) = item(eventId: eventId, body: body, isEdited: true, provider: source)
+        XCTAssertEqual(titles(content, event), ["First"])
+        source.latestEditJson = Self.edit(titles: ["First", "Second"])
+        XCTAssertEqual(titles(content, event), ["First", "Second"])
+        XCTAssertEqual(titles(content, event), ["First", "Second"])
+        XCTAssertEqual(source.reads, 2)
+    }
+
+    /// A Slack user removes the unfurl: the edit has no previews.
+    func testAnEditThatRemovesThePreviewsRemovesTheCards() {
+        let body = "https://news0.example.com/story"
+        let eventId = "$\(UUID().uuidString)"
+        let source = provider(originalJson: nil, latestEditJson: Self.edit(titles: ["First"]))
+        let (event, content) = item(eventId: eventId, body: body, isEdited: true, provider: source)
+        XCTAssertEqual(titles(content, event), ["First"])
+        source.latestEditJson = Self.edit(titles: [])
+        XCTAssertEqual(titles(content, event), [])
+        XCTAssertEqual(source.reads, 2)
     }
 
     func testABodyWithNoLinkIsNotRead() {
@@ -106,6 +152,7 @@ final class LinkPreviewMappingTests: XCTestCase {
         let (event, content) = item(body: "no link here", provider: provider)
         XCTAssertTrue(content.heightFingerprint(event: event).linkPreviews.isEmpty)
         XCTAssertEqual(provider.reads, 0)
+        XCTAssertEqual(provider.keyReads, 0)
     }
 
     func testALocalEchoIsNotRead() {
@@ -114,5 +161,6 @@ final class LinkPreviewMappingTests: XCTestCase {
         let (event, content) = item(body: body, isRemote: false, provider: provider)
         XCTAssertTrue(content.heightFingerprint(event: event).linkPreviews.isEmpty)
         XCTAssertEqual(provider.reads, 0)
+        XCTAssertEqual(provider.keyReads, 0)
     }
 }

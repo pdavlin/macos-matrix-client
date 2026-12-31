@@ -10,6 +10,9 @@ public enum LinkPreviewToken {
     /// takes this height, cropped.
     public static let imageMaxHeight: CGFloat = 200
 
+    /// The shortest the image box gets, so a very wide image still shows.
+    public static let imageMinHeight: CGFloat = 60
+
     /// Width of the accent bar on the leading edge, as on Slack.
     public static let accentBarWidth: CGFloat = 4
 

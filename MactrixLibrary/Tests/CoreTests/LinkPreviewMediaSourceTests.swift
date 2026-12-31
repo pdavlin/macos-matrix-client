@@ -51,8 +51,43 @@ struct LinkPreviewMediaSourceTests {
             width: nil,
             height: nil
         )
-        #expect(throws: (any Error).self) {
+        #expect(throws: LinkPreviewImageLoadFailure.refusedSource) {
             try image.mediaSource()
         }
+        #expect(LinkPreviewImageLoadFailure.refusedSource.isPermanent)
+    }
+
+    // MARK: Load failures
+
+    /// No such media, no access, too large: the image box goes for good.
+    @Test func aDefinitiveMatrixErrorIsPermanent() {
+        for code in ["M_NOT_FOUND", "M_FORBIDDEN", "M_TOO_LARGE"] {
+            let error = ClientError.MatrixApi(kind: .unknown, code: code, msg: "no", details: nil)
+            let failure = LinkPreviewImage.loadFailure(for: error)
+            #expect(failure == .homeserver(errcode: code))
+            #expect(LinkPreviewImageLoadFailure.isPermanent(failure))
+        }
+    }
+
+    /// A rate limit, a server error, no network, a timeout: the box stays,
+    /// and the cell loads again when it next appears.
+    @Test func anyOtherErrorIsTransient() {
+        let errors: [any Error] = [
+            ClientError.MatrixApi(kind: .limitExceeded(retryAfterMs: nil), code: "M_LIMIT_EXCEEDED", msg: "slow", details: nil),
+            ClientError.MatrixApi(kind: .unknown, code: "M_UNKNOWN", msg: "server", details: nil),
+            ClientError.Generic(msg: "error sending request", details: nil),
+            URLError(.notConnectedToInternet),
+            URLError(.timedOut),
+        ]
+        for error in errors {
+            let failure = LinkPreviewImage.loadFailure(for: error)
+            #expect(failure == .transient)
+            #expect(!LinkPreviewImageLoadFailure.isPermanent(failure))
+        }
+        #expect(!LinkPreviewImageLoadFailure.isPermanent(URLError(.timedOut)))
+    }
+
+    @Test func aFailureOfThisTypeIsKept() {
+        #expect(LinkPreviewImage.loadFailure(for: LinkPreviewImageLoadFailure.undecodable) == .undecodable)
     }
 }

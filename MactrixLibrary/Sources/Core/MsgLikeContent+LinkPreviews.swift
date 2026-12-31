@@ -19,7 +19,8 @@ public extension MatrixRustSDK.MsgLikeContent {
     ///
     /// Cheap for most rows: a message with no "http" in its body, a local
     /// echo and any other kind return at once. A message with a link reads
-    /// the JSON once for each version (`LinkPreviewCardCache`).
+    /// its latest JSON for the cache key, and the full JSON once for each
+    /// version (`LinkPreviewCardCache`).
     func linkPreviewCards(event: MatrixRustSDK.EventTimelineItem) -> [Models.LinkPreviewCard] {
         #if os(iOS)
             guard case let .message(content: content) = kind, let key = content.linkPreviewCacheKey(event: event) else {
@@ -37,7 +38,8 @@ public extension MatrixRustSDK.MsgLikeContent {
 
 public extension MatrixRustSDK.MessageContent {
     /// The cache key of this version of a remote text, notice or emote
-    /// message whose body may hold a link, or nil.
+    /// message whose body may hold a link, or nil. One FFI call, only for
+    /// such a message: `latestJson()`, which changes with each edit.
     func linkPreviewCacheKey(event: MatrixRustSDK.EventTimelineItem) -> LinkPreviewCardCache.Key? {
         guard event.isRemote, case let .eventId(eventId: eventId) = event.eventOrTransactionId else { return nil }
         let formatted: MatrixRustSDK.FormattedBody?
@@ -53,22 +55,42 @@ public extension MatrixRustSDK.MessageContent {
         }
         let html = formatted?.format == .html ? formatted?.body : nil
         guard LinkPreviewCardCache.mayHoldLink(body: body, formattedBody: html) else { return nil }
-        return LinkPreviewCardCache.Key(eventId: eventId, isEdited: isEdited, body: body, formattedBody: html)
+        return LinkPreviewCardCache.Key(eventId: eventId, latestJSON: event.lazyProvider.latestJson())
     }
 }
 
 public extension Models.LinkPreviewImage {
     /// The SDK media source of the image: `fromUrl` for an MXC URI, and
     /// `fromJson` with `{"file": <EncryptedFile>}` for an encrypted file
-    /// (Ruma's `MediaSource` reads a "file" or a "url" key). Throws when the
-    /// SDK refuses the URI or the file.
+    /// (Ruma's `MediaSource` reads a "file" or a "url" key).
+    ///
+    /// - Throws: `LinkPreviewImageLoadFailure.refusedSource` when the SDK
+    ///   refuses the URI or the file.
     func mediaSource() throws -> MatrixRustSDK.MediaSource {
-        switch source {
-        case let .plain(mxc):
-            try MatrixRustSDK.MediaSource.fromUrl(url: mxc)
-        case let .encrypted(_, mediaSourceJSON):
-            try MatrixRustSDK.MediaSource.fromJson(json: mediaSourceJSON)
+        do {
+            switch source {
+            case let .plain(mxc):
+                return try MatrixRustSDK.MediaSource.fromUrl(url: mxc)
+            case let .encrypted(_, mediaSourceJSON):
+                return try MatrixRustSDK.MediaSource.fromJson(json: mediaSourceJSON)
+            }
+        } catch {
+            throw LinkPreviewImageLoadFailure.refusedSource
         }
+    }
+
+    /// The failure for an error of the SDK's media download: the Matrix
+    /// error code of an answer of the homeserver, else `transient`. A
+    /// `ClientError.Generic` is a network error or an HTTP error with no
+    /// Matrix error body.
+    static func loadFailure(for error: any Error) -> LinkPreviewImageLoadFailure {
+        if let failure = error as? LinkPreviewImageLoadFailure {
+            return failure
+        }
+        if case let .MatrixApi(_, code, _, _) = error as? ClientError {
+            return .homeserverFailure(errcode: code)
+        }
+        return .transient
     }
 
     /// True for an encrypted file: the homeserver cannot make a thumbnail of

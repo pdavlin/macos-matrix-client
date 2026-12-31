@@ -163,7 +163,7 @@ private struct LinkPreviewImageBox: View {
         } catch {
             if error is CancellationError || AnalyticsUploader.isCancel(error) { return }
             Logger.mediaIOS.error("failed to load link preview image: \(error)")
-            failures.markFailed(image.key)
+            failures.record(error, for: image.key)
         }
     }
 }
@@ -175,7 +175,11 @@ private struct LinkPreviewImageLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
         let proposed = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? LinkPreviewToken.maxWidth
         let width = min(proposed, LinkPreviewToken.maxWidth)
-        return CGSize(width: width, height: image.boxHeight(forWidth: width, maxHeight: LinkPreviewToken.imageMaxHeight))
+        return CGSize(width: width, height: image.boxHeight(
+            forWidth: width,
+            minHeight: LinkPreviewToken.imageMinHeight,
+            maxHeight: LinkPreviewToken.imageMaxHeight
+        ))
     }
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
@@ -185,13 +189,16 @@ private struct LinkPreviewImageLayout: Layout {
     }
 }
 
-/// The link preview images that failed to load (MATRIX-338). A card draws
-/// no image box for them. The measurement and the cell read this one set, so
-/// they agree on the height; a new failure posts `didFail`, and the
+/// The link preview images that failed to load for good (MATRIX-338). A card
+/// draws no image box for them. The measurement and the cell read this one
+/// set, so they agree on the height; a new failure posts `didFail`, and the
 /// container measures the rows of that image again.
 ///
-/// A failure lives as long as the process: a card does not try again, so
-/// its height does not change twice.
+/// Only a permanent failure goes in (`LinkPreviewImageLoadFailure`, and data
+/// that is not an image). It lives as long as the process, so the height
+/// does not change twice. A transient failure (no network, a timeout, a
+/// server error) keeps the box and its placeholder, and the cell loads again
+/// when it next appears.
 @MainActor @Observable
 final class LinkPreviewImageFailures {
     static let shared = LinkPreviewImageFailures()
@@ -205,6 +212,14 @@ final class LinkPreviewImageFailures {
 
     func hasFailed(_ key: String) -> Bool {
         failedKeys.contains(key)
+    }
+
+    /// Records a failed load of the image `key`: marks it failed if the
+    /// failure is permanent, and does nothing else for a transient one.
+    func record(_ error: any Error, for key: String) {
+        let isPermanent = LinkPreviewImageLoadFailure.isPermanent(error) || error is MediaThumbnailDecoder.DecodeError
+        guard isPermanent else { return }
+        markFailed(key)
     }
 
     func markFailed(_ key: String) {

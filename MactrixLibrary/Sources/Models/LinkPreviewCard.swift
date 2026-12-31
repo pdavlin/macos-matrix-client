@@ -70,13 +70,15 @@ public struct LinkPreviewImage: Equatable, Hashable, Sendable {
     }
 
     /// The image box height at `width`: the image's own shape when the event
-    /// gives its size, else `maxHeight`. Never taller than `maxHeight`; the
+    /// gives its size, else `maxHeight`. Never taller than `maxHeight` and
+    /// never shorter than `minHeight`, so a very wide image still shows; the
     /// image fills the box and is cropped. A function of the event only, so
     /// the loaded pixels never move the row.
-    public func boxHeight(forWidth width: CGFloat, maxHeight: CGFloat) -> CGFloat {
+    public func boxHeight(forWidth width: CGFloat, minHeight: CGFloat, maxHeight: CGFloat) -> CGFloat {
         guard width > 0 else { return 0 }
         guard let imageWidth = self.width, let imageHeight = height else { return maxHeight }
-        return min(maxHeight, floor(width * CGFloat(imageHeight) / CGFloat(imageWidth)))
+        let height = floor(width * CGFloat(imageHeight) / CGFloat(imageWidth))
+        return min(maxHeight, max(minHeight, height))
     }
 }
 
@@ -94,8 +96,10 @@ public struct LinkPreviewImage: Equatable, Hashable, Sendable {
 ///   mautrix-go sends) or `m.url_previews` (the MSC4095 stable key of
 ///   mautrix-go's `ToStable`). The stable key wins when both are present.
 /// - An entry with no title, no description and no image is skipped.
-/// - An entry whose `og:url` or matched URL is present and not http or https
-///   is dropped, and so is an entry with neither.
+/// - The tap target is `og:url` if it is an absolute http or https URL with
+///   a host, else the matched URL if it is one. MSC4095 allows a matched URL
+///   with no scheme ("example.com/page"): it is no target, and no reason to
+///   drop the entry. An entry with no target is dropped.
 /// - At most `maxCards` cards.
 /// - Image width and height are an integer or a numeric string, above zero,
 ///   and both or neither.
@@ -141,9 +145,7 @@ public enum LinkPreviewParser {
     private static func card(_ entry: [String: Any]) -> LinkPreviewCard? {
         let canonical = text(entry["og:url"])
         let matched = text(entry["matrix:matched_url"]) ?? text(entry["matched_url"])
-        let present = [canonical, matched].compactMap(\.self)
-        let urls = present.compactMap(webURL)
-        guard !present.isEmpty, urls.count == present.count, let url = urls.first else { return nil }
+        guard let url = canonical.flatMap(webURL) ?? matched.flatMap(webURL) else { return nil }
         let title = text(entry["og:title"])
         let summary = text(entry["og:description"])
         let image = image(entry)

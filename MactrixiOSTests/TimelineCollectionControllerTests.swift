@@ -265,4 +265,32 @@ final class TimelineCollectionControllerTests: XCTestCase {
         XCTAssertNil(controller.rowRevisions[other.uniqueId])
         XCTAssertNil(controller.rowRevisions[plain.uniqueId])
     }
+
+    /// Only a permanent failure takes the image box away (and posts
+    /// `didFail`): a refused source, a definitive Matrix error, data that is
+    /// not an image. A transient one keeps the box for the next load.
+    func testOnlyAPermanentFailureMarksTheImage() {
+        let failures = LinkPreviewImageFailures()
+        // One post for each permanent failure, and no more.
+        let posted = expectation(forNotification: LinkPreviewImageFailures.didFail, object: failures)
+        posted.expectedFulfillmentCount = 4
+        posted.assertForOverFulfill = true
+
+        let transient: [any Error] = [LinkPreviewImageLoadFailure.transient, URLError(.notConnectedToInternet), URLError(.timedOut)]
+        for (index, error) in transient.enumerated() {
+            failures.record(error, for: "transient\(index)")
+            XCTAssertFalse(failures.hasFailed("transient\(index)"), "\(error)")
+        }
+        let permanent: [any Error] = [
+            LinkPreviewImageLoadFailure.refusedSource,
+            LinkPreviewImageLoadFailure.homeserver(errcode: "M_NOT_FOUND"),
+            LinkPreviewImageLoadFailure.undecodable,
+            MediaThumbnailDecoder.DecodeError(),
+        ]
+        for (index, error) in permanent.enumerated() {
+            failures.record(error, for: "permanent\(index)")
+            XCTAssertTrue(failures.hasFailed("permanent\(index)"), "\(error)")
+        }
+        wait(for: [posted], timeout: 1)
+    }
 }
