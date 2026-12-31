@@ -5,7 +5,7 @@ import ImageIO
 import Testing
 
 /// A clock a test moves by hand.
-private final class StoreClock: @unchecked Sendable {
+final class StoreClock: @unchecked Sendable {
     private let lock = NSLock()
     private var date = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -21,7 +21,7 @@ private final class StoreClock: @unchecked Sendable {
 /// A page reader that counts its calls, gives a fixed answer, and can hold
 /// each call until the test releases it. No request.
 @MainActor
-private final class FakeFetcher: LinkMetadataFetching {
+final class FakeFetcher: LinkMetadataFetching {
     var answer: (URL) throws -> FetchedLinkMetadata
     var holds = false
     private(set) var calls: [URL] = []
@@ -57,7 +57,7 @@ private final class FakeFetcher: LinkMetadataFetching {
 
 /// What the store records for analytics and posts.
 @MainActor
-private final class Observed {
+final class Observed {
     var results: [AnalyticsEvent.LinkPreviewResult] = []
     var posts: [[String]] = []
     private var observer: (any NSObjectProtocol)?
@@ -78,41 +78,41 @@ private final class Observed {
     }
 }
 
-private struct PageError: Error {}
+struct PageError: Error {}
 
 /// MATRIX-341: the store of the fetched link previews, with a fake reader,
 /// a test clock and a temporary folder. No test makes a request.
 @MainActor
 struct FetchedLinkPreviewStoreTests {
-    private let clock = StoreClock()
-    private let defaults: UserDefaults
-    private let directory = FileManager.default.temporaryDirectory
+    let clock = StoreClock()
+    let defaults: UserDefaults
+    let directory = FileManager.default.temporaryDirectory
         .appending(component: "FetchedLinkPreviewStoreTests-\(UUID().uuidString)")
 
     init() throws {
         defaults = try #require(UserDefaults(suiteName: "FetchedLinkPreviewStoreTests-\(UUID().uuidString)"))
     }
 
-    private func store() -> FetchedLinkPreviewStore {
+    func store() -> FetchedLinkPreviewStore {
         let clock = clock
         return FetchedLinkPreviewStore(now: { clock.now }, defaults: defaults)
     }
 
-    private func configure(_ store: FetchedLinkPreviewStore, _ fetcher: FakeFetcher, observed: Observed? = nil) {
+    func configure(_ store: FetchedLinkPreviewStore, _ fetcher: FakeFetcher, observed: Observed? = nil) {
         store.configure(directory: directory, fetcher: fetcher, record: { observed?.results.append($0) })
         observed?.watch(store)
     }
 
-    private func url(_ path: String = "story") throws -> URL {
+    func url(_ path: String = "story") throws -> URL {
         try #require(URL(string: "https://news.example.com/\(path)"))
     }
 
     /// A 300 by 150 px JPEG picture.
-    private static func picture() throws -> LinkPreviewPicture {
+    static func picture() throws -> LinkPreviewPicture {
         try #require(LinkPreviewPictureTests.picture(width: 300, height: 150, alpha: false))
     }
 
-    private static func page(
+    static func page(
         title: String? = "The library opens",
         image: Bool = true,
         icon: Bool = false
@@ -123,7 +123,7 @@ struct FetchedLinkPreviewStoreTests {
     }
 
     /// Wants `url` and waits for its read.
-    private func read(_ store: FetchedLinkPreviewStore, _ url: URL) async {
+    func read(_ store: FetchedLinkPreviewStore, _ url: URL) async {
         let keys = store.want([url])
         await store.fetch(for: url)?.value
         store.release(keys)
@@ -438,58 +438,57 @@ extension FetchedLinkPreviewStoreTests {
         #expect(observed.results == [.cacheHit])
     }
 
-    @Test func theCacheFileKeepsMissesAndDropsExpiredEntriesAndTheirFiles() async throws {
+    @Test func theCacheFileKeepsExpiredPreviewsAndLiveMissesAndRemovesStrayFiles() async throws {
         let first = store()
         let fetcher = FakeFetcher(answer: Self.page())
         configure(first, fetcher)
         let old = try url("old")
         await read(first, old)
-        let oldCard = try #require(first.cards(adding: [old], to: []).first)
         clock.advance(by: FetchedLinkPreviewStore.previewLifetime - FetchedLinkPreviewStore.noMetadataLifetime / 2)
         fetcher.answer = Self.page(title: nil, image: false)
         let empty = try url("empty")
         await read(first, empty)
         await first.waitForCacheWrite()
+        // A launch while the miss lives keeps it.
+        let early = store()
+        configure(early, FakeFetcher(answer: Self.page()))
+        #expect(early.hasLiveMiss(for: empty))
+        let stray = directory.appending(components: FetchedLinkPreviewStore.imagesFolderName, "stray.jpg")
+        try Data([1, 2, 3]).write(to: stray)
 
+        // A launch after both expired: the preview still gives its card in
+        // the first layout, with its image file, and the next read on
+        // screen replaces it. The expired miss is gone.
         clock.advance(by: FetchedLinkPreviewStore.noMetadataLifetime)
         let second = store()
-        configure(second, FakeFetcher(answer: Self.page()))
-        #expect(second.cards(adding: [old], to: []).isEmpty)
+        let secondFetcher = FakeFetcher(answer: Self.page(title: "The library opens again"))
+        secondFetcher.holds = true
+        configure(second, secondFetcher)
+        let card = try #require(second.cards(adding: [old], to: []).first)
+        #expect(card.title == "The library opens")
         #expect(!second.hasLiveMiss(for: empty))
-
-        clock.advance(by: -FetchedLinkPreviewStore.noMetadataLifetime / 2 - 1)
-        let third = store()
-        configure(third, FakeFetcher(answer: Self.page()))
-        #expect(third.hasLiveMiss(for: empty))
-
-        // The launch removed the image file of the expired preview.
-        guard case let .file(file)? = oldCard.image?.source else {
+        guard case let .file(file)? = card.image?.source else {
             Issue.record("the image is no file")
             return
         }
+        let keys = second.want([old])
+        let reread = try #require(second.fetch(for: old))
+        while secondFetcher.heldCount < 1 {
+            await Task.yield()
+        }
+        #expect(second.cards(adding: [old], to: []).first?.title == "The library opens")
+        secondFetcher.releaseAll()
+        await reread.value
+        second.release(keys)
+        #expect(second.cards(adding: [old], to: []).first?.title == "The library opens again")
+
+        // The launch removed the stray file, and the new read the old image.
         var removed = false
         for _ in 0 ..< 200 where !removed {
-            removed = !FileManager.default.fileExists(atPath: file.path(percentEncoded: false))
+            removed = !FileManager.default.fileExists(atPath: stray.path(percentEncoded: false))
+                && !FileManager.default.fileExists(atPath: file.path(percentEncoded: false))
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(removed)
-    }
-
-    @Test func configureDropsTheFormerSession() async throws {
-        let store = store()
-        let fetcher = FakeFetcher(answer: Self.page())
-        fetcher.holds = true
-        configure(store, fetcher)
-        let url = try url()
-        let keys = store.want([url])
-        let fetch = try #require(store.fetch(for: url))
-        while fetcher.heldCount < 1 {
-            await Task.yield()
-        }
-        store.configure(directory: nil, fetcher: nil)
-        fetcher.releaseAll()
-        await fetch.value
-        store.release(keys)
-        #expect(store.cards(adding: [url], to: []).isEmpty)
     }
 }

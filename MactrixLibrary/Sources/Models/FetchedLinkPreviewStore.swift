@@ -116,9 +116,7 @@ public final class FetchedLinkPreviewStore {
         record: @escaping @MainActor (AnalyticsEvent.LinkPreviewResult) -> Void = { _ in },
         report: @escaping @MainActor (String) -> Void = { _ in }
     ) {
-        generation += 1
-        fetches.values.forEach { $0.cancel() }
-        fetches = [:]
+        stopReads()
         self.directory = directory
         self.fetcher = fetcher
         self.record = record
@@ -126,14 +124,25 @@ public final class FetchedLinkPreviewStore {
         cacheIsDirty = false
         let file = directory.flatMap { Self.readCache(at: $0.appending(component: Self.cacheFileName)) }
         let date = now()
-        entries = (file?.entries ?? [:]).filter { $0.value.expires > date }
+        // An expired preview stays, so its row has its card in the first
+        // layout. The next read on screen replaces it. The file holds at most
+        // `capacity` keys.
+        entries = file?.entries ?? [:]
         misses = (file?.misses ?? [:]).filter { $0.value > date }
         unshownCachedKeys = Set(entries.keys).union(misses.keys)
         if let directory {
+            // The reads write into this folder and never make it: after
+            // sign-out removes it, a late read fails and makes nothing again.
+            let images = directory.appending(component: Self.imagesFolderName)
+            do {
+                try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+            } catch {
+                report("link preview: failed to make the folder: \((error as NSError).domain) \((error as NSError).code)")
+            }
             let names = Set(entries.values.flatMap(\.preview.fileNames))
             let cutoff = Date()
             Task.detached(priority: .utility) {
-                Self.removeFiles(in: directory.appending(component: Self.imagesFolderName), except: names, olderThan: cutoff)
+                Self.removeFiles(in: images, except: names, olderThan: cutoff)
             }
         }
         loadWantedLinks()
@@ -145,8 +154,38 @@ public final class FetchedLinkPreviewStore {
         let isOn = LinkPreviewPreferences.isOn(in: defaults)
         guard isOn != isEnabled else { return }
         isEnabled = isOn
+        if !isOn {
+            // Off reads no page: the reads in flight and in the queue stop,
+            // and none of their results lands.
+            stopReads()
+        }
         post(Array(entries.keys))
         loadWantedLinks()
+    }
+
+    /// Stops the reads in flight and in the queue, and voids their results:
+    /// a read that ends later sees a new generation and keeps nothing.
+    ///
+    /// - Returns: The stopped reads, for `reset()` to wait on.
+    @discardableResult
+    private func stopReads() -> [Task<Void, Never>] {
+        generation += 1
+        let stopped = Array(fetches.values)
+        stopped.forEach { $0.cancel() }
+        fetches = [:]
+        return stopped
+    }
+
+    /// Stops the reads, drops the previews, and waits for the stopped reads
+    /// and the cache write to end. Sign-out calls it before it removes the
+    /// session caches, so no late read or write makes the folder again.
+    public func reset() async {
+        let stopped = stopReads()
+        configure(directory: nil, fetcher: nil)
+        for read in stopped {
+            await read.value
+        }
+        await waitForCacheWrite()
     }
 
     /// Reads the links that shown rows want, after the switch goes on or a
@@ -235,7 +274,7 @@ public final class FetchedLinkPreviewStore {
         fetches[key] = Task {
             await self.acquireFetchSlot()
             defer { self.releaseFetchSlot() }
-            guard !Task.isCancelled, generation == self.generation else { return }
+            guard !Task.isCancelled, generation == self.generation, self.isEnabled else { return }
             guard self.demand[key] != nil else {
                 // No shown row wants it any more: no read, and no miss.
                 self.fetches[key] = nil
@@ -244,6 +283,9 @@ public final class FetchedLinkPreviewStore {
             let outcome: Outcome
             do {
                 let metadata = try await fetcher.metadata(for: url)
+                // Off, sign-out or a new session while the page loaded: no
+                // file write.
+                guard !Task.isCancelled, generation == self.generation, self.isEnabled else { return }
                 if metadata.hasPreview {
                     let images = directory.appending(component: Self.imagesFolderName)
                     outcome = try await .preview(Self.save(metadata, in: images))
@@ -319,9 +361,11 @@ public final class FetchedLinkPreviewStore {
         guard let key = LinkPreviewLinks.key(for: url), let expires = misses[key] else { return false }
         return expires > now()
     }
+}
 
-    // MARK: - Fetch slots
+// MARK: - Fetch slots and the cache write
 
+extension FetchedLinkPreviewStore {
     private func acquireFetchSlot() async {
         if runningFetches < Self.maxConcurrentFetches {
             runningFetches += 1
@@ -339,24 +383,26 @@ public final class FetchedLinkPreviewStore {
         }
     }
 
-    // MARK: - Cache file
-
     /// Writes the live entries to the cache file. One writer: a change
     /// during a write starts one more write after it.
     private func writeCache() {
         guard let directory else { return }
         cacheIsDirty = true
         guard cacheWrite == nil else { return }
-        let generation = generation
         let file = directory.appending(component: Self.cacheFileName)
         cacheWrite = Task {
-            while self.cacheIsDirty, generation == self.generation {
+            while self.cacheIsDirty, self.directory == directory {
                 self.cacheIsDirty = false
                 if let problem = await Self.write(self.liveCacheFile(), to: file) {
                     self.report("link preview: failed to write the cache: \(problem)")
                 }
             }
             self.cacheWrite = nil
+            // A change for a new folder came during the last write: it
+            // writes now.
+            if self.cacheIsDirty {
+                self.writeCache()
+            }
         }
     }
 
@@ -379,7 +425,9 @@ public final class FetchedLinkPreviewStore {
     /// Waits for the cache write in flight. After `configure`, no new write
     /// starts for the former file.
     public func waitForCacheWrite() async {
-        await cacheWrite?.value
+        while let write = cacheWrite {
+            await write.value
+        }
     }
 }
 
@@ -405,7 +453,6 @@ extension FetchedLinkPreviewStore {
     /// - Returns: nil, or what went wrong, safe for the log.
     private nonisolated static func write(_ file: CacheFile, to url: URL) async -> String? {
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(file).write(to: url, options: .atomic)
             return nil
         } catch {
@@ -415,11 +462,11 @@ extension FetchedLinkPreviewStore {
     }
 
     /// Writes the image and the icon of `metadata` to `images`, off the main
-    /// actor.
+    /// actor. `configure` makes the folder; this write never does, so a read
+    /// that ends after sign-out fails and leaves nothing.
     ///
     /// - Throws: the error of a failed write. Then the read counts as failed.
     private nonisolated static func save(_ metadata: FetchedLinkMetadata, in images: URL) async throws -> FetchedLinkPreview {
-        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
         func store(_ picture: LinkPreviewPicture?) throws -> FetchedLinkPreview.Picture? {
             guard let picture else { return nil }
             let name = "\(UUID().uuidString.lowercased()).\(picture.fileExtension)"

@@ -39,7 +39,7 @@ public enum LinkPreviewLinks {
         let html = body.slackAttachments?.mainHTML ?? body.formattedText
         // Cheap for most rows: a body with no "http" has no link.
         guard (html ?? body.text).range(of: "http", options: .caseInsensitive) != nil else { return [] }
-        let candidates = html.map(HTMLLinks.links(in:)) ?? HTMLLinks.bareLinks(in: body.text)
+        let candidates = html.map(HTMLLinks.links(in:)) ?? HTMLLinks.plainLinks(in: body.text)
         let bundledKeys = Set(bundled.flatMap(\.linkKeys))
         var keys = Set<String>()
         var links: [URL] = []
@@ -233,30 +233,75 @@ enum HTMLLinks {
 
     /// The links of an HTML body in document order: the target of each
     /// `<a>` tag, and each bare `http` or `https` URL in the text outside
-    /// the `<a>` tags, with its entities decoded.
+    /// the `<a>` tags, with its entities decoded. Nothing inside a `<code>`,
+    /// a `<pre>` or a spoiler (`data-mx-spoiler`) counts: a code sample can
+    /// hold a private API link, and a spoiler's card shows what it hides.
     static func links(in html: String) -> [String] {
         guard let tagPattern else { return [] }
         let text = html as NSString
         var links: [String] = []
         var insideLink = false
+        /// The element that hides its content, and how deep its own name
+        /// nests inside it.
+        var hidden: (name: String, depth: Int)?
         var textStart = 0
         func scanText(upTo end: Int) {
-            guard !insideLink, end > textStart else { return }
+            guard !insideLink, hidden == nil, end > textStart else { return }
             links += bareLinks(in: decodingEntities(text.substring(with: NSRange(location: textStart, length: end - textStart))))
         }
         for match in tagPattern.matches(in: html, range: NSRange(location: 0, length: text.length)) {
             scanText(upTo: match.range.location)
             textStart = match.range.location + match.range.length
             let tag = text.substring(with: match.range)
-            if tag.range(of: #"^</a\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            guard let element = Tag(tag) else { continue }
+            if var current = hidden {
+                if element.name == current.name, !element.isSelfClosing {
+                    current.depth += element.isClosing ? -1 : 1
+                }
+                hidden = current.depth > 0 ? current : nil
+            } else if element.hidesContent {
+                hidden = (element.name, 1)
+            } else if element.name == "a", element.isClosing {
                 insideLink = false
-            } else if tag.range(of: #"^<a\s"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            } else if element.name == "a", !element.isSelfClosing {
                 insideLink = true
                 links += hrefs(in: tag)
             }
         }
         scanText(upTo: text.length)
         return links
+    }
+
+    /// The `http` and `https` URLs of a plain body, as `bareLinks(in:)`
+    /// finds them, outside Markdown code: a fenced block (an open fence
+    /// runs to the end) and an inline code span.
+    static func plainLinks(in text: String) -> [String] {
+        guard let codePattern else { return bareLinks(in: text) }
+        let range = NSRange(text.startIndex..., in: text)
+        return bareLinks(in: codePattern.stringByReplacingMatches(in: text, range: range, withTemplate: " "))
+    }
+
+    /// A fenced code block, or an inline code span on one line. The pattern
+    /// is a literal, so it always compiles; a test checks it.
+    static let codePattern = try? NSRegularExpression(pattern: "```[\\s\\S]*?(?:```|\\z)|`[^`\\n]+`")
+
+    /// An HTML tag's name and form.
+    private struct Tag {
+        let name: String
+        let isClosing: Bool
+        let isSelfClosing: Bool
+        /// `<code>`, `<pre>` or a spoiler: its content is not read.
+        let hidesContent: Bool
+
+        init?(_ tag: String) {
+            guard let nameRange = tag.range(of: #"^</?\s*[A-Za-z][A-Za-z0-9]*"#, options: .regularExpression) else { return nil }
+            let head = tag[nameRange]
+            isClosing = head.hasPrefix("</")
+            name = head.drop { $0 == "<" || $0 == "/" || $0.isWhitespace }.lowercased()
+            isSelfClosing = tag.hasSuffix("/>")
+            hidesContent = !isClosing && !isSelfClosing
+                && (name == "code" || name == "pre" || tag.range(of: "data-mx-spoiler", options: .caseInsensitive) != nil)
+        }
     }
 
     /// The `http` and `https` URLs in plain `text`, as the sender wrote

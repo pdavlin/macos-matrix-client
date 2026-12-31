@@ -50,6 +50,29 @@ struct LinkPreviewLinksTests {
         ])
     }
 
+    @Test func nothingInsideCodeOrPreIsRead() {
+        let html = #"<p>Run <code>curl https://api.example.com/v1/x?token=abc</code> and see https://docs.example.com/a</p>"#
+            + #"<pre><code>GET https://api.example.com/v1/y\n<a href="https://api.example.com/v1/z">z</a></code></pre>"#
+            + #"<p>then https://docs.example.com/b</p>"#
+        #expect(links(text: "Run", html: html) == ["https://docs.example.com/a", "https://docs.example.com/b"])
+    }
+
+    @Test func nothingInsideASpoilerIsRead() {
+        let html = #"<p>Ending: <span data-mx-spoiler="plot"><span>see</span> https://spoiler.example.com/x "#
+            + #"<a href="https://spoiler.example.com/y">y</a></span> and https://open.example.com/z</p>"#
+        #expect(links(text: "Ending", html: html) == ["https://open.example.com/z"])
+    }
+
+    @Test func aPlainBodySkipsMarkdownCode() {
+        let fenced = "Try this:\n```\ncurl https://api.example.com/v1/x?token=abc\n```\nor https://docs.example.com/a"
+        #expect(links(text: fenced) == ["https://docs.example.com/a"])
+        let inline = "Run `curl https://api.example.com/v1/y` then https://docs.example.com/b"
+        #expect(links(text: inline) == ["https://docs.example.com/b"])
+        let open = "Read https://docs.example.com/c\n```\nhttps://api.example.com/v1/z"
+        #expect(links(text: open) == ["https://docs.example.com/c"])
+        #expect(HTMLLinks.codePattern != nil)
+    }
+
     @Test func theHTMLBodyGivesItsHrefsInsteadOfThePlainBody() {
         let html = #"<p>Read <a href="https://news.example.com/a?x=1&amp;y=2">this</a> and <a href='https://example.org/b'>that</a></p>"#
         #expect(links(text: "Read https://other.example.com/c", html: html) == [

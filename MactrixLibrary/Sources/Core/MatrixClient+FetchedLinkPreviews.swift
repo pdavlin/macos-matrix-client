@@ -3,6 +3,7 @@ import Foundation
 import Models
 import OSLog
 import UniformTypeIdentifiers
+import Utils
 
 /// The device side of the fetched link previews (MATRIX-341).
 ///
@@ -18,9 +19,11 @@ extension MatrixClient {
     /// exists, before a timeline shows. Only the app's client calls it: the
     /// notification service extension has no store.
     func configureFetchedLinkPreviews() {
+        // A test host gets no reader, so no test asks a real site.
+        let isTestHost = LinkPresentationFetcher.isTestProcess
         FetchedLinkPreviewStore.shared.configure(
             directory: URL.sessionCaches(for: storeID).appending(component: "LinkPreviews"),
-            fetcher: LinkPresentationFetcher(),
+            fetcher: isTestHost ? nil : LinkPresentationFetcher(),
             record: { result in
                 AnalyticsRecorder.shared.record(.linkPreviewFetch(result: result))
             },
@@ -32,11 +35,11 @@ extension MatrixClient {
         )
     }
 
-    /// Stops the reads and drops the previews on sign-out, before the caches
-    /// folder is removed, so no write makes the file again.
+    /// Stops the reads and drops the previews on sign-out, and waits for the
+    /// stopped reads and the cache write, before the caches folder is
+    /// removed: no late read or write makes a file again (MATRIX-170).
     func resetFetchedLinkPreviews() async {
-        FetchedLinkPreviewStore.shared.configure(directory: nil, fetcher: nil)
-        await FetchedLinkPreviewStore.shared.waitForCacheWrite()
+        await FetchedLinkPreviewStore.shared.reset()
     }
 
     /// Clears the music link titles (MATRIX-191) and the fetched link
@@ -60,15 +63,34 @@ extension MatrixClient {
 /// has no description. `LPLinkView` is not used: it sizes itself later, and
 /// the timeline rows are measured.
 public struct LinkPresentationFetcher: LinkMetadataFetching {
+    /// The budget of one read: the page and its image together.
     public static let timeout: TimeInterval = 15
 
     public init() {}
 
+    /// True in an XCTest or Swift Testing process. The reader then reads no
+    /// page, so no test can start a real `LPMetadataProvider`.
+    static var isTestProcess: Bool {
+        SessionRestorePolicy.isTestHost(environment: ProcessInfo.processInfo.environment)
+            || NSClassFromString("XCTestCase") != nil
+    }
+
+    private struct NoMetadata: Error {}
+    private struct NotInTests: Error {}
+
     @MainActor
     public func metadata(for url: URL) async throws -> FetchedLinkMetadata {
+        guard !Self.isTestProcess else { throw NotInTests() }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(Self.timeout))
         let read = try await Self.read(url)
-        let imageData = await Self.data(of: read.metadata.imageProvider)
-        let iconData = imageData == nil ? await Self.data(of: read.metadata.iconProvider) : nil
+        // The image gets the rest of the budget. If it does not come in
+        // time, the read gives the title with no image.
+        var remaining: Duration {
+            max(.zero, clock.now.duration(to: deadline))
+        }
+        let imageData = await Self.data(of: read.metadata.imageProvider, within: remaining)
+        let iconData = imageData == nil ? await Self.data(of: read.metadata.iconProvider, within: remaining) : nil
         return await Self.metadata(title: read.metadata.title, imageData: imageData, iconData: iconData)
     }
 
@@ -85,8 +107,6 @@ public struct LinkPresentationFetcher: LinkMetadataFetching {
     private final class Provider: @unchecked Sendable {
         let provider = LPMetadataProvider()
     }
-
-    private struct NoMetadata: Error {}
 
     @MainActor
     private static func read(_ url: URL) async throws -> Read {
@@ -110,15 +130,24 @@ public struct LinkPresentationFetcher: LinkMetadataFetching {
         }
     }
 
-    /// The image data of an item provider, or nil.
+    /// The image data of an item provider, or nil if it has none, or if it
+    /// does not come within `limit` or before the task's cancel. A late load
+    /// is cancelled.
     @MainActor
-    private static func data(of provider: NSItemProvider?) async -> Data? {
-        guard let provider, provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else { return nil }
-        return await withCheckedContinuation { continuation in
-            // Called on a queue of the provider: not isolated.
-            _ = provider.loadDataRepresentation(for: .image) { @Sendable data, _ in
-                continuation.resume(returning: data)
+    private static func data(of provider: NSItemProvider?, within limit: Duration) async -> Data? {
+        guard let provider, limit > .zero, provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else { return nil }
+        let load = LinkImageLoad()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                load.start(continuation)
+                // Called on a queue of the provider: not isolated.
+                let progress = provider.loadDataRepresentation(for: .image) { @Sendable data, _ in
+                    load.finish(data)
+                }
+                load.cancelsOnTimeout(progress, after: limit)
             }
+        } onCancel: {
+            load.finish(nil)
         }
     }
 
@@ -129,5 +158,67 @@ public struct LinkPresentationFetcher: LinkMetadataFetching {
             ? iconData.flatMap { LinkPreviewPicture.downsampled($0, maxPixelSize: LinkPreviewPicture.maxIconPixelSize) }
             : nil
         return FetchedLinkMetadata(title: title, image: image, icon: icon)
+    }
+}
+
+/// One image load: the first of the data, the timeout and the cancel
+/// resumes the caller, and the others do nothing.
+private final class LinkImageLoad: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Data?, Never>?
+    private var isFinished = false
+    private var progress: Progress?
+    private var timer: Task<Void, Never>?
+
+    func start(_ continuation: CheckedContinuation<Data?, Never>) {
+        let finished = lock.withLock {
+            self.continuation = continuation
+            return isFinished
+        }
+        if finished {
+            finish(nil, force: true)
+        }
+    }
+
+    func cancelsOnTimeout(_ progress: Progress, after limit: Duration) {
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: limit)
+            guard !Task.isCancelled else { return }
+            self?.finish(nil)
+        }
+        let finished = lock.withLock {
+            self.progress = progress
+            self.timer = timer
+            return isFinished
+        }
+        if finished {
+            progress.cancel()
+            timer.cancel()
+        }
+    }
+
+    /// What one finish ends.
+    private struct Pending {
+        var continuation: CheckedContinuation<Data?, Never>?
+        var progress: Progress?
+        var timer: Task<Void, Never>?
+    }
+
+    func finish(_ data: Data?, force: Bool = false) {
+        let pending: Pending = lock.withLock {
+            guard !isFinished || force else { return Pending() }
+            isFinished = true
+            defer {
+                self.continuation = nil
+                self.progress = nil
+                self.timer = nil
+            }
+            return Pending(continuation: self.continuation, progress: self.progress, timer: self.timer)
+        }
+        pending.continuation?.resume(returning: data)
+        if data == nil {
+            pending.progress?.cancel()
+        }
+        pending.timer?.cancel()
     }
 }
