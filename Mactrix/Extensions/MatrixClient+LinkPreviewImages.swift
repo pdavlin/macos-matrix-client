@@ -1,5 +1,6 @@
 import Core
 import Foundation
+import ImageIO
 import MatrixRustSDK
 import Models
 import OSLog
@@ -29,18 +30,46 @@ extension MatrixClient: @retroactive UI.LinkPreviewImageLoader {
 
     public func loadLinkPreviewImage(_ image: LinkPreviewImage) async throws -> Image {
         let data = try await linkPreviewImageData(for: image)
-        let nsImage: NSImage
-        do {
-            nsImage = try data.toOrientedImage()
-        } catch {
-            throw LinkPreviewImageLoadFailure.undecodable
-        }
+        let cgImage = try await Task.detached(priority: .utility) {
+            try Self.decodeLinkPreviewImage(data)
+        }.value
+        let nsImage = NSImage(cgImage: cgImage, size: CGSize(width: cgImage.width, height: cgImage.height))
         Self.setCachedImage(nsImage, forKey: Self.linkPreviewCacheKey(image))
         return Image(nsImage: nsImage)
     }
 
+    /// The longest side, in pixels, of a decoded card image, as on iOS
+    /// (`MediaThumbnailDecoder.maxPixelSize`). A card is at most 400 points
+    /// wide, so this covers a 2x screen, and a large encrypted file (which
+    /// the app loads whole) stays out of memory at full size.
+    nonisolated static let linkPreviewMaxPixelSize = 1200
+
+    /// Decodes `data` into an oriented image whose longest side is at most
+    /// `linkPreviewMaxPixelSize` pixels. ImageIO only, as `toOrientedImage`
+    /// (MATRIX-79): it downsamples while it decodes. Call it off the main
+    /// actor.
+    ///
+    /// - Throws: `LinkPreviewImageLoadFailure.undecodable` for data that is
+    ///   not an image.
+    private nonisolated static func decodeLinkPreviewImage(_ data: Data) throws -> CGImage {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: linkPreviewMaxPixelSize,
+        ] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+        else {
+            throw LinkPreviewImageLoadFailure.undecodable
+        }
+        return image
+    }
+
     /// The encoded image. A failure is a `LinkPreviewImageLoadFailure`, and
-    /// a cancel stays the cancel error.
+    /// a cancel of the SDK is a `CancellationError`, so the card logs and
+    /// records nothing for it.
     private func linkPreviewImageData(for image: LinkPreviewImage) async throws -> Data {
         let source = try image.mediaSource()
         let client = try liveClient()
@@ -63,7 +92,7 @@ extension MatrixClient: @retroactive UI.LinkPreviewImageLoader {
                 }
             }
         } catch {
-            if AnalyticsUploader.isCancel(error) { throw error }
+            if AnalyticsUploader.isCancel(error) { throw CancellationError() }
             throw LinkPreviewImage.loadFailure(for: error)
         }
     }

@@ -19,7 +19,7 @@
         /// Loads and decodes the image.
         ///
         /// - Throws: a `LinkPreviewImageLoadFailure` for a failure of the
-        ///   load or of the decode, or the cancel error of the load.
+        ///   load or of the decode, or a `CancellationError` for a cancel.
         func loadLinkPreviewImage(_ image: LinkPreviewImage) async throws -> Image
     }
 
