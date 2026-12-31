@@ -258,6 +258,7 @@ class TimelineViewController: NSViewController {
         #if canImport(Core)
             listenForPopoverRequests()
             listenForReplyDetails()
+            listenForLinkPreviewImageFailures()
         #endif
     }
 
@@ -344,6 +345,8 @@ class TimelineViewController: NSViewController {
     /// The keys of the music link titles that arrived since the last
     /// re-measure (MATRIX-191).
     private var pendingMusicLinkTitleKeys: [String] = []
+    /// The link preview images that failed since the last re-measure (MATRIX-339).
+    var pendingLinkPreviewImageKeys: Set<String> = []
 
     /// A music link title replaces a URL and can change a row's height
     /// (MATRIX-191).

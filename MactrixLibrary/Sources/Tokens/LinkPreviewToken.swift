@@ -34,4 +34,8 @@ public enum LinkPreviewToken {
 
     /// Opacity of the accent bar's color.
     public static let accentBarOpacity: Double = 0.6
+
+    /// Opacity of the primary color over the timeline's opaque background,
+    /// which makes the Mac card's fill (MATRIX-339). The fill stays opaque.
+    public static let macFillTintOpacity: Double = 0.06
 }

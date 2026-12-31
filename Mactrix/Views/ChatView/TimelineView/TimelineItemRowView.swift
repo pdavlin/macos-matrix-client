@@ -96,7 +96,8 @@ struct TimelineItemRowView: View {
                     event: event,
                     msg: content,
                     grouping: fingerprint.grouping,
-                    bodyGeometry: fingerprint.body
+                    bodyGeometry: fingerprint.body,
+                    linkPreviews: fingerprint.linkPreviews
                 )
             } else {
                 logAndShow("Message", log: "Message row did not resolve to an SDK event with msg-like content")

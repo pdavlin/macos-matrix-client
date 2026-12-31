@@ -21,6 +21,9 @@ struct ChatMessageView: View, UI.MessageEventActions {
     /// The body of the row's height fingerprint, when the caller has one
     /// (MATRIX-162). It holds the jumbo emoji decision, made at map time.
     var bodyGeometry: Models.MessageBodyGeometry?
+    /// The link preview cards of the row's height fingerprint (MATRIX-339),
+    /// so the measured row and the drawn row show the same cards.
+    var linkPreviews: [Models.LinkPreviewCard] = []
 
     var name: String {
         if case let .ready(displayName, _, _) = event.senderProfileDetails, let displayName = displayName {
@@ -290,6 +293,13 @@ struct ChatMessageView: View, UI.MessageEventActions {
                 // notice) goes through the body link router too.
                 message
                     .environment(\.openURL, BodyLinkRouter.openURLAction)
+
+                // MATRIX-339: a click on a card opens its link through the
+                // body link router, as a click on a body link does.
+                if !linkPreviews.isEmpty {
+                    UI.LinkPreviewCardStack(cards: linkPreviews, imageLoader: appState.matrixClient)
+                        .environment(\.openURL, BodyLinkRouter.openURLAction)
+                }
 
                 if case let .sendingFailed(message: failureMessage, isRecoverable: isRecoverable) = event.sendState {
                     UI.MessageSendFailureView(

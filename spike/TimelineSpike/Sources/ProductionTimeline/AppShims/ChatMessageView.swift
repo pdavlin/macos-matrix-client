@@ -29,6 +29,9 @@ struct ChatMessageView: View, UI.MessageEventActions {
     /// the jumbo emoji decision from it. The stand-in body is plain text, so
     /// it is taken for the signature only.
     var bodyGeometry: Models.MessageBodyGeometry?
+    /// MATRIX-339: the row passes its link preview cards. The spike's rows
+    /// have none, so the shim draws nothing for them.
+    var linkPreviews: [Models.LinkPreviewCard] = []
 
     // The row's hover buttons call these. Nothing is sent anywhere; the point
     // of building them is that the buttons exist in the measured view tree.

@@ -13,26 +13,20 @@ import Models
 /// Matrix rule (contract §11, 2026-12-31).
 public extension MatrixRustSDK.MsgLikeContent {
     /// The link preview cards of a text, notice or emote message, or none.
-    ///
-    /// iOS only until the Mac draws the cards (MATRIX-339): the Mac would pay
-    /// the JSON read for nothing.
+    /// iOS (MATRIX-338) and the Mac (MATRIX-339) draw them.
     ///
     /// Cheap for most rows: a message with no "http" in its body, a local
     /// echo and any other kind return at once. A message with a link reads
     /// its latest JSON for the cache key, and the full JSON once for each
     /// version (`LinkPreviewCardCache`).
     func linkPreviewCards(event: MatrixRustSDK.EventTimelineItem) -> [Models.LinkPreviewCard] {
-        #if os(iOS)
-            guard case let .message(content: content) = kind, let key = content.linkPreviewCacheKey(event: event) else {
-                return []
-            }
-            return LinkPreviewCardCache.shared.cards(for: key) {
-                let info = event.lazyProvider.debugInfo()
-                return LinkPreviewParser.cards(originalJSON: info.originalJson, latestEditJSON: info.latestEditJson)
-            }
-        #else
+        guard case let .message(content: content) = kind, let key = content.linkPreviewCacheKey(event: event) else {
             return []
-        #endif
+        }
+        return LinkPreviewCardCache.shared.cards(for: key) {
+            let info = event.lazyProvider.debugInfo()
+            return LinkPreviewParser.cards(originalJSON: info.originalJson, latestEditJSON: info.latestEditJson)
+        }
     }
 }
 
