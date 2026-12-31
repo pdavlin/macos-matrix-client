@@ -6,11 +6,21 @@
 // this workflow (GitHub REST API) that is not this run and is this run's
 // commit or an ancestor of it. With no such run: the last 20 commits.
 //
-// The text has only the build number, short SHAs, and commit subjects: a
-// header line, then one line per story, "MATRIX-NNN: " and the start of the
-// subject of the story's first commit. Merge commits are not listed. Stories
-// that change only docs/, infra/, .github/, or ci/ are counted on one last
-// line, unless all are of that kind. At most 4000 UTF-16 code units.
+// The text explains the changes that a tester can see. It comes from the
+// "Tester-Note:" lines of the commit messages (CLAUDE.md has the rule):
+//
+//   Tester-Note: A Slack attachment now shows as a card below the message.
+//
+// - A note can continue on the next lines. It ends at an empty line or at the
+//   next trailer. A commit can have more than one note.
+// - A story shows all its notes, oldest first, and the newest story is first.
+// - "Tester-Note: none" says that a tester cannot see the commit.
+// - A story with no Tester-Note line shows the subject of its first commit
+//   without the story number, unless it changes only docs/, infra/, .github/,
+//   or ci/.
+//
+// The text has no build numbers, SHAs, or story numbers. The step summary has
+// them. Merge commits are not read. At most 4000 UTF-16 code units.
 //
 // Environment: GITHUB_SHA, GITHUB_RUN_ID, GITHUB_REPOSITORY, GITHUB_TOKEN,
 // GITHUB_WORKFLOW_REF, BUILD_NUMBER, NOTES_PATH. Optional: GITHUB_API_URL,
@@ -21,6 +31,9 @@
 //   swiftc -O -o notes ci/testflight-notes.swift && ./notes
 //   ./notes --self-test   (offline checks of the text builder)
 
+// swiftlint:disable file_length
+// One file, because the workflow compiles each tool from one source file.
+
 import Foundation
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -29,11 +42,11 @@ setvbuf(stdout, nil, _IOLBF, 0)
 let notesLimit = 4000
 /// The number of commits when no earlier TestFlight build is found.
 let fallbackCount = 20
-/// The summary of a story line is cut at a word near this length.
-let summaryLength = 150
+/// One note is cut at a word near this length.
+let summaryLength = 1000
 /// Build number = run number + this offset (step "Compute build number" of testflight.yml).
 let buildNumberOffset = 100
-/// A commit that changes only files under these folders is not listed.
+/// A commit that changes only files under these folders is not listed, unless it has a note.
 let unlistedFolders = ["docs/", "infra/", ".github/", "ci/"]
 
 struct NotesError: Error, CustomStringConvertible {
@@ -46,6 +59,7 @@ struct Commit: Equatable {
     let sha: String
     let parents: [String]
     let subject: String
+    var body = ""
     let files: [String]
 
     /// True when the commit changes files and all of them are in unlisted folders.
@@ -56,21 +70,20 @@ struct Commit: Equatable {
 
 /// The record separator 1E and the field separator 1F of `gitLogFormat`.
 let (recordSeparator, fieldSeparator): (Character, Character) = ("\u{1E}", "\u{1F}")
-let gitLogFormat = "--format=%x1E%H%x1F%P%x1F%s"
+let gitLogFormat = "--format=%x1E%H%x1F%P%x1F%s%x1F%b%x1F"
 
-/// Reads `git log --name-only --no-renames` output in `gitLogFormat`.
+/// Reads `git log --name-only --no-renames` output in `gitLogFormat`. The body
+/// has more than one line, so the fields are split before the lines.
 func parseGitLog(_ output: String) -> [Commit] {
     output.split(separator: recordSeparator).compactMap { record in
-        let lines = record.split(separator: "\n", omittingEmptySubsequences: false)
-        guard let header = lines.first else { return nil }
-        let fields = header.split(separator: fieldSeparator, omittingEmptySubsequences: false)
-        guard fields.count >= 3, !fields[0].isEmpty else { return nil }
-        let files = lines.dropFirst().map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let fields = record.split(separator: fieldSeparator, omittingEmptySubsequences: false)
+        guard fields.count >= 5, !fields[0].isEmpty, let files = fields.last else { return nil }
         return Commit(
             sha: String(fields[0]),
             parents: fields[1].split(separator: " ").map(String.init),
-            subject: fields[2...].joined(separator: String(fieldSeparator)),
-            files: files
+            subject: String(fields[2]),
+            body: fields[3 ..< fields.count - 1].joined(separator: " "),
+            files: files.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         )
     }
 }
@@ -104,34 +117,54 @@ func parseSubject(_ subject: String) -> Subject {
     )
 }
 
-/// The first clause of a subject text: up to the first ": " when that gives
-/// 20 to 180 characters, else cut at a word near `length`. "…" marks a cut.
+/// The text as is, or cut at a word near `length`. "…" marks a cut.
 func summarize(_ text: String, length: Int = summaryLength) -> String {
-    var clause = Substring(text)
-    var cut = false
-    if let colon = text.range(of: ": ") {
-        let head = text[..<colon.lowerBound]
-        if head.count >= 20, head.count <= length + 30 {
-            clause = head
-            cut = true
+    guard text.count > length else { return text }
+    var start = text.prefix(length)
+    if let space = start.lastIndex(of: " "), start.distance(from: start.startIndex, to: space) >= length / 2 {
+        start = start[..<space]
+    }
+    while let last = start.last, " ,;:-".contains(last) {
+        start = start.dropLast()
+    }
+    return start + "…"
+}
+
+/// The text without story numbers, for example "the MATRIX-328 patch" gives "the patch".
+func withoutStoryNumbers(_ text: String) -> String {
+    let list = #"MATRIX-\d+(?:\s*[,&]\s*MATRIX-\d+)*"#
+    return text
+        .replacingOccurrences(of: #"\s*\("# + list + #"\)"#, with: "", options: .regularExpression)
+        .replacingOccurrences(of: list + #"\s*"#, with: "", options: .regularExpression)
+        .trimmingCharacters(in: .whitespaces)
+}
+
+// MARK: - Tester notes
+
+let noteKey = "tester-note:"
+
+/// The Tester-Note values of a commit body, each on one line. A value ends at
+/// an empty line or at a line that starts as a trailer ("Co-Authored-By: ").
+/// Empty when the body has no Tester-Note line.
+func testerNotes(_ body: String) -> [String] {
+    var notes: [[String]] = []
+    var isInNote = false
+    for line in body.components(separatedBy: .newlines).map({ $0.trimmingCharacters(in: .whitespaces) }) {
+        if line.lowercased().hasPrefix(noteKey) {
+            notes.append([line.dropFirst(noteKey.count).trimmingCharacters(in: .whitespaces)])
+            isInNote = true
+        } else if line.isEmpty || line.range(of: #"^[A-Za-z]+(-[A-Za-z]+)+: "#, options: .regularExpression) != nil {
+            isInNote = false
+        } else if isInNote {
+            notes[notes.count - 1].append(line)
         }
     }
-    if clause.count > length + 30 {
-        let start = clause.prefix(length)
-        if let space = start.lastIndex(of: " "), start.distance(from: start.startIndex, to: space) >= length / 2 {
-            clause = start[..<space]
-        } else {
-            clause = start
-        }
-        cut = true
-    }
-    if cut {
-        while let last = clause.last, " ,;:-".contains(last) {
-            clause = clause.dropLast()
-        }
-        return clause + "…"
-    }
-    return String(clause)
+    return notes.map { $0.filter { !$0.isEmpty }.joined(separator: " ") }.filter { !$0.isEmpty }
+}
+
+/// True for the value "none": a tester cannot see the commit.
+func isNone(_ note: String) -> Bool {
+    ["none", "none."].contains(note.lowercased())
 }
 
 // MARK: - Notes
@@ -142,68 +175,63 @@ struct PreviousBuild: Equatable {
     let sha: String
 }
 
-typealias StoryLine = (text: String, isUnlisted: Bool)
+/// The notes of a story, or of a commit without a story.
+struct Story: Equatable {
+    /// "MATRIX-NNN", else the short SHA. Only for the step summary.
+    let name: String
+    /// Empty when a tester can see nothing of the story.
+    let notes: [String]
+    /// True when `notes` is the subject, because no commit has a Tester-Note line.
+    let isFallback: Bool
+}
 
-/// One line per story (newest story first) or per commit without a story.
-/// The line of a story has the summary of its oldest commit without a
-/// qualifier, else of its oldest commit, and the number of other commits.
-func storyLines(_ commits: [Commit]) -> [StoryLine] {
+/// The stories, newest first. The fallback is the subject of the oldest commit
+/// without a qualifier, else of the oldest commit.
+func stories(_ commits: [Commit]) -> [Story] {
     var order: [String] = []
-    var groups: [String: [(Commit, Subject)]] = [:]
+    var groups: [String: [(commit: Commit, subject: Subject)]] = [:]
     for commit in commits where commit.parents.count <= 1 {
         let subject = parseSubject(commit.subject)
-        let key = subject.stories ?? "commit " + commit.sha
+        let key = subject.stories ?? shortSHA(commit.sha)
         if groups[key] == nil { order.append(key) }
         groups[key, default: []].append((commit, subject))
     }
     return order.compactMap { key in
         guard let group = groups[key], let oldest = group.last else { return nil }
-        let (_, subject) = group.last { $0.1.qualifier.isEmpty } ?? oldest
-        let summary = summarize(subject.text)
-        let others = group.count - 1
-        let count = others == 0 ? "" : others == 1 ? " (+1 fix)" : " (+\(others) fixes)"
-        let label = subject.stories.map { subject.qualifier.isEmpty ? $0 + ": " : $0 + " " + subject.qualifier + ": " } ?? ""
-        return (text: label + summary + count, isUnlisted: group.allSatisfy(\.0.isUnlisted))
+        let written = group.reversed().flatMap { testerNotes($0.commit.body) }
+        if !written.isEmpty {
+            return Story(name: key, notes: written.filter { !isNone($0) }.map(noteLine), isFallback: false)
+        }
+        if group.allSatisfy(\.commit.isUnlisted) {
+            return Story(name: key, notes: [], isFallback: false)
+        }
+        let subject = group.last { $0.subject.qualifier.isEmpty } ?? oldest
+        return Story(name: key, notes: [noteLine(subject.subject.text)], isFallback: true)
     }
+}
+
+func noteLine(_ text: String) -> String {
+    "- " + summarize(withoutStoryNumbers(text))
 }
 
 func shortSHA(_ sha: String) -> String {
     String(sha.prefix(7))
 }
 
-/// The complete text, at most `limit` UTF-16 code units.
-func notesText(buildNumber: String, head: String, previous: PreviousBuild?, commits: [Commit], limit: Int = notesLimit) -> String {
-    let header = if let previous {
-        "Build \(buildNumber) (\(shortSHA(head))). Changes since build \(previous.buildNumber) (\(shortSHA(previous.sha))):"
-    } else {
-        "Build \(buildNumber) (\(shortSHA(head))). The last \(fallbackCount) commits (no earlier TestFlight build found):"
+/// The complete text, at most `limit` UTF-16 code units and never empty.
+func notesText(hasPrevious: Bool, commits: [Commit], limit: Int = notesLimit) -> String {
+    let lines = stories(commits).flatMap(\.notes)
+    if lines.isEmpty {
+        return String("This build has no changes that you can see.".prefix(limit))
     }
-    let all = storyLines(commits)
-    if all.isEmpty, let previous {
-        // For example a new run at the commit of the previous build.
-        return "Build \(buildNumber) (\(shortSHA(head))). No changes since build \(previous.buildNumber) (\(shortSHA(previous.sha)))."
-    }
-    let listed = all.filter { !$0.isUnlisted }
-    let lines: [String]
-    var also: [String] = []
-    if all.isEmpty {
-        lines = ["No changes."]
-    } else if listed.isEmpty {
-        lines = all.map(\.text)
-    } else {
-        lines = listed.map(\.text)
-        let unlisted = all.count - listed.count
-        if unlisted > 0 {
-            also = ["Also \(unlisted) CI or docs \(unlisted == 1 ? "change" : "changes")."]
-        }
-    }
-    var text = ([header] + lines + also).joined(separator: "\n")
+    let header = hasPrevious ? "Changes since the previous build:" : "The latest changes:"
+    var text = ([header] + lines).joined(separator: "\n")
     if text.utf16.count <= limit { return text }
-    // Too long: keep the first lines that fit with the "… and N more" line.
+    // Too long: keep the first notes that fit with the "… and N more" line.
     var kept = lines
     while !kept.isEmpty {
         kept.removeLast()
-        text = ([header] + kept + ["… and \(lines.count - kept.count) more"] + also).joined(separator: "\n")
+        text = ([header] + kept + ["… and \(lines.count - kept.count) more"]).joined(separator: "\n")
         if text.utf16.count <= limit { return text }
     }
     // Only when the limit is smaller than the header (ASCII), as in the self-test.
@@ -353,8 +381,13 @@ func run() async throws {
         }
     }
     let range = try commits(from: previous?.sha, to: head)
-    let text = try notesText(buildNumber: value("BUILD_NUMBER"), head: head, previous: previous, commits: range)
+    let text = notesText(hasPrevious: previous != nil, commits: range)
     try Data(text.utf8).write(to: URL(fileURLWithPath: notesPath))
+    try summary.append("- This build: \(value("BUILD_NUMBER")), commit `\(shortSHA(head))`")
+    let fallbacks = stories(range).filter(\.isFallback).map(\.name)
+    if !fallbacks.isEmpty {
+        summary.append("- No Tester-Note line, so the notes have the commit subject: \(fallbacks.joined(separator: "; "))")
+    }
     summary.append("- What to Test (\(text.utf16.count) of \(notesLimit) characters):")
     summary.append(contentsOf: fenced(text))
     writeSummary(summary)
@@ -365,12 +398,12 @@ func run() async throws {
 typealias Check = (name: String, passed: Bool)
 
 func subjectChecks() -> [Check] {
-    let long = "Round uses its own build of matrix-rust-sdk 26.11.11 with the MATRIX-328 patch, so a chat no longer stays unread: "
-        + "the local package takes the place"
-    let wordCut = summarize(Array(repeating: "word", count: 60).joined(separator: " "))
-    let log = "\u{1E}aaaa111\u{1F}bbbb222\u{1F}MATRIX-2: b\n\nApp/A.swift\nci/x.swift\n"
-        + "\u{1E}cccc333\u{1F}dddd444 eeee555\u{1F}Merge branch 'x'\n"
-        + "\u{1E}ffff666\u{1F}\u{1F}first\n\ndocs/a.md\n"
+    let long = "Round uses its own build of the SDK: " + String(repeating: "more text ", count: 30) + "end"
+    let wordCut = summarize(Array(repeating: "word", count: 400).joined(separator: " "))
+    let body = "Why.\n\nTester-Note: One.\nCo-Authored-By: A <a@example.com>\n"
+    let log = "\u{1E}aaaa111\u{1F}bbbb222\u{1F}MATRIX-2: b\u{1F}\(body)\u{1F}\n\nApp/A.swift\nci/x.swift\n"
+        + "\u{1E}cccc333\u{1F}dddd444 eeee555\u{1F}Merge branch 'x'\u{1F}\u{1F}\n"
+        + "\u{1E}ffff666\u{1F}\u{1F}first\u{1F}\u{1F}\n\ndocs/a.md\n"
     let parsed = parseGitLog(log)
     return [
         ("plain story", parseSubject("MATRIX-300: TestFlight builds use Xcode")
@@ -381,60 +414,69 @@ func subjectChecks() -> [Check] {
             == Subject(stories: "MATRIX-316, MATRIX-317", qualifier: "", text: "the unread number")),
         ("no story", parseSubject("Docs: CLAUDE.md records").stories == nil),
         ("story without colon", parseSubject("MATRIX-12 fix the build").stories == nil),
-        ("cut at the first colon", summarize(long) == long.components(separatedBy: ": ")[0] + "…"),
-        ("short text as is", summarize("TestFlight builds use Xcode 27.2") == "TestFlight builds use Xcode 27.2"),
-        ("short colon clause is not a cut", summarize("Docs: CLAUDE.md records the flow") == "Docs: CLAUDE.md records the flow"),
-        ("word cut near 150", wordCut.hasSuffix("word…") && (summaryLength - 10 ... summaryLength + 1).contains(wordCut.count)),
-        ("hard cut without spaces", summarize(String(repeating: "x", count: 400)) == String(repeating: "x", count: summaryLength) + "…"),
+        ("no cut at a colon", summarize(long) == long),
+        ("word cut near 1000", wordCut.hasSuffix("word…") && (summaryLength - 10 ... summaryLength + 1).contains(wordCut.count)),
+        ("hard cut without spaces", summarize(String(repeating: "x", count: 1400)) == String(repeating: "x", count: summaryLength) + "…"),
+        ("no story numbers", withoutStoryNumbers("the MATRIX-328 patch (MATRIX-1, MATRIX-2) works") == "the patch works"),
+        ("git log body", parsed.first?.body == body && parsed.last?.body == ""),
         ("git log records and files", parsed.count == 3 && parsed[0].files == ["App/A.swift", "ci/x.swift"]),
         ("git log merge", parsed.count == 3 && parsed[1].parents.count == 2 && parsed[0].parents.count == 1),
         ("git log root commit", parsed.last?.parents == [] && parsed.last?.isUnlisted == true),
     ]
 }
 
+func testerNoteChecks() -> [Check] {
+    [
+        ("no note", testerNotes("The tester-note: rule is in CLAUDE.md.\nMore.").isEmpty),
+        ("note on two lines", testerNotes("Why.\n\nTester-Note: A card shows.\n  Tap it.\n\nMore.") == ["A card shows. Tap it."]),
+        ("two notes and a trailer", testerNotes("Tester-Note: One.\ntester-note: Two: b.\nCo-Authored-By: A") == ["One.", "Two: b."]),
+        ("note after the key line", testerNotes("Tester-Note:\nOne.") == ["One."]),
+        ("none", isNone("None.") && !isNone("None of the chats")),
+    ]
+}
+
 func notesChecks() -> [Check] {
     // Newest first, as git log gives them.
     let app = ["MactrixiOS/View.swift"]
+    let twoNotes = "Tester-Note: A card shows.\nTester-Note: Links work (MATRIX-340)."
     let commits = [
-        Commit(sha: "9000000a", parents: ["8"], subject: "MATRIX-336 recheck fix: the fake's two room guards", files: app),
-        Commit(sha: "8000000a", parents: ["7"], subject: "MATRIX-336 review fixes: the rule's doc says", files: app),
-        Commit(sha: "7000000a", parents: ["6"], subject: "MATRIX-336: a test rule for the timelines", files: app),
+        Commit(sha: "9000000a", parents: ["8"], subject: "MATRIX-340 review fixes: x", body: "Tester-Note: Larger text.", files: app),
+        Commit(sha: "8000000a", parents: ["7"], subject: "MATRIX-340 review fixes: a doc comment", files: app),
+        Commit(sha: "7000000a", parents: ["6"], subject: "MATRIX-340: a card", body: twoNotes, files: app),
         Commit(sha: "6000000a", parents: ["5", "x"], subject: "Merge branch 'main'", files: []),
-        Commit(sha: "5000000a", parents: ["4"], subject: "MATRIX-335 review fixes: the release steps say", files: app),
+        Commit(sha: "5000000a", parents: ["4"], subject: "MATRIX-336: a test rule", body: "Tester-Note: none", files: app),
         Commit(sha: "4000000a", parents: ["3"], subject: "MATRIX-302: the CI uses Xcode 27.2", files: [".github/x.yml", "ci/a.swift"]),
-        Commit(sha: "3000000a", parents: ["2"], subject: "STATUS.md: snapshot of 2026-11-30", files: ["docs/STATUS.md"]),
-        Commit(sha: "2000000a", parents: ["1"], subject: "Snapshot stubs: fixed sRGB colors", files: app),
+        Commit(sha: "3000000a", parents: ["2"], subject: "MATRIX-335 review fixes: the steps", files: app),
+        Commit(sha: "2000000a", parents: ["1"], subject: "MATRIX-335: Round has the MATRIX-328 patch: no stuck count", files: app),
+        Commit(sha: "1000000a", parents: ["0"], subject: "Snapshot stubs: fixed sRGB colors", files: app),
     ]
-    let previous = PreviousBuild(buildNumber: "170.5", sha: "62f34bde82cd")
-    func notes(_ commits: [Commit], previous: PreviousBuild? = previous, limit: Int = notesLimit) -> String {
-        notesText(buildNumber: "171.1", head: "9000000aaaaa", previous: previous, commits: commits, limit: limit)
+    func notes(_ commits: [Commit], hasPrevious: Bool = true, limit: Int = notesLimit) -> String {
+        notesText(hasPrevious: hasPrevious, commits: commits, limit: limit)
     }
     let many = (1 ... 400).map { number in
         Commit(sha: "\(number)", parents: ["p"], subject: "MATRIX-\(number): " + String(repeating: "é😀 ", count: 30), files: app)
     }
     let limited = notes(many).split(separator: "\n")
-    // The header and the "… and N more" line are not story lines.
+    // The header and the "… and N more" line are not notes.
     let shown = limited.count - 2
+    let nothing = "This build has no changes that you can see."
+    let ciNote = Commit(sha: "1", parents: ["0"], subject: "MATRIX-1: x", body: "Tester-Note: Seen.", files: ["ci/a.swift"])
     return [
-        ("one line per story, merges skipped", storyLines(commits).map(\.text) == [
-            "MATRIX-336: a test rule for the timelines (+2 fixes)",
-            "MATRIX-335 review fixes: the release steps say",
-            "MATRIX-302: the CI uses Xcode 27.2",
-            "STATUS.md: snapshot of 2026-11-30",
-            "Snapshot stubs: fixed sRGB colors",
-        ]),
-        ("text with unlisted changes", notes(commits) == """
-        Build 171.1 (9000000). Changes since build 170.5 (62f34bd):
-        MATRIX-336: a test rule for the timelines (+2 fixes)
-        MATRIX-335 review fixes: the release steps say
-        Snapshot stubs: fixed sRGB colors
-        Also 2 CI or docs changes.
+        ("all notes of a story, else the subject", notes(commits) == """
+        Changes since the previous build:
+        - A card shows.
+        - Links work.
+        - Larger text.
+        - Round has the patch: no stuck count
+        - Snapshot stubs: fixed sRGB colors
         """),
-        ("only CI changes are listed", notes([commits[5]]).hasSuffix("\nMATRIX-302: the CI uses Xcode 27.2")),
-        ("fallback header", notes([commits[2]], previous: nil).hasPrefix("Build 171.1 (9000000). The last 20 commits")),
-        ("empty range", notes([]) == "Build 171.1 (9000000). No changes since build 170.5 (62f34bd)."),
-        ("merges only", notes([commits[3]]) == notes([])),
-        ("empty range, no previous build", notes([], previous: nil).hasSuffix("found):\nNo changes.")),
+        ("fallback stories", stories(commits).filter(\.isFallback).map(\.name) == ["MATRIX-335", "1000000"]),
+        ("only CI changes", notes([commits[5]]) == nothing),
+        ("a CI change with a note", notes([ciNote]).hasSuffix("\n- Seen.")),
+        ("only the note none", notes([commits[4]]) == nothing),
+        ("no previous build", notes([commits[2]], hasPrevious: false).hasPrefix("The latest changes:\n- A card")),
+        ("empty range", notes([]) == nothing),
+        ("merges only", notes([commits[3]]) == nothing),
         ("limit is 4000", notes(many).utf16.count <= notesLimit && notes(many).utf16.count > notesLimit - 200),
         ("… and N more", limited.last.map(String.init) == "… and \(400 - shown) more"),
         ("small limit", notes(many, limit: 40).utf16.count <= 40),
@@ -464,7 +506,7 @@ func runChecks() throws -> [Check] {
 }
 
 func selfTest() throws {
-    let checks = try subjectChecks() + notesChecks() + runChecks()
+    let checks = try subjectChecks() + testerNoteChecks() + notesChecks() + runChecks()
     for check in checks {
         print("\(check.passed ? "PASS" : "FAIL"): \(check.name)")
     }

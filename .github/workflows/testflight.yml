@@ -102,10 +102,11 @@ jobs:
             swiftc -O -o "$RUNNER_TEMP/$name" "ci/$name.swift"
             "$RUNNER_TEMP/$name" --self-test
           done
-      # MATRIX-337: the "What to Test" text of this build: one line for each
-      # story since the head commit of the previous successful run of this
-      # workflow (ci/testflight-notes.swift). The text has only commit
-      # subjects. It goes to a file in RUNNER_TEMP and to the step summary.
+      # MATRIX-337: the "What to Test" text of this build: the Tester-Note
+      # lines of the commits since the head commit of the previous successful
+      # run of this workflow (ci/testflight-notes.swift). A story without one
+      # shows its commit subject. The text has no build or story numbers. It
+      # goes to a file in RUNNER_TEMP and to the step summary.
       # The tool exits 0 on an error, with a warning in the step summary:
       # the notes never stop a build. The step "Set What to Test" puts the
       # text on the build.

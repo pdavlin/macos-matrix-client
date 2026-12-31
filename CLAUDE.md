@@ -56,6 +56,16 @@ The references are in `MactrixiOSTests/__Snapshots__/`. They hold for one iOS ve
 - No trailing whitespace, including whitespace-only lines.
 - Snapshot tests are the agent's eyes on the timeline. Add or update snapshots with any layout change.
 
+## TestFlight notes
+
+The "What to Test" text explains the features and fixes that a tester can see. `ci/testflight-notes.swift` makes it from the commit messages (Patrick, 2026-12-31).
+
+- Put a `Tester-Note:` line in the body of each commit that changes what an iOS tester can see. The body can have more than one. A note can continue on the next lines and ends at an empty line.
+- Write the note in ASD-STE100 Simplified Technical English: short sentences, active voice, one idea in each sentence. Say what the tester sees and does, not how the code works.
+- Do not put a build number, a story number, or a code name in the note. Keep a note below 1000 characters.
+- Put `Tester-Note: none` in the first commit of a story that a tester cannot see (tests, refactors, Mac-only changes). Without a `Tester-Note:` line, the notes show the commit subject. Commits that change only `docs/`, `infra/`, `.github/`, or `ci/` need no line.
+- A review-fix commit gets its own note only when it changes something that the tester can see after the first note.
+
 ## Reference material
 
 - `docs/ffi/` — vendored generated FFI Swift interfaces for the pinned SDK. Read-only. Refresh via `scripts/refresh-ffi-docs.sh` on every SDK bump.
