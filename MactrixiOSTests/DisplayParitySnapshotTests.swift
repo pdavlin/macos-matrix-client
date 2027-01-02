@@ -71,13 +71,36 @@ final class DisplayParitySnapshotTests: SnapshotTestCase {
         assertPicture(of: bookmarkedRow(), .dark)
     }
 
+    // MARK: HTML body size
+
+    /// MATRIX-343: at the iOS text size "Medium", a plain body and the same
+    /// text in HTML draw at the same size, and the heading and the code keep
+    /// their sizes.
+    func testPlainAndHTMLBodiesAtMediumTextSize() {
+        withFontMetrics(at: .medium) { assertPicture(of: plainAndHTMLBodies(), .light) }
+    }
+
     // MARK: - Views
 
+    private func plainAndHTMLBodies() -> some View {
+        let text = "I don't think it's late"
+        let html: [String?] = [
+            nil,
+            "I don&#39;t think it&#39;s late",
+            "<p>I don&#39;t think it&#39;s late</p>",
+            "<h2>It&#39;s late</h2>It&#39;s <code>late</code>",
+        ]
+        return VStack(alignment: .leading, spacing: 8) {
+            ForEach(html, id: \.self) { TimelineFormattedText(text: text, html: $0, imageLoader: nil) }
+        }
+        .environment(\.timelineTypography, TimelineTypography(base: 13))
+        .font(.system(size: 13))
+        .padding(8)
+        .frame(width: 390, alignment: .leading)
+        .background(Color(.systemBackground))
+    }
+
     private func spotifyBody(titled: Bool) throws -> some View {
-        try XCTSkipUnless(
-            UIApplication.shared.preferredContentSizeCategory == .large,
-            "the HTML parser takes the text size of the simulator, and the reference has the default size"
-        )
         let titles = MusicLinkTitleStore()
         if titled {
             try titles.remember(

@@ -120,48 +120,48 @@ private func buildHTML(_ body: String, baseFontSize: CGFloat) -> NSAttributedStr
         // `src` with `URLSession.shared`. `ImageTagRewriter` removes every
         // well-formed `<img>` first; this covers a tag it could not read.
         .add(ExtendTagName("img"))
-        .set(rootStyle: MarkupStyle(font: MarkupStyleFont(size: baseFontSize)))
+        .set(rootStyle: MarkupStyle(font: MarkupStyleFont(size: baseFontSize)).carryingFontSize)
         .add(
             H1_HTMLTagName(),
             withCustomStyle: MarkupStyle(
                 font: MarkupStyleFont(size: baseFontSize * TypographyToken.heading1Scale),
                 paragraphStyle: headingParagraphSpacing
-            )
+            ).carryingFontSize
         )
         .add(
             H2_HTMLTagName(),
             withCustomStyle: MarkupStyle(
                 font: MarkupStyleFont(size: baseFontSize * TypographyToken.heading2Scale),
                 paragraphStyle: headingParagraphSpacing
-            )
+            ).carryingFontSize
         )
         .add(
             H3_HTMLTagName(),
             withCustomStyle: MarkupStyle(
                 font: MarkupStyleFont(size: baseFontSize * TypographyToken.heading3Scale),
                 paragraphStyle: headingParagraphSpacing
-            )
+            ).carryingFontSize
         )
         .add(
             H4_HTMLTagName(),
             withCustomStyle: MarkupStyle(
                 font: MarkupStyleFont(size: baseFontSize * TypographyToken.heading4Scale, weight: .style(.medium)),
                 paragraphStyle: headingParagraphSpacing
-            )
+            ).carryingFontSize
         )
         .add(
             H5_HTMLTagName(),
             withCustomStyle: MarkupStyle(
                 font: MarkupStyleFont(size: baseFontSize * TypographyToken.bodyScale, weight: .style(.semibold)),
                 paragraphStyle: headingParagraphSpacing
-            )
+            ).carryingFontSize
         )
         .add(
             H6_HTMLTagName(),
             withCustomStyle: MarkupStyle(
                 font: MarkupStyleFont(size: baseFontSize * TypographyToken.bodyScale, weight: .style(.semibold)),
                 paragraphStyle: headingParagraphSpacing
-            )
+            ).carryingFontSize
         )
         .add(
             P_HTMLTagName(),
@@ -193,9 +193,48 @@ private func buildHTML(_ body: String, baseFontSize: CGFloat) -> NSAttributedStr
                     familyName: TypographyToken.installedCodeFontFamily.map { .familyNames([$0]) }
                 )
                 // backgroundColor: .init(color: NSColor(red: 0.8, green: 0.8, blue: 1, alpha: 0.5))
-            )
+            ).carryingFontSize
         )
         .build()
 
-    return parser.render(body)
+    return parser.render(body).restoringFontSizes
+}
+
+// MATRIX-343: on iOS the parser scales each font with the text size of the
+// Settings app (`UIFontMetrics`), and no option stops it. A plain body, a
+// row's height, and the emoticon squares use the timeline text size alone. So
+// each style that sets a font size carries the size in an attribute that
+// nothing else here uses, and the render gets its fonts back at that size. The
+// Mac's parser does not scale.
+private extension MarkupStyle {
+    /// The style with its font size in `expansion`. A nested tag inherits
+    /// both, so each style here that sets a size must carry it. The size is
+    /// in whole points, as the parser's own size is at the default text size.
+    var carryingFontSize: MarkupStyle {
+        #if canImport(UIKit)
+            var style = self
+            style.expansion = font.size.map { NSNumber(value: Double($0.rounded())) }
+            return style
+        #else
+            self
+        #endif
+    }
+}
+
+private extension NSAttributedString {
+    /// The string with each font at the size that its style carries.
+    var restoringFontSizes: NSAttributedString {
+        #if canImport(UIKit)
+            let output = NSMutableAttributedString(attributedString: self)
+            let all = NSRange(location: 0, length: length)
+            enumerateAttributes(in: all) { attributes, range, _ in
+                guard let font = attributes[.font] as? UIFont, let size = attributes[.expansion] as? NSNumber else { return }
+                output.addAttribute(.font, value: font.withSize(CGFloat(size.doubleValue)), range: range)
+            }
+            output.removeAttribute(.expansion, range: all)
+            return output
+        #else
+            self
+        #endif
+    }
 }
